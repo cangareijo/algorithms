@@ -19,6 +19,7 @@ bool **allocateFalseMatrix(unsigned m, unsigned n);
 void freeBooleanMatrix(bool **matrix, unsigned m);
 
 void freeMatrix(double **matrix, unsigned m);
+void jacobi_eigenvalues(unsigned n, double A[n][n], double eigenvalues[n]);
 double calculateEuclideanNorm(double *a, unsigned n);
 double **allocate_zero_matrix(unsigned m, unsigned n);
 
@@ -382,9 +383,9 @@ double calculateFordFulkersonMinCut(const Graph *g);
 double calculateStoerWagnerMinCut(const Graph *g);
 double calculateBruteForceMinCut(const Graph *g);
 double calculateMinCut(const Graph *g);
-double calculateGraphEnergy(const Graph *g);
+double calculate_graph_energy(const Graph *g);
 double calculateAssortativityCoefficient(const Graph *g);
-double calculateAlgebraicConnectivity(const Graph *g);
+double calculate_algebraic_connectivity(const Graph *g);
 double calculate_global_efficiency(const Graph *g);
 double calculateEffectiveGraphResistance(const Graph *g);
 double calculateRandicIndex(const Graph *g);
@@ -508,6 +509,43 @@ void freeMatrix(double **matrix, unsigned m) {
   if (!matrix) return;
   for (unsigned i = 0; i < m; i++) free(matrix[i]);
   free(matrix);
+}
+
+void jacobi_eigenvalues(unsigned n, double A[n][n], double evals[n]) {
+  if (n > 0 && (!A || !evals)) return;
+  for (unsigned iter = 0; iter < 5000; iter++) {
+    unsigned p = 0, q = 1;
+    double max_val = 0;
+    for (unsigned i = 0; i < n; i++)
+      for (unsigned j = i + 1; j < n; j++)
+        if (fabs(A[i][j]) > max_val) {
+          max_val = fabs(A[i][j]);
+          p = i;
+          q = j;
+        }
+    if (max_val < 1e-12) break;
+    double phi = 0.5 * atan2(2 * A[p][q], A[q][q] - A[p][p]);
+    double c = cos(phi), s = sin(phi);
+    double app = A[p][p], aqq = A[q][q], apq = A[p][q];
+    A[p][p] = c * c * app - 2 * s * c * apq + s * s * aqq;
+    A[q][q] = s * s * app + 2 * s * c * apq + c * c * aqq;
+    A[p][q] = A[q][p] = 0;
+    for (unsigned r = 0; r < n; r++)
+      if (r != p && r != q) {
+        double arp = c * A[r][p] - s * A[r][q];
+        double arq = s * A[r][p] + c * A[r][q];
+        A[r][p] = A[p][r] = arp;
+        A[r][q] = A[q][r] = arq;
+      }
+  }
+  for (unsigned i = 0; i < n; i++) evals[i] = A[i][i];
+  for (unsigned i = 0; i < n; i++)
+    for (unsigned j = i + 1; j < n; j++)
+      if (evals[j] < evals[i]) {
+        double t = evals[i];
+        evals[i] = evals[j];
+        evals[j] = t;
+      }
 }
 
 double calculateEuclideanNorm(double *a, unsigned n) {
@@ -7384,59 +7422,16 @@ double calculateMinCut(const Graph *g) {
   return calculateFordFulkersonMinCut(g);
 }
 
-double calculateGraphEnergy(const Graph *g) {
+double calculate_graph_energy(const Graph *g) {
   if (!g || g->size == 0 || !g->edges) return 0;
-
-  double A[g->size][g->size] = {};
-
-  for (unsigned v = 0; v < g->size; v++)
-    for (const Edge *e = g->edges[v]; e; e = e->next)
-      if (e->destination < g->size) {
-        A[v][e->destination] = e->weight;
-        A[e->destination][v] = e->weight;
-      }
-
-  const int max_iterations = 1000;
-  const double epsilon = 1e-9;
-
-  for (int i = 0; i < max_iterations; i++) {
-    unsigned p = 0, q = 1;
-    double max_value = 0;
-
-    for (unsigned u = 0; u < g->size; u++)
-      for (unsigned v = u + 1; v < g->size; v++)
-        if (fabs(A[u][v]) > max_value) {
-          max_value = fabs(A[u][v]);
-          p = u;
-          q = v;
-        }
-
-    if (max_value < epsilon) break;
-
-    double phi = atan2(2 * A[p][q], A[q][q] - A[p][p]) / 2;
-    double c = cos(phi);
-    double s = sin(phi);
-
-    double app = A[p][p];
-    double aqq = A[q][q];
-    double apq = A[p][q];
-
-    A[p][p] = c * c * app - 2 * s * c * apq + s * s * aqq;
-    A[q][q] = s * s * app + 2 * s * c * apq + c * c * aqq;
-    A[p][q] = A[q][p] = 0;
-
-    for (unsigned r = 0; r < g->size; r++)
-      if (r != p && r != q) {
-        double arp = c * A[r][p] - s * A[r][q];
-        double arq = s * A[r][p] + c * A[r][q];
-        A[r][p] = A[p][r] = arp;
-        A[r][q] = A[q][r] = arq;
-      }
-  }
-
+  double A[g->size][g->size] = {}, evals[g->size];
+  for (unsigned u = 0; u < g->size; u++)
+    for (Edge *e = g->edges[u]; e; e = e->next)
+      if (e->destination < g->size)
+        A[u][e->destination] = A[e->destination][u] = e->weight;
+  jacobi_eigenvalues(g->size, A, evals);
   double energy = 0;
-  for (unsigned v = 0; v < g->size; v++) energy += fabs(A[v][v]);
-
+  for (unsigned i = 0; i < g->size; i++) energy += fabs(evals[i]);
   return energy;
 }
 
@@ -7460,64 +7455,17 @@ double calculateAssortativityCoefficient(const Graph *g) {
   return denominator != 0 ? (m * a - b * b / 4) / denominator : 0;
 }
 
-double calculateAlgebraicConnectivity(const Graph *g) {
+double calculate_algebraic_connectivity(const Graph *g) {
   if (!g || g->size < 2 || !g->edges) return 0;
-  unsigned n = g->size;
-  double L[n][n] = {};
-  for (unsigned v = 0; v < n; v++)
-    for (Edge *e = g->edges[v]; e; e = e->next)
-      if (e->destination < n) {
-        L[v][v] += e->weight;
-        L[v][e->destination] -= e->weight;
+  double L[g->size][g->size] = {}, evals[g->size];
+  for (unsigned u = 0; u < g->size; u++)
+    for (Edge *e = g->edges[u]; e; e = e->next)
+      if (e->destination < g->size) {
+        L[u][u] += e->weight;
+        L[u][e->destination] -= e->weight;
       }
-  double epsilon = 1e-9;
-  unsigned maxIterations = 100 * n * n;
-  for (unsigned i = 0; i < maxIterations; i++) {
-    unsigned u = 0, v = 1;
-    double maxVal = 0;
-    for (unsigned p = 0; p < n; p++)
-      for (unsigned q = p + 1; q < n; q++)
-        if (fabs(L[p][q]) > maxVal) {
-          maxVal = fabs(L[p][q]);
-          u = p;
-          v = q;
-        }
-    if (maxVal < epsilon) break;
-    if (isinf(maxVal)) {
-      L[u][v] = 0;
-      L[v][u] = 0;
-      continue;
-    }
-    double theta = (L[v][v] - L[u][u]) / L[u][v] / 2;
-    double t = (theta >= 0) ? 1 / (theta + sqrt(1 + theta * theta)) : -1 / (-theta + sqrt(1 + theta * theta));
-    double c = 1 / sqrt(1 + t * t);
-    double s = t * c;
-    double luu = L[u][u];
-    double lvv = L[v][v];
-    L[u][u] = c * c * luu - 2 * s * c * L[u][v] + s * s * lvv;
-    L[v][v] = s * s * luu + 2 * s * c * L[u][v] + c * c * lvv;
-    L[u][v] = 0;
-    L[v][u] = 0;
-    for (unsigned w = 0; w < n; w++)
-      if (w != u && w != v) {
-        double luw = L[u][w];
-        double lvw = L[v][w];
-        L[u][w] = c * luw - s * lvw;
-        L[w][u] = L[u][w];
-        L[v][w] = s * luw + c * lvw;
-        L[w][v] = L[v][w];
-      }
-  }
-  double smallest = INFINITY;
-  double secondSmallest = INFINITY;
-  for (unsigned u = 0; u < n; u++)
-    if (L[u][u] < smallest) {
-      secondSmallest = smallest;
-      smallest = L[u][u];
-    } else if (L[u][u] < secondSmallest) {
-      secondSmallest = L[u][u];
-    }
-  return secondSmallest;
+  jacobi_eigenvalues(g->size, L, evals);
+  return evals[1];
 }
 
 double calculate_global_efficiency(const Graph *g) {
