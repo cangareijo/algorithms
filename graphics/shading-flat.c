@@ -178,18 +178,6 @@ void tela_destruir(Tela* tela) {
     tela->buffer_de_profundidade = NULL;
 }
 
-Vetor3D transformar_e_projetar_vértice(Vetor3D vértice, Matriz4x4 mat_mundo, Matriz4x4 mat_projeção, int largura_tela, int altura_tela) {
-
-    Vetor3D v_mundo = matriz4x4_multiplicar_vetor3d(mat_mundo, vértice);
-
-    Vetor3D v_projetado = matriz4x4_multiplicar_vetor3d(mat_projeção, v_mundo);
-
-    v_projetado.x = (v_projetado.x + 1.0f) * 0.5f * (float)largura_tela;
-    v_projetado.y = (1.0f - (v_projetado.y + 1.0f) * 0.5f) * (float)altura_tela;
-
-    return v_projetado;
-}
-
 bool verificar_face_visível(Triângulo t_transformado) {
     Vetor3D normal_mundo = triângulo_calcular_normal(t_transformado);
     Vetor3D raio_visão = vetor3d_subtrair(t_transformado.vértices[0], (Vetor3D){0.0f, 0.0f, 0.0f});
