@@ -18,8 +18,10 @@ unsigned unsignedMaximum(unsigned a, unsigned b);
 bool **allocateFalseMatrix(unsigned m, unsigned n);
 void freeBooleanMatrix(bool **matrix, unsigned m);
 
-void freeMatrix(double **matrix, unsigned m);
 void jacobi_eigenvalues(unsigned n, double A[n][n], double eigenvalues[n]);
+void qr_real_eigenvalues(unsigned n, const double A[n][n], double evals[n]);
+void qr_eigenvalues(unsigned n, double complex A[n][n], double complex evals[n]);
+void freeMatrix(double **matrix, unsigned m);
 double calculateEuclideanNorm(double *a, unsigned n);
 double **allocate_zero_matrix(unsigned m, unsigned n);
 
@@ -505,12 +507,6 @@ void freeBooleanMatrix(bool **matrix, unsigned m) {
 
 
 
-void freeMatrix(double **matrix, unsigned m) {
-  if (!matrix) return;
-  for (unsigned i = 0; i < m; i++) free(matrix[i]);
-  free(matrix);
-}
-
 void jacobi_eigenvalues(unsigned n, double A[n][n], double evals[n]) {
   if (n > 0 && (!A || !evals)) return;
   for (unsigned iter = 0; iter < 5000; iter++) {
@@ -546,6 +542,90 @@ void jacobi_eigenvalues(unsigned n, double A[n][n], double evals[n]) {
         evals[i] = evals[j];
         evals[j] = t;
       }
+}
+
+static void qr_step(unsigned m, unsigned n, double complex A[n][n], double complex shift) {
+  double complex Q[m][m] = {}, R[m][m] = {};
+  for (unsigned i = 0; i < m; i++) {
+    A[i][i] -= shift;
+    Q[i][i] = 1;
+  }
+  for (unsigned k = 0; k < m; k++) {
+    double norm = 0;
+    for (unsigned i = k; i < m; i++) norm += cabs(A[i][k]) * cabs(A[i][k]);
+    norm = sqrt(norm);
+    R[k][k] = norm;
+    if (norm == 0) continue;
+    for (unsigned i = k; i < m; i++) Q[i][k] = A[i][k] / norm;
+    for (unsigned j = k + 1; j < m; j++) {
+      double complex dot = 0;
+      for (unsigned i = k; i < m; i++) dot += conj(Q[i][k]) * A[i][j];
+      R[k][j] = dot;
+      for (unsigned i = k; i < m; i++) A[i][j] -= Q[i][k] * dot;
+    }
+  }
+  for (unsigned i = 0; i < m; i++)
+    for (unsigned j = 0; j < m; j++) {
+      double complex sum = (i == j) ? shift : 0;
+      for (unsigned k = 0; k < m; k++) sum += R[i][k] * Q[k][j];
+      A[i][j] = sum;
+    }
+}
+
+void qr_eigenvalues(unsigned n, double complex A[n][n], double complex evals[n]) {
+  if (n > 0 && (!A || !evals)) return;
+  unsigned m = n, iter = 0;
+  const double eps = 1e-12;
+  while (m > 0) {
+    if (m == 1) {
+      evals[0] = A[0][0];
+      break;
+    }
+    double row_norm = 0;
+    for (unsigned j = 0; j < m - 1; j++) row_norm += cabs(A[m - 1][j]);
+    double tol = eps * (cabs(A[m - 2][m - 2]) + cabs(A[m - 1][m - 1]));
+    if (row_norm <= (tol > 0 ? tol : eps)) {
+      evals[m - 1] = A[m - 1][m - 1];
+      m--;
+      iter = 0;
+      continue;
+    }
+    double complex shift;
+    if (iter > 0 && iter % 10 == 0) {
+      shift = cabs(A[m - 1][m - 2]) + 0.5 * I;
+    } else {
+      double complex a = A[m - 2][m - 2], b = A[m - 2][m - 1];
+      double complex c = A[m - 1][m - 2], d = A[m - 1][m - 1];
+      double complex trace = a + d;
+      double complex s = csqrt(trace * trace - 4 * (a * d - b * c));
+      double complex r1 = 0.5 * (trace + s), r2 = 0.5 * (trace - s);
+      shift = (cabs(r1 - d) < cabs(r2 - d)) ? r1 : r2;
+    }
+    qr_step(m, n, A, shift);
+    iter++;
+  }
+}
+
+void qr_real_eigenvalues(unsigned n, const double A[n][n], double evals[n]) {
+  double complex C[n][n], cevals[n];
+  for (unsigned i = 0; i < n; i++)
+    for (unsigned j = 0; j < n; j++)
+      C[i][j] = A[i][j];
+  qr_eigenvalues(n, C, cevals);
+  for (unsigned i = 0; i < n; i++) evals[i] = creal(cevals[i]);
+  for (unsigned i = 0; i < n; i++)
+    for (unsigned j = i + 1; j < n; j++)
+      if (evals[j] < evals[i]) {
+        double t = evals[i];
+        evals[i] = evals[j];
+        evals[j] = t;
+      }
+}
+
+void freeMatrix(double **matrix, unsigned m) {
+  if (!matrix) return;
+  for (unsigned i = 0; i < m; i++) free(matrix[i]);
+  free(matrix);
 }
 
 double calculateEuclideanNorm(double *a, unsigned n) {
@@ -9542,38 +9622,6 @@ static void solve(unsigned n, double A[n][n], double b[n], double x[n]) {
 
 
 
-
-static void qr_step(unsigned m, unsigned n, double complex A[n][n], double complex shift) {
-  double complex Q[m][m] = {};
-  double complex R[m][m] = {};
-  for (unsigned i = 0; i < m; i++) {
-    A[i][i] -= shift;
-    Q[i][i] = 1;
-  }
-  for (unsigned k = 0; k < m; k++) {
-    double norm = 0;
-    for (unsigned i = k; i < m; i++) {
-      double mag = cabs(A[i][k]);
-      norm += mag * mag;
-    }
-    norm = sqrt(norm);
-    R[k][k] = norm;
-    if (norm == 0) continue;
-    for (unsigned i = k; i < m; i++) Q[i][k] = A[i][k] / norm;
-    for (unsigned j = k + 1; j < m; j++) {
-      double complex dot = 0;
-      for (unsigned i = k; i < m; i++) dot += conj(Q[i][k]) * A[i][j];
-      R[k][j] = dot;
-      for (unsigned i = k; i < m; i++) A[i][j] -= Q[i][k] * dot;
-    }
-  }
-  for (unsigned i = 0; i < m; i++)
-    for (unsigned j = 0; j < m; j++) {
-      double complex sum = (i == j) ? shift : 0;
-      for (unsigned k = 0; k < m; k++) sum += R[i][k] * Q[k][j];
-      A[i][j] = sum;
-    }
-}
 
 [[nodiscard]] double complex *calculate_adjacency_spectrum(const Graph *g) {
   if (!g || g->size == 0 || !g->edges) return nullptr;
