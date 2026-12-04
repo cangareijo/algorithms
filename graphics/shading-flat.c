@@ -414,8 +414,8 @@ int main(int argc, char* argv[]) {
     while (em_execução) {
         processar_eventos(&em_execução);
 
-        objeto.rotação.y += 0.02f;
-        objeto.rotação.x += 0.01f;
+        objeto.rotação.y += 0.005f;
+        objeto.rotação.x += 0.002f;
 
         uint32_t cor_fundo_tela = 0xFF101015;
 
