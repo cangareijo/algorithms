@@ -57,6 +57,12 @@ Vetor3D vetor3d_normalizar(Vetor3D v) {
     return (Vetor3D){v.x / comprimento, v.y / comprimento, v.z / comprimento};
 }
 
+Vetor3D triângulo_calcular_normal(Triângulo t) {
+    Vetor3D a1 = vetor3d_subtrair(t.vértices[1], t.vértices[0]);
+    Vetor3D a2 = vetor3d_subtrair(t.vértices[2], t.vértices[0]);
+    return vetor3d_produto_vetorial(a1, a2);
+}
+
 float vetor3d_produto_escalar(Vetor3D a, Vetor3D b) {
     return a.x * b.x + a.y * b.y + a.z * b.z;
 }
@@ -185,18 +191,14 @@ Vetor3D transformar_e_projetar_vértice(Vetor3D vértice, Matriz4x4 mat_mundo, M
 }
 
 bool verificar_face_visível(Triângulo t_transformado) {
-    Vetor3D a1 = vetor3d_subtrair(t_transformado.vértices[1], t_transformado.vértices[0]);
-    Vetor3D a2 = vetor3d_subtrair(t_transformado.vértices[2], t_transformado.vértices[0]);
-    Vetor3D normal_mundo = vetor3d_produto_vetorial(a1, a2);
+    Vetor3D normal_mundo = triângulo_calcular_normal(t_transformado);
     Vetor3D raio_visão = vetor3d_subtrair(t_transformado.vértices[0], (Vetor3D){0.0f, 0.0f, 0.0f});
 
     return (vetor3d_produto_escalar(normal_mundo, raio_visão) < 0.0f);
 }
 
 uint32_t calcular_iluminação_plana(Triângulo t, Vetor3D direção_luz, uint32_t cor_base) {
-    Vetor3D a1 = vetor3d_subtrair(t.vértices[1], t.vértices[0]);
-    Vetor3D a2 = vetor3d_subtrair(t.vértices[2], t.vértices[0]);
-    Vetor3D normal = vetor3d_normalizar(vetor3d_produto_vetorial(a1, a2));
+    Vetor3D normal = vetor3d_normalizar(triângulo_calcular_normal(t));
 
     direção_luz = vetor3d_normalizar(direção_luz);
     float intensidade = vetor3d_produto_escalar(normal, direção_luz);
