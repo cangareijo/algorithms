@@ -197,6 +197,25 @@ bool verificar_face_visível(Triângulo t_transformado) {
     return (vetor3d_produto_escalar(normal_mundo, raio_visão) < 0.0f);
 }
 
+uint32_t cor_multiplicar_intensidade(uint32_t cor, float fator) {
+    if (fator < 0.0f) fator = 0.0f;
+
+    uint8_t r = cor & 0xFF;
+    uint8_t g = (cor >> 8) & 0xFF;
+    uint8_t b = (cor >> 16) & 0xFF;
+    uint8_t a = (cor >> 24) & 0xFF;
+
+    float r_final = (float)r * fator;
+    float g_final = (float)g * fator;
+    float b_final = (float)b * fator;
+
+    r = (r_final > 255.0f) ? 255 : (uint8_t)r_final;
+    g = (g_final > 255.0f) ? 255 : (uint8_t)g_final;
+    b = (b_final > 255.0f) ? 255 : (uint8_t)b_final;
+
+    return ((uint32_t)a << 24) | ((uint32_t)b << 16) | ((uint32_t)g << 8) | (uint32_t)r;
+}
+
 uint32_t calcular_iluminação_plana(Triângulo t, Vetor3D direção_luz, uint32_t cor_base) {
     Vetor3D normal = vetor3d_normalizar(triângulo_calcular_normal(t));
 
@@ -207,20 +226,7 @@ uint32_t calcular_iluminação_plana(Triângulo t, Vetor3D direção_luz, uint32
     float ambiente = 0.15f;
     float fator_total = ambiente + intensidade * (1.0f - ambiente);
 
-    uint8_t r = cor_base & 0xFF;
-    uint8_t g = (cor_base >> 8) & 0xFF;
-    uint8_t b = (cor_base >> 16) & 0xFF;
-    uint8_t a = (cor_base >> 24) & 0xFF;
-
-    float r_final = (float)r * fator_total;
-    float g_final = (float)g * fator_total;
-    float b_final = (float)b * fator_total;
-
-    r = (r_final > 255.0f) ? 255 : (uint8_t)r_final;
-    g = (g_final > 255.0f) ? 255 : (uint8_t)g_final;
-    b = (b_final > 255.0f) ? 255 : (uint8_t)b_final;
-
-    return ((uint32_t)a << 24) | ((uint32_t)b << 16) | ((uint32_t)g << 8) | (uint32_t)r;
+    return cor_multiplicar_intensidade(cor_base, fator_total);
 }
 
 Malha3D malha_criar_esfera(float raio, int anéis, int segmentos) {
