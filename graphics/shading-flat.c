@@ -41,6 +41,12 @@ typedef struct {
     int       altura;
 } Tela;
 
+typedef enum {
+    SOMBREAMENTO_PLANO,
+    SOMBREAMENTO_GOURAUD,
+    SOMBREAMENTO_PHONG
+} ModoSombreamento;
+
 Vetor3D vetor3d_subtrair(Vetor3D a, Vetor3D b) {
     return (Vetor3D){a.x - b.x, a.y - b.y, a.z - b.z};
 }
@@ -69,19 +75,38 @@ float vetor3d_produto_escalar(Vetor3D a, Vetor3D b) {
     return a.x * b.x + a.y * b.y + a.z * b.z;
 }
 
-void ordenar_vértices_por_y(Vetor3D* v0, Vetor3D* v1, Vetor3D* v2, float* i0, float* i1, float* i2) {
+void ordenar_vértices_por_y(
+    Vetor3D* v0, Vetor3D* v1, Vetor3D* v2,
+    float* i0, float* i1, float* i2,
+    Vetor3D* n0, Vetor3D* n1, Vetor3D* n2,
+    Vetor3D* m0, Vetor3D* m1, Vetor3D* m2
+) {
     if (v0->y > v1->y) {
-        Vetor3D tmp_v = *v0; *v0 = *v1; *v1 = tmp_v;
-        float   tmp_i = *i0; *i0 = *i1; *i1 = tmp_i;
+        Vetor3D tv = *v0; *v0 = *v1; *v1 = tv;
+        float   ti = *i0; *i0 = *i1; *i1 = ti;
+        Vetor3D tn = *n0; *n0 = *n1; *n1 = tn;
+        Vetor3D tm = *m0; *m0 = *m1; *m1 = tm;
     }
     if (v0->y > v2->y) {
-        Vetor3D tmp_v = *v0; *v0 = *v2; *v2 = tmp_v;
-        float   tmp_i = *i0; *i0 = *i2; *i2 = tmp_i;
+        Vetor3D tv = *v0; *v0 = *v2; *v2 = tv;
+        float   ti = *i0; *i0 = *i2; *i2 = ti;
+        Vetor3D tn = *n0; *n0 = *n2; *n2 = tn;
+        Vetor3D tm = *m0; *m0 = *m2; *m2 = tm;
     }
     if (v1->y > v2->y) {
-        Vetor3D tmp_v = *v1; *v1 = *v2; *v2 = tmp_v;
-        float   tmp_i = *i1; *i1 = *i2; *i2 = tmp_i;
+        Vetor3D tv = *v1; *v1 = *v2; *v2 = tv;
+        float   ti = *i1; *i1 = *i2; *i2 = ti;
+        Vetor3D tn = *n1; *n1 = *n2; *n2 = tn;
+        Vetor3D tm = *m1; *m1 = *m2; *m2 = tm;
     }
+}
+
+Vetor3D vetor3d_interpolar(Vetor3D a, Vetor3D b, float t) {
+    return (Vetor3D){
+        a.x + t * (b.x - a.x),
+        a.y + t * (b.y - a.y),
+        a.z + t * (b.z - a.z)
+    };
 }
 
 Matriz4x4 matriz4x4_identidade(void) {
@@ -245,6 +270,27 @@ float calcular_fator_iluminação(Vetor3D normal, Vetor3D direção_luz) {
     return ambiente + intensidade * (1.0f - ambiente);
 }
 
+float calcular_fator_iluminação_phong(Vetor3D normal, Vetor3D direção_luz, Vetor3D pos_mundo) {
+    normal = vetor3d_normalizar(normal);
+    direção_luz = vetor3d_normalizar(direção_luz);
+
+    float difusa = vetor3d_produto_escalar(normal, direção_luz);
+    if (difusa < 0.0f) difusa = 0.0f;
+
+    Vetor3D direção_visão = vetor3d_normalizar((Vetor3D){-pos_mundo.x, -pos_mundo.y, -pos_mundo.z});
+    Vetor3D meio_vetor = vetor3d_normalizar((Vetor3D){
+        direção_luz.x + direção_visão.x,
+        direção_luz.y + direção_visão.y,
+        direção_luz.z + direção_visão.z
+    });
+    
+    float spec_ângulo = vetor3d_produto_escalar(normal, meio_vetor);
+    float especular = (spec_ângulo > 0.0f) ? powf(spec_ângulo, 32.0f) : 0.0f;
+
+    float ambiente = 0.15f;
+    return ambiente + difusa * (1.0f - ambiente) + especular * 0.5f;
+}
+
 Malha3D malha_criar_esfera(float raio, int anéis, int segmentos) {
     Malha3D malha;
     int max_triângulos = anéis * segmentos * 2;
@@ -323,16 +369,60 @@ void desenhar_linha_z_buffer_gouraud(Tela* tela, int y, float x1, float z1, floa
     }
 }
 
-void desenhar_triângulo_sombreado(Tela* tela, Triângulo t, uint32_t cor_base) {
-    Vetor3D v0 = t.vértices[0];
-    Vetor3D v1 = t.vértices[1];
-    Vetor3D v2 = t.vértices[2];
+void desenhar_linha_z_buffer(
+    Tela* tela, int y,
+    float x1, float z1, float i1, Vetor3D n1, Vetor3D m1,
+    float x2, float z2, float i2, Vetor3D n2, Vetor3D m2,
+    uint32_t cor_base, Vetor3D direção_luz, ModoSombreamento modo
+) {
+    if (x1 > x2) {
+        float   temp_x = x1; x1 = x2; x2 = temp_x;
+        float   temp_z = z1; z1 = z2; z2 = temp_z;
+        float   temp_i = i1; i1 = i2; i2 = temp_i;
+        Vetor3D temp_n = n1; n1 = n2; n2 = temp_n;
+        Vetor3D temp_m = m1; m1 = m2; m2 = temp_m;
+    }
 
-    float i0 = t.intensidades[0];
-    float i1 = t.intensidades[1];
-    float i2 = t.intensidades[2];
+    int início_x = (int)ceilf(x1);
+    int fim_x = (int)ceilf(x2);
 
-    ordenar_vértices_por_y(&v0, &v1, &v2, &i0, &i1, &i2);
+    if (início_x < 0) início_x = 0;
+    if (fim_x > tela->largura) fim_x = tela->largura;
+
+    float dx = x2 - x1;
+
+    for (int x = início_x; x < fim_x; x++) {
+        float t = (dx != 0.0f) ? ((float)x - x1) / dx : 0.0f;
+        float inv_w = z1 + t * (z2 - z1);
+        int índice = y * tela->largura + x;
+
+        if (inv_w > tela->buffer_de_profundidade[índice]) {
+            tela->buffer_de_profundidade[índice] = inv_w;
+            float intensidade_atual;
+
+            if (modo == SOMBREAMENTO_PHONG) {
+                Vetor3D normal_atual = vetor3d_interpolar(n1, n2, t);
+                Vetor3D pos_mundo_atual = vetor3d_interpolar(m1, m2, t);
+                intensidade_atual = calcular_fator_iluminação_phong(normal_atual, direção_luz, pos_mundo_atual);
+            } else {
+                intensidade_atual = i1 + t * (i2 - i1);
+            }
+
+            tela->píxeis[índice] = cor_multiplicar_intensidade(cor_base, intensidade_atual);
+        }
+    }
+}
+
+void desenhar_triângulo_sombreado(
+    Tela* tela, Triângulo t_proj, Triângulo t_mundo,
+    uint32_t cor_base, Vetor3D direção_luz, ModoSombreamento modo
+) {
+    Vetor3D v0 = t_proj.vértices[0], v1 = t_proj.vértices[1], v2 = t_proj.vértices[2];
+    float   i0 = t_proj.intensidades[0], i1 = t_proj.intensidades[1], i2 = t_proj.intensidades[2];
+    Vetor3D n0 = t_proj.normais[0], n1 = t_proj.normais[1], n2 = t_proj.normais[2];
+    Vetor3D m0 = t_mundo.vértices[0], m1 = t_mundo.vértices[1], m2 = t_mundo.vértices[2];
+
+    ordenar_vértices_por_y(&v0, &v1, &v2, &i0, &i1, &i2, &n0, &n1, &n2, &m0, &m1, &m2);
 
     if (v0.y == v2.y) return;
 
@@ -351,19 +441,23 @@ void desenhar_triângulo_sombreado(Tela* tela, Triângulo t, uint32_t cor_base) 
         float t_total = (float)(y - v0.y) / (v2.y - v0.y);
         float t_segmento = na_metade_superior ? (float)(y - v0.y) / (v1.y - v0.y) : (float)(y - v1.y) / (v2.y - v1.y);
 
-        float ax = v0.x + t_total * (v2.x - v0.x);
-        float az = v0.z + t_total * (v2.z - v0.z);
-        float ai = i0   + t_total * (i2 - i0);
+        float   ax = v0.x + t_total * (v2.x - v0.x);
+        float   az = v0.z + t_total * (v2.z - v0.z);
+        float   ai = i0   + t_total * (i2 - i0);
+        Vetor3D an = vetor3d_interpolar(n0, n2, t_total);
+        Vetor3D am = vetor3d_interpolar(m0, m2, t_total);
 
-        float bx = na_metade_superior ? v0.x + t_segmento * (v1.x - v0.x) : v1.x + t_segmento * (v2.x - v1.x);
-        float bz = na_metade_superior ? v0.z + t_segmento * (v1.z - v0.z) : v1.z + t_segmento * (v2.z - v1.z);
-        float bi = na_metade_superior ? i0   + t_segmento * (i1 - i0)   : i1   + t_segmento * (i2 - i1);
+        float   bx = na_metade_superior ? v0.x + t_segmento * (v1.x - v0.x) : v1.x + t_segmento * (v2.x - v1.x);
+        float   bz = na_metade_superior ? v0.z + t_segmento * (v1.z - v0.z) : v1.z + t_segmento * (v2.z - v1.z);
+        float   bi = na_metade_superior ? i0   + t_segmento * (i1 - i0)   : i1   + t_segmento * (i2 - i1);
+        Vetor3D bn = na_metade_superior ? vetor3d_interpolar(n0, n1, t_segmento) : vetor3d_interpolar(n1, n2, t_segmento);
+        Vetor3D bm = na_metade_superior ? vetor3d_interpolar(m0, m1, t_segmento) : vetor3d_interpolar(m1, m2, t_segmento);
 
-        desenhar_linha_z_buffer_gouraud(tela, y, ax, az, ai, bx, bz, bi, cor_base);
+        desenhar_linha_z_buffer(tela, y, ax, az, ai, an, am, bx, bz, bi, bn, bm, cor_base, direção_luz, modo);
     }
 }
 
-void renderizar_objeto(Tela* tela, InstânciaObjeto obj, Matriz4x4 mat_projeção, Vetor3D direção_luz, uint32_t cor_base, bool usar_gouraud) {
+void renderizar_objeto(Tela* tela, InstânciaObjeto obj, Matriz4x4 mat_projeção, Vetor3D direção_luz, uint32_t cor_base, ModoSombreamento modo) {
     Matriz4x4 mat_rot_y = matriz4x4_rotação_y(obj.rotação.y);
     Matriz4x4 mat_rot_x = matriz4x4_rotação_x(obj.rotação.x);
     Matriz4x4 mat_rotação = matriz4x4_multiplicar(mat_rot_x, mat_rot_y);
@@ -379,7 +473,11 @@ void renderizar_objeto(Tela* tela, InstânciaObjeto obj, Matriz4x4 mat_projeçã
         }
 
         if (verificar_face_visível(t_transformado)) {
-            if (usar_gouraud) {
+            if (modo == SOMBREAMENTO_PHONG) {
+                for (int v = 0; v < 3; v++) {
+                    t_projetado.normais[v] = matriz4x4_multiplicar_vetor3d(mat_rotação, t_original.normais[v]);
+                }
+            } else if (modo == SOMBREAMENTO_GOURAUD) {
                 for (int v = 0; v < 3; v++) {
                     Vetor3D normal_rodada = matriz4x4_multiplicar_vetor3d(mat_rotação, t_original.normais[v]);
                     t_projetado.intensidades[v] = calcular_fator_iluminação(normal_rodada, direção_luz);
@@ -401,11 +499,12 @@ void renderizar_objeto(Tela* tela, InstânciaObjeto obj, Matriz4x4 mat_projeçã
                 );
             }
 
-            desenhar_triângulo_sombreado(tela, t_projetado, cor_base);
+            desenhar_triângulo_sombreado(tela, t_projetado, t_transformado, cor_base, direção_luz, modo);
         }
     }
 }
 
+#include <time.h>
 #include <SDL3/SDL.h>
 
 typedef struct {
@@ -502,25 +601,37 @@ int main(int argc, char* argv[]) {
     );
 
     bool em_execução = true;
-    bool modo_anterior = false;
+
+    srand((unsigned int)time(NULL));
+    uint64_t bloco_tempo_anterior = UINT64_MAX;
+    ModoSombreamento modo_atual = SOMBREAMENTO_PLANO;
+
+    const char* títulos_janela[] = {
+        "Demonstração em C23 - Flat Shading",
+        "Demonstração em C23 - Gouraud Shading",
+        "Demonstração em C23 - Phong Shading"
+    };
 
     while (em_execução) {
         processar_eventos(&em_execução);
 
-        bool usar_gouraud = ((SDL_GetTicks() / 5000) % 2) == 1;
-        if (usar_gouraud != modo_anterior) {
-            SDL_SetWindowTitle(
-                sistema_visual.janela,
-                usar_gouraud ? "Demonstração em C23 - Gouraud Shading" : "Demonstração em C23 - Flat Shading"
-            );
-            modo_anterior = usar_gouraud;
+        uint64_t bloco_tempo_atual = SDL_GetTicks() / 5000;
+        if (bloco_tempo_atual != bloco_tempo_anterior) {
+            ModoSombreamento novo_modo;
+            do {
+                novo_modo = (ModoSombreamento)(rand() % 3);
+            } while (novo_modo == modo_atual);
+
+            modo_atual = novo_modo;
+            SDL_SetWindowTitle(sistema_visual.janela, títulos_janela[modo_atual]);
+            bloco_tempo_anterior = bloco_tempo_atual;
         }
 
         objeto.rotação.y += 0.005f;
         objeto.rotação.x += 0.002f;
 
         tela_limpar(&tela, 0xFF101015);
-        renderizar_objeto(&tela, objeto, mat_projeção, direção_luz, cor_base_objeto, usar_gouraud);
+        renderizar_objeto(&tela, objeto, mat_projeção, direção_luz, cor_base_objeto, modo_atual);
         atualizar_janela_com_tela(&sistema_visual, &tela);
     }
 
