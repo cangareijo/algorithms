@@ -393,7 +393,7 @@ double calculateEffectiveGraphResistance(const Graph *g);
 double calculateRandicIndex(const Graph *g);
 double calculateZagrebIndex(const Graph *g);
 double calculateSecondZagrebIndex(const Graph *g);
-double calculateNaturalConnectivity(const Graph *g);
+double calculate_natural_connectivity(const Graph *g);
 double calculatePercolationThreshold(const Graph *g);
 double calculateCorePeripheralScore(const Graph *g);
 double calculateSymmetryRatio(const Graph *g);
@@ -7642,50 +7642,17 @@ double calculateSecondZagrebIndex(const Graph *g) {
   return sum / 2;
 }
 
-double calculateNaturalConnectivity(const Graph *g) {
-  if (!g || g->size == 0 || !g->edges) return 0.0;
+double calculate_natural_connectivity(const Graph *g) {
+  if (!g || g->size == 0 || !g->edges) return 0;
   unsigned n = g->size;
-  double (*matrix)[n] = calloc(n, sizeof(double[n]));
-  if (!matrix) return 0.0;
-  for (unsigned i = 0; i < n; i++)
-    for (Edge *e = g->edges[i]; e; e = e->next)
+  double A[n][n] = {}, evals[n];
+  for (unsigned v = 0; v < n; v++)
+    for (Edge *e = g->edges[v]; e; e = e->next)
       if (e->destination < n)
-        matrix[i][e->destination] += e->weight;
-  unsigned max_sweeps = 50;
-  double epsilon = 1e-12;
-  for (unsigned sweep = 0; sweep < max_sweeps; sweep++) {
-    bool rotated = false;
-    for (unsigned p = 0; p < n; p++)
-      for (unsigned q = p + 1; q < n; q++) {
-        double apq = matrix[p][q];
-        if (fabs(apq) < epsilon) continue;
-        rotated = true;
-        double app = matrix[p][p];
-        double aqq = matrix[q][q];
-        double tau = (aqq - app) / (2.0 * apq);
-        double t = tau >= 0.0 ? 1.0 / (tau + sqrt(1.0 + tau * tau)) : -1.0 / (-tau + sqrt(1.0 + tau * tau));
-        double c = 1.0 / sqrt(1.0 + t * t);
-        double s = t * c;
-        double tau_opt = s / (1.0 + c);
-        matrix[p][p] = app - t * apq;
-        matrix[q][q] = aqq + t * apq;
-        matrix[p][q] = 0.0;
-        matrix[q][p] = 0.0;
-        for (unsigned i = 0; i < n; i++)
-          if (i != p && i != q) {
-            double a_ip = matrix[i][p];
-            double a_iq = matrix[i][q];
-            matrix[i][p] = a_ip - s * (a_iq + tau_opt * a_ip);
-            matrix[p][i] = matrix[i][p];
-            matrix[i][q] = a_iq + s * (a_ip - tau_opt * a_iq);
-            matrix[q][i] = matrix[i][q];
-          }
-      }
-    if (!rotated) break;
-  }
-  double sum_exp = 0.0;
-  for (unsigned i = 0; i < n; i++) sum_exp += exp(matrix[i][i]);
-  free(matrix);
+        A[v][e->destination] += e->weight;
+  jacobi_eigenvalues(n, A, evals);
+  double sum_exp = 0;
+  for (unsigned v = 0; v < n; v++) sum_exp += exp(evals[v]);
   return log(sum_exp / n);
 }
 
@@ -7815,80 +7782,18 @@ double calculateCorePeripheralScore(const Graph *g) {
 }
 
 double calculateSymmetryRatio(const Graph *g) {
-  if (!g || g->size == 0 || !g->edges) {
-    return 0.0;
-  }
+  if (!g || g->size == 0 || !g->edges) return 0;
   unsigned n = g->size;
-  double matrix[n][n] = {};
-  for (unsigned v = 0; v < n; v++) {
-    for (Edge *e = g->edges[v]; e; e = e->next) {
-      if (e->destination < n) {
+  double matrix[n][n] = {}, eigenvalues[n];
+  for (unsigned v = 0; v < n; v++)
+    for (Edge *e = g->edges[v]; e; e = e->next)
+      if (e->destination < n)
         matrix[v][e->destination] = e->weight;
-      }
-    }
-  }
-  double q[n][n];
-  double r[n][n];
-  for (unsigned iteration = 0; iteration < 100; iteration++) {
-    for (unsigned u = 0; u < n; u++) {
-      for (unsigned v = 0; v < n; v++) {
-        q[u][v] = 0.0;
-        r[u][v] = 0.0;
-      }
-    }
-    for (unsigned v = 0; v < n; v++) {
-      for (unsigned u = 0; u < n; u++) {
-        q[u][v] = matrix[u][v];
-      }
-      for (unsigned u = 0; u < v; u++) {
-        double dot = 0.0;
-        for (unsigned w = 0; w < n; w++) {
-          dot += matrix[w][v] * q[w][u];
-        }
-        r[u][v] = dot;
-        for (unsigned w = 0; w < n; w++) {
-          q[w][v] -= r[u][v] * q[w][u];
-        }
-      }
-      double norm = 0.0;
-      for (unsigned w = 0; w < n; w++) {
-        norm += q[w][v] * q[w][v];
-      }
-      norm = sqrt(norm);
-      r[v][v] = norm;
-      if (norm > 1e-9) {
-        for (unsigned w = 0; w < n; w++) {
-          q[w][v] /= norm;
-        }
-      }
-    }
-    for (unsigned u = 0; u < n; u++) {
-      for (unsigned v = 0; v < n; v++) {
-        double sum = 0.0;
-        for (unsigned w = 0; w < n; w++) {
-          sum += r[u][w] * q[w][v];
-        }
-        matrix[u][v] = sum;
-      }
-    }
-  }
-  double eigenvalues[n];
-  bool visited[n];
-  for (unsigned u = 0; u < n; u++) {
-    eigenvalues[u] = matrix[u][u];
-    visited[u] = false;
-  }
+  qr_real_eigenvalues(n, matrix, eigenvalues);
   unsigned unique_count = 0;
-  for (unsigned u = 0; u < n; u++) {
-    if (!visited[u]) {
+  for (unsigned v = 0; v < n; v++)
+    if (v == 0 || fabs(eigenvalues[v] - eigenvalues[v - 1]) >= 1e-4)
       unique_count++;
-      for (unsigned j = u + 1; j < n; j++) {
-        if (fabs(eigenvalues[u] - eigenvalues[j]) < 1e-4) {
-          visited[j] = true;
-        }
-      }
-    }
-  }
   return (double)unique_count / n;
 }
 
@@ -8007,62 +7912,32 @@ double calculate_balaban_j_index(const Graph *g) {
 
 double calculate_von_neumann_entropy(const Graph *g) {
   if (!g || g->size <= 1 || !g->edges) return 0;
-  double L[g->size][g->size] = {};
-  for (unsigned u = 0; u < g->size; u++)
+  unsigned n = g->size;
+  double L[n][n] = {}, evals[n];
+  for (unsigned u = 0; u < n; u++)
     for (Edge *e = g->edges[u]; e; e = e->next)
-      if (e->destination < g->size && u != e->destination)
+      if (e->destination < n && u != e->destination)
         L[u][e->destination] += e->weight;
-  for (unsigned u = 0; u < g->size; u++)
-    for (unsigned v = u + 1; v < g->size; v++) {
-      double average = (L[u][v] + L[v][u]) / 2;
-      L[u][v] = average;
-      L[v][u] = average;
-    }
-  for (unsigned u = 0; u < g->size; u++)
-    for (unsigned v = 0; v < g->size; v++)
+  for (unsigned u = 0; u < n; u++)
+    for (unsigned v = u + 1; v < n; v++)
+      L[u][v] = L[v][u] = (L[u][v] + L[v][u]) / 2;
+  for (unsigned u = 0; u < n; u++)
+    for (unsigned v = 0; v < n; v++)
       if (u != v) {
         L[u][u] += L[u][v];
         L[u][v] = -L[u][v];
       }
   double trace_L = 0;
-  for (unsigned u = 0; u < g->size; u++) trace_L += L[u][u];
+  for (unsigned u = 0; u < n; u++) trace_L += L[u][u];
   if (trace_L <= 1e-12) return 0;
-  double Q[g->size][g->size];
-  double R[g->size][g->size];
-  for (unsigned u = 0; u < g->size; u++)
-    for (unsigned v = 0; v < g->size; v++)
+  for (unsigned u = 0; u < n; u++)
+    for (unsigned v = 0; v < n; v++)
       L[u][v] /= trace_L;
-  for (unsigned i = 0; i < 500; i++) {
-    for (unsigned v = 0; v < g->size; v++) {
-      for (unsigned u = 0; u < g->size; u++) {
-        Q[u][v] = L[u][v];
-        R[u][v] = 0;
-      }
-      for (unsigned w = 0; w < v; w++) {
-        double dot = 0;
-        for (unsigned u = 0; u < g->size; u++) dot += L[u][v] * Q[u][w];
-        R[w][v] = dot;
-        for (unsigned u = 0; u < g->size; u++) Q[u][v] -= dot * Q[u][w];
-      }
-      double norm = 0;
-      for (unsigned u = 0; u < g->size; u++) norm += Q[u][v] * Q[u][v];
-      norm = sqrt(norm);
-      R[v][v] = norm;
-      if (norm > 1e-12)
-        for (unsigned u = 0; u < g->size; u++)
-          Q[u][v] /= norm;
-    }
-    for (unsigned u = 0; u < g->size; u++)
-      for (unsigned v = 0; v < g->size; v++) {
-        double sum = 0;
-        for (unsigned w = 0; w < g->size; w++) sum += R[u][w] * Q[w][v];
-        L[u][v] = sum;
-      }
-  }
+  jacobi_eigenvalues(n, L, evals);
   double entropy = 0;
-  for (unsigned u = 0; u < g->size; u++)
-    if (L[u][u] > 1e-12)
-      entropy -= L[u][u] * log(L[u][u]);
+  for (unsigned u = 0; u < n; u++)
+    if (evals[u] > 1e-12)
+      entropy -= evals[u] * log(evals[u]);
   return entropy;
 }
 
@@ -8890,50 +8765,7 @@ double calculatePathWeight(const Graph *g, const unsigned *path, unsigned length
         if (e->destination < g->size && degrees[e->destination] > 0)
           matrix[v][e->destination] = -e->weight / sqrt(degrees[v] * degrees[e->destination]);
     }
-  unsigned m = g->size;
-  while (m > 1) {
-    if (fabs(matrix[m - 1][m - 2]) < 1e-9) {
-      m--;
-      continue;
-    }
-    double shift = matrix[m - 1][m - 1];
-    double Q[m][m];
-    double R[m][m] = {};
-    for (unsigned u = 0; u < m; u++)
-      for (unsigned v = 0; v < m; v++) {
-        Q[u][v] = matrix[u][v];
-        if (u == v) Q[u][v] -= shift;
-      }
-    for (unsigned w = 0; w < m; w++) {
-      for (unsigned u = 0; u < m; u++) R[w][w] += Q[u][w] * Q[u][w];
-      R[w][w] = sqrt(R[w][w]);
-      if (R[w][w] > 1e-12)
-        for (unsigned u = 0; u < m; u++)
-          Q[u][w] /= R[w][w];
-      for (unsigned v = w + 1; v < m; v++) {
-        for (unsigned u = 0; u < m; u++) R[w][v] += Q[u][w] * Q[u][v];
-        for (unsigned u = 0; u < m; u++) Q[u][v] -= R[w][v] * Q[u][w];
-      }
-    }
-    for (unsigned u = 0; u < m; u++)
-      for (unsigned v = 0; v < m; v++) {
-        double sum = 0;
-        for (unsigned k = u; k < m; k++) sum += R[u][k] * Q[k][v];
-        matrix[u][v] = sum + (u == v ? shift : 0);
-      }
-  }
-  for (unsigned v = 0; v < g->size; v++) spectrum[v] = matrix[v][v];
-  for (unsigned u = 0; u < g->size - 1; u++) {
-    unsigned minimum_v = u;
-    for (unsigned v = u + 1; v < g->size; v++)
-      if (spectrum[v] < spectrum[minimum_v])
-        minimum_v = v;
-    if (minimum_v != u) {
-      double temporary = spectrum[u];
-      spectrum[u] = spectrum[minimum_v];
-      spectrum[minimum_v] = temporary;
-    }
-  }
+  jacobi_eigenvalues(g->size, matrix, spectrum);
   return spectrum;
 }
 
@@ -8941,77 +8773,20 @@ double calculatePathWeight(const Graph *g, const unsigned *path, unsigned length
   if (!g || (g->size > 0 && !g->edges)) return nullptr;
   double *spectrum = malloc(g->size * sizeof(double));
   if (g->size == 0 || !spectrum) return spectrum;
-  double D[g->size][g->size];
+  double **D = create_distance_matrix_by_floyd_warshall(g);
+  if (!D) {
+    free(spectrum);
+    return nullptr;
+  }
+  double LD[g->size][g->size] = {};
   for (unsigned u = 0; u < g->size; u++)
     for (unsigned v = 0; v < g->size; v++)
-      D[u][v] = u == v ? 0 : INFINITY;
-  for (unsigned u = 0; u < g->size; u++)
-    for (Edge *e = g->edges[u]; e; e = e->next)
-      if (e->destination < g->size && e->weight < D[u][e->destination]) {
-        D[u][e->destination] = e->weight;
-        D[e->destination][u] = e->weight;
+      if (u != v && D[u][v] < INFINITY) {
+        LD[u][u] += D[u][v];
+        LD[u][v] = -D[u][v];
       }
-  for (unsigned w = 0; w < g->size; w++)
-    for (unsigned u = 0; u < g->size; u++)
-      for (unsigned v = 0; v < g->size; v++) {
-        double dist = D[u][w] + D[w][v];
-        if (dist < D[u][v]) D[u][v] = dist;
-      }
-  double LD[g->size][g->size];
-  for (unsigned u = 0; u < g->size; u++) {
-    double row_sum = 0;
-    for (unsigned v = 0; v < g->size; v++)
-      if (D[u][v] < INFINITY)
-        row_sum += D[u][v];
-    for (unsigned v = 0; v < g->size; v++)
-      if (u == v)
-        LD[u][v] = row_sum;
-      else
-        LD[u][v] = D[u][v] < INFINITY ? -D[u][v] : 0;
-  }
-  unsigned max_iterations = 1000;
-  for (unsigned iter = 0; iter < max_iterations; iter++) {
-    unsigned p = 0, q = 1;
-    double max_offdiag = 0;
-    for (unsigned u = 0; u < g->size; u++)
-      for (unsigned v = u + 1; v < g->size; v++)
-        if (fabs(LD[u][v]) > max_offdiag) {
-          max_offdiag = fabs(LD[u][v]);
-          p = u;
-          q = v;
-        }
-    if (max_offdiag < 1e-12) break;
-    double theta = (LD[q][q] - LD[p][p]) / (2 * LD[p][q]);
-    double t = theta >= 0 ? 1 / (theta + sqrt(1 + theta * theta)) : -1 / (-theta + sqrt(1 + theta * theta));
-    double c = 1 / sqrt(1 + t * t);
-    double s = t * c;
-    double l_pp = LD[p][p];
-    double l_qq = LD[q][q];
-    double l_pq = LD[p][q];
-    LD[p][p] = c * c * l_pp - 2 * s * c * l_pq + s * s * l_qq;
-    LD[q][q] = s * s * l_pp + 2 * s * c * l_pq + c * c * l_qq;
-    LD[p][q] = 0;
-    LD[q][p] = 0;
-    for (unsigned u = 0; u < g->size; u++)
-      if (u != p && u != q) {
-        double l_up = LD[u][p];
-        double l_uq = LD[u][q];
-        LD[u][p] = c * l_up - s * l_uq;
-        LD[p][u] = LD[u][p];
-        LD[u][q] = s * l_up + c * l_uq;
-        LD[q][u] = LD[u][q];
-      }
-  }
-  for (unsigned u = 0; u < g->size; u++) spectrum[u] = LD[u][u];
-  for (unsigned u = 0; u < g->size - 1; u++) {
-    unsigned min_w = u;
-    for (unsigned v = u + 1; v < g->size; v++)
-      if (spectrum[v] < spectrum[min_w])
-        min_w = v;
-    double temporary = spectrum[u];
-    spectrum[u] = spectrum[min_w];
-    spectrum[min_w] = temporary;
-  }
+  freeMatrix(D, g->size);
+  jacobi_eigenvalues(g->size, LD, spectrum);
   return spectrum;
 }
 
@@ -9019,65 +8794,19 @@ double calculatePathWeight(const Graph *g, const unsigned *path, unsigned length
   if (!g || (g->size > 0 && !g->edges)) return nullptr;
   double *spectrum = malloc(g->size * sizeof(double));
   if (g->size == 0 || !spectrum) return spectrum;
-  double a[g->size][g->size] = {};
+  double Q[g->size][g->size] = {};
   for (unsigned u = 0; u < g->size; u++)
     for (Edge *e = g->edges[u]; e; e = e->next)
       if (e->destination < g->size)
-        a[u][e->destination] += e->weight;
+        Q[u][e->destination] += e->weight;
   for (unsigned u = 0; u < g->size; u++)
-    for (unsigned v = u + 1; v < g->size; v++) {
-      double symmetric_weight = (a[u][v] + a[v][u]) / 2;
-      a[u][v] = symmetric_weight;
-      a[v][u] = symmetric_weight;
-    }
-  for (unsigned u = 0; u < g->size; u++) {
-    double degree = 0;
-    for (unsigned v = 0; v < g->size; v++) degree += a[u][v];
-    a[u][u] += degree;
-  }
-  unsigned max_iterations = 10000;
-  double epsilon = 1e-12;
-  for (unsigned iter = 0; iter < max_iterations; ++iter) {
-    unsigned p = 0, q = 1;
-    double max_val = 0;
-    for (unsigned u = 0; u < g->size; u++)
-      for (unsigned v = u + 1; v < g->size; v++) {
-        double val = fabs(a[u][v]);
-        if (val > max_val) {
-          max_val = val;
-          p = u;
-          q = v;
-        }
-      }
-    if (max_val < epsilon) break;
-    double app = a[p][p];
-    double aqq = a[q][q];
-    double apq = a[p][q];
-    double phi = 0.5 * atan2(2 * apq, aqq - app);
-    double c = cos(phi);
-    double s = sin(phi);
-    for (unsigned u = 0; u < g->size; u++)
-      if (u != p && u != q) {
-        double a_up = a[u][p];
-        double a_uq = a[u][q];
-        a[u][p] = c * a_up - s * a_uq;
-        a[p][u] = a[u][p];
-        a[u][q] = c * a_uq + s * a_up;
-        a[q][u] = a[u][q];
-      }
-    a[p][p] = c * c * app - 2 * s * c * apq + s * s * aqq;
-    a[q][q] = s * s * app + 2 * s * c * apq + c * c * aqq;
-    a[p][q] = 0;
-    a[q][p] = 0;
-  }
-  for (unsigned u = 0; u < g->size; u++) spectrum[u] = a[u][u];
-  for (unsigned u = 1; u < g->size; u++)
-    for (unsigned v = 1; v < g->size; v++)
-      if (spectrum[v - 1] > spectrum[v]) {
-        double temporary = spectrum[v - 1];
-        spectrum[v - 1] = spectrum[v];
-        spectrum[v] = temporary;
-      }
+    for (unsigned v = u + 1; v < g->size; v++)
+      Q[u][v] = Q[v][u] = (Q[u][v] + Q[v][u]) / 2;
+  for (unsigned u = 0; u < g->size; u++)
+    for (unsigned v = 0; v < g->size; v++)
+      if (u != v)
+        Q[u][u] += Q[u][v];
+  jacobi_eigenvalues(g->size, Q, spectrum);
   return spectrum;
 }
 
