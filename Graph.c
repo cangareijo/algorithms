@@ -20,7 +20,7 @@ void freeBooleanMatrix(bool **matrix, unsigned m);
 
 void jacobi_eigenvalues(unsigned n, double A[n][n], double eigenvalues[n]);
 void qr_real_eigenvalues(unsigned n, const double A[n][n], double evals[n]);
-void qr_eigenvalues(unsigned n, double complex A[n][n], double complex evals[n]);
+void qr_eigenvalues(unsigned n, const double complex A[n][n], double complex evals[n]);
 void freeMatrix(double **matrix, unsigned m);
 double calculateEuclideanNorm(double *a, unsigned n);
 double **allocate_zero_matrix(unsigned m, unsigned n);
@@ -544,66 +544,33 @@ void jacobi_eigenvalues(unsigned n, double A[n][n], double evals[n]) {
       }
 }
 
-static void qr_step(unsigned m, unsigned n, double complex A[n][n], double complex shift) {
-  double complex Q[m][m] = {}, R[m][m] = {};
-  for (unsigned i = 0; i < m; i++) {
-    A[i][i] -= shift;
-    Q[i][i] = 1;
+void qr_eigenvalues(unsigned n, const double complex A[n][n], double complex evals[n]) {
+  if (n == 0 || !A || !evals) return;
+  double complex c[n + 1] = {}, B[n][n] = {}, T[n][n];
+  c[n] = 1;
+  for (unsigned i = 0; i < n; i++) B[i][i] = 1;
+  for (unsigned step = 1; step <= n; step++) {
+    double complex trace = 0;
+    for (unsigned i = 0; i < n; i++)
+      for (unsigned j = 0; j < n; j++) {
+        T[i][j] = 0;
+        for (unsigned k = 0; k < n; k++) T[i][j] += A[i][k] * B[k][j];
+        if (i == j) trace += T[i][j];
+      }
+    c[n - step] = -trace / step;
+    for (unsigned i = 0; i < n; i++)
+      for (unsigned j = 0; j < n; j++)
+        B[i][j] = T[i][j] + (i == j ? c[n - step] : 0);
   }
-  for (unsigned k = 0; k < m; k++) {
-    double norm = 0;
-    for (unsigned i = k; i < m; i++) norm += cabs(A[i][k]) * cabs(A[i][k]);
-    norm = sqrt(norm);
-    R[k][k] = norm;
-    if (norm == 0) continue;
-    for (unsigned i = k; i < m; i++) Q[i][k] = A[i][k] / norm;
-    for (unsigned j = k + 1; j < m; j++) {
-      double complex dot = 0;
-      for (unsigned i = k; i < m; i++) dot += conj(Q[i][k]) * A[i][j];
-      R[k][j] = dot;
-      for (unsigned i = k; i < m; i++) A[i][j] -= Q[i][k] * dot;
+  for (unsigned i = 0; i < n; i++) evals[i] = cpow(0.4 + 0.9 * I, i);
+  for (int iter = 0; iter < 2000; iter++)
+    for (unsigned i = 0; i < n; i++) {
+      double complex num = 0, denom = 1;
+      for (int k = n; k >= 0; k--) num = num * evals[i] + c[k];
+      for (unsigned j = 0; j < n; j++)
+        if (i != j && cabs(evals[i] - evals[j]) > 0) denom *= evals[i] - evals[j];
+      evals[i] -= num / denom;
     }
-  }
-  for (unsigned i = 0; i < m; i++)
-    for (unsigned j = 0; j < m; j++) {
-      double complex sum = (i == j) ? shift : 0;
-      for (unsigned k = 0; k < m; k++) sum += R[i][k] * Q[k][j];
-      A[i][j] = sum;
-    }
-}
-
-void qr_eigenvalues(unsigned n, double complex A[n][n], double complex evals[n]) {
-  if (n > 0 && (!A || !evals)) return;
-  unsigned m = n, iter = 0;
-  const double eps = 1e-12;
-  while (m > 0) {
-    if (m == 1) {
-      evals[0] = A[0][0];
-      break;
-    }
-    double row_norm = 0;
-    for (unsigned j = 0; j < m - 1; j++) row_norm += cabs(A[m - 1][j]);
-    double tol = eps * (cabs(A[m - 2][m - 2]) + cabs(A[m - 1][m - 1]));
-    if (row_norm <= (tol > 0 ? tol : eps)) {
-      evals[m - 1] = A[m - 1][m - 1];
-      m--;
-      iter = 0;
-      continue;
-    }
-    double complex shift;
-    if (iter > 0 && iter % 10 == 0) {
-      shift = cabs(A[m - 1][m - 2]) + 0.5 * I;
-    } else {
-      double complex a = A[m - 2][m - 2], b = A[m - 2][m - 1];
-      double complex c = A[m - 1][m - 2], d = A[m - 1][m - 1];
-      double complex trace = a + d;
-      double complex s = csqrt(trace * trace - 4 * (a * d - b * c));
-      double complex r1 = 0.5 * (trace + s), r2 = 0.5 * (trace - s);
-      shift = (cabs(r1 - d) < cabs(r2 - d)) ? r1 : r2;
-    }
-    qr_step(m, n, A, shift);
-    iter++;
-  }
 }
 
 void qr_real_eigenvalues(unsigned n, const double A[n][n], double evals[n]) {
@@ -1824,55 +1791,13 @@ bool isDirectedBridge(const Graph *g, unsigned u, unsigned v) {
   return n > count_components(g);
 }
 
-static void tarjan_dfs(
-  const Graph *g,
-  unsigned u,
-  unsigned parent_node,
-  unsigned *timer,
-  unsigned discovery[g->size],
-  unsigned low[g->size],
-  unsigned target_u,
-  unsigned target_v,
-  bool *is_bridge)
-{
-  discovery[u] = low[u] = ++(*timer);
-  bool skipped_parent = false;
-  for (Edge *e = g->edges[u]; e; e = e->next) {
-    unsigned v = e->destination;
-    if (v >= g->size) continue;
-    if (v == parent_node && !skipped_parent) {
-      skipped_parent = true;
-      continue;
-    }
-    if (discovery[v] == 0) {
-      tarjan_dfs(g, v, u, timer, discovery, low, target_u, target_v, is_bridge);
-      if (low[v] < low[u]) low[u] = low[v];
-      if (low[v] > discovery[u])
-        if ((u == target_u && v == target_v) || (u == target_v && v == target_u))
-          *is_bridge = true;
-    } else if (discovery[v] < low[u]) {
-      low[u] = discovery[v];
-    }
-  }
-}
-
 bool is_undirected_bridge(const Graph *g, unsigned u, unsigned v) {
-  if (!g || !g->edges || u >= g->size || v >= g->size || u == v) return false;
-  bool edge_exists = false;
-  for (Edge *e = g->edges[u]; e; e = e->next)
-    if (e->destination == v) {
-      edge_exists = true;
-      break;
-    }
-  if (!edge_exists) return false;
-  unsigned discovery[g->size] = {};
-  unsigned low[g->size] = {};
-  unsigned timer = 0;
-  bool is_bridge = false;
-  for (unsigned w = 0; w < g->size; w++)
-    if (discovery[w] == 0)
-      tarjan_dfs(g, w, g->size, &timer, discovery, low, u, v, &is_bridge);
-  return is_bridge;
+  if (!has_undirected_edge(g, u, v)) return false;
+  Graph *copy = copy_graph(g);
+  delete_first_undirected_edge(copy, u, v);
+  bool bridge = count_components(copy) > count_components(g);
+  destroy_graph(copy);
+  return bridge;
 }
 
 bool has_weighted_directed_edge(const Graph *g, unsigned u, unsigned v, double weight) {
@@ -3137,51 +3062,10 @@ static void find_roman_dominating_set_search(
 }
 
 [[nodiscard]] char *graph_to_string(const Graph *g) {
-  typedef struct {
-    unsigned source;
-    const Edge *edge;
-  } FlatEdge;
-  if (!g || (g->size > 0 && !g->edges)) return nullptr;
-  unsigned total_edges = 0;
-  for (unsigned v = 0; v < g->size; v++)
-    for (Edge *e = g->edges[v]; e; e = e->next)
-      total_edges++;
-  FlatEdge edges[total_edges + 1];
-  unsigned i = 0;
-  for (unsigned v = 0; v < g->size; v++)
-    for (Edge *e = g->edges[v]; e; e = e->next)
-      edges[i++] = (FlatEdge){ .source = v, .edge = e };
-  for (unsigned j = 0; j < total_edges; j++)
-    for (unsigned k = j + 1; k < total_edges; k++) {
-      bool swap_needed = false;
-      if (edges[j].source != edges[k].source) {
-        swap_needed = edges[j].source > edges[k].source;
-      } else if (edges[j].edge->destination != edges[k].edge->destination) {
-        swap_needed = edges[j].edge->destination > edges[k].edge->destination;
-      } else {
-        swap_needed = edges[j].edge->weight > edges[k].edge->weight;
-      }
-      if (swap_needed) {
-        FlatEdge swap = edges[j];
-        edges[j] = edges[k];
-        edges[k] = swap;
-      }
-    }
-  size_t length = 3;
-  for (unsigned j = 0; j < total_edges; j++) {
-    const char *format = j == 0 ? "(%u, %u, %g)" : ", (%u, %u, %g)";
-    length += snprintf(nullptr, 0, format, edges[j].source, edges[j].edge->destination, edges[j].edge->weight);
-  }
-  char *string = malloc(length);
-  if (!string) return nullptr;
-  char *cursor = string;
-  cursor += sprintf(cursor, "{");
-  for (unsigned j = 0; j < total_edges; j++) {
-    const char *format = j == 0 ? "(%u, %u, %g)" : ", (%u, %u, %g)";
-    cursor += sprintf(cursor, format, edges[j].source, edges[j].edge->destination, edges[j].edge->weight);
-  }
-  sprintf(cursor, "}");
-  return string;
+  if (!g) return nullptr;
+  unsigned map[g->size];
+  for (unsigned v = 0; v < g->size; v++) map[v] = v;
+  return mapped_graph_to_string(g, map);
 }
 
 static void graph_to_canonical_string_recursive(const Graph *g, unsigned *permutation, unsigned v, char **best) {
@@ -9358,44 +9242,11 @@ static void solve(unsigned n, double A[n][n], double b[n], double x[n]) {
   double complex *eigenvalues = calloc(n, sizeof(double complex));
   if (!eigenvalues) return nullptr;
   double complex A[n][n] = {};
-  for (unsigned u = 0; u < n; u++)
-    for (Edge *e = g->edges[u]; e; e = e->next)
+  for (unsigned v = 0; v < n; v++)
+    for (Edge *e = g->edges[v]; e; e = e->next)
       if (e->destination < n)
-        A[u][e->destination] += e->weight;
-  unsigned m = n;
-  unsigned iter = 0;
-  const double eps = 1e-12;
-  while (m > 0) {
-    if (m == 1) {
-      eigenvalues[0] = A[0][0];
-      break;
-    }
-    double row_norm = 0;
-    for (unsigned j = 0; j < m - 1; j++) row_norm += cabs(A[m - 1][j]);
-    double tol = eps * (cabs(A[m - 2][m - 2]) + cabs(A[m - 1][m - 1]));
-    if (row_norm <= (tol > 0 ? tol : eps)) {
-      eigenvalues[m - 1] = A[m - 1][m - 1];
-      m--;
-      iter = 0;
-      continue;
-    }
-    double complex shift;
-    if (iter > 0 && iter % 10 == 0) {
-      shift = cabs(A[m - 1][m - 2]) + 0.5 * I;
-    } else {
-      double complex a = A[m - 2][m - 2];
-      double complex b = A[m - 2][m - 1];
-      double complex c = A[m - 1][m - 2];
-      double complex d = A[m - 1][m - 1];
-      double complex trace = a + d;
-      double complex s = csqrt(trace * trace - 4 * (a * d - b * c));
-      double complex r1 = 0.5 * (trace + s);
-      double complex r2 = 0.5 * (trace - s);
-      shift = (cabs(r1 - d) < cabs(r2 - d)) ? r1 : r2;
-    }
-    qr_step(m, n, A, shift);
-    iter++;
-  }
+        A[v][e->destination] += e->weight;
+  qr_eigenvalues(n, A, eigenvalues);
   return eigenvalues;
 }
 
