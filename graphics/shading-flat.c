@@ -19,6 +19,8 @@ typedef struct {
 
 typedef struct {
     Vetor3D vértices[3];
+    Vetor3D normais[3];
+    float   intensidades[3];
 } Triângulo;
 
 typedef struct {
@@ -67,10 +69,19 @@ float vetor3d_produto_escalar(Vetor3D a, Vetor3D b) {
     return a.x * b.x + a.y * b.y + a.z * b.z;
 }
 
-void ordenar_vértices_por_y(Vetor3D* v0, Vetor3D* v1, Vetor3D* v2) {
-    if (v0->y > v1->y) { Vetor3D tmp = *v0; *v0 = *v1; *v1 = tmp; }
-    if (v0->y > v2->y) { Vetor3D tmp = *v0; *v0 = *v2; *v2 = tmp; }
-    if (v1->y > v2->y) { Vetor3D tmp = *v1; *v1 = *v2; *v2 = tmp; }
+void ordenar_vértices_por_y(Vetor3D* v0, Vetor3D* v1, Vetor3D* v2, float* i0, float* i1, float* i2) {
+    if (v0->y > v1->y) {
+        Vetor3D tmp_v = *v0; *v0 = *v1; *v1 = tmp_v;
+        float   tmp_i = *i0; *i0 = *i1; *i1 = tmp_i;
+    }
+    if (v0->y > v2->y) {
+        Vetor3D tmp_v = *v0; *v0 = *v2; *v2 = tmp_v;
+        float   tmp_i = *i0; *i0 = *i2; *i2 = tmp_i;
+    }
+    if (v1->y > v2->y) {
+        Vetor3D tmp_v = *v1; *v1 = *v2; *v2 = tmp_v;
+        float   tmp_i = *i1; *i1 = *i2; *i2 = tmp_i;
+    }
 }
 
 Matriz4x4 matriz4x4_identidade(void) {
@@ -223,6 +234,17 @@ uint32_t calcular_iluminação_plana(Triângulo t, Vetor3D direção_luz, uint32
     return cor_multiplicar_intensidade(cor_base, fator_total);
 }
 
+float calcular_fator_iluminação(Vetor3D normal, Vetor3D direção_luz) {
+    normal = vetor3d_normalizar(normal);
+    direção_luz = vetor3d_normalizar(direção_luz);
+
+    float intensidade = vetor3d_produto_escalar(normal, direção_luz);
+    if (intensidade < 0.0f) intensidade = 0.0f;
+
+    float ambiente = 0.15f;
+    return ambiente + intensidade * (1.0f - ambiente);
+}
+
 Malha3D malha_criar_esfera(float raio, int anéis, int segmentos) {
     Malha3D malha;
     int max_triângulos = anéis * segmentos * 2;
@@ -242,11 +264,22 @@ Malha3D malha_criar_esfera(float raio, int anéis, int segmentos) {
             Vetor3D v3 = {raio * sinf(phi2) * cosf(theta1), raio * cosf(phi2), raio * sinf(phi2) * sinf(theta1)};
             Vetor3D v4 = {raio * sinf(phi2) * cosf(theta2), raio * cosf(phi2), raio * sinf(phi2) * sinf(theta2)};
 
+            Vetor3D n1 = vetor3d_normalizar(v1);
+            Vetor3D n2 = vetor3d_normalizar(v2);
+            Vetor3D n3 = vetor3d_normalizar(v3);
+            Vetor3D n4 = vetor3d_normalizar(v4);
+
             if (i != 0) {
-                malha.triângulos[malha.total_triângulos++] = (Triângulo){{v1, v2, v3}};
+                malha.triângulos[malha.total_triângulos++] = (Triângulo){
+                    .vértices = {v1, v2, v3},
+                    .normais  = {n1, n2, n3}
+                };
             }
             if (i != anéis - 1) {
-                malha.triângulos[malha.total_triângulos++] = (Triângulo){{v2, v4, v3}};
+                malha.triângulos[malha.total_triângulos++] = (Triângulo){
+                    .vértices = {v2, v4, v3},
+                    .normais  = {n2, n4, n3}
+                };
             }
         }
     }
@@ -262,10 +295,11 @@ Matriz4x4 instância_calcular_matriz_mundo(InstânciaObjeto obj) {
     return matriz4x4_multiplicar(mat_mundo, mat_trans);
 }
 
-void desenhar_linha_z_buffer(Tela* tela, int y, float x1, float z1, float x2, float z2, uint32_t cor) {
+void desenhar_linha_z_buffer_gouraud(Tela* tela, int y, float x1, float z1, float i1, float x2, float z2, float i2, uint32_t cor_base) {
     if (x1 > x2) {
         float temp_x = x1; x1 = x2; x2 = temp_x;
         float temp_z = z1; z1 = z2; z2 = temp_z;
+        float temp_i = i1; i1 = i2; i2 = temp_i;
     }
 
     int início_x = (int)ceilf(x1);
@@ -279,21 +313,26 @@ void desenhar_linha_z_buffer(Tela* tela, int y, float x1, float z1, float x2, fl
     for (int x = início_x; x < fim_x; x++) {
         float t = (dx != 0.0f) ? ((float)x - x1) / dx : 0.0f;
         float inv_w = z1 + t * (z2 - z1);
-        int indice = y * tela->largura + x;
+        int índice = y * tela->largura + x;
 
-        if (inv_w > tela->buffer_de_profundidade[indice]) {
-            tela->buffer_de_profundidade[indice] = inv_w;
-            tela->píxeis[indice] = cor;
+        if (inv_w > tela->buffer_de_profundidade[índice]) {
+            tela->buffer_de_profundidade[índice] = inv_w;
+            float intensidade_atual = i1 + t * (i2 - i1);
+            tela->píxeis[índice] = cor_multiplicar_intensidade(cor_base, intensidade_atual);
         }
     }
 }
 
-void desenhar_triângulo_plano(Tela* tela, Triângulo t, uint32_t cor) {
+void desenhar_triângulo_sombreado(Tela* tela, Triângulo t, uint32_t cor_base) {
     Vetor3D v0 = t.vértices[0];
     Vetor3D v1 = t.vértices[1];
     Vetor3D v2 = t.vértices[2];
 
-    ordenar_vértices_por_y(&v0, &v1, &v2);
+    float i0 = t.intensidades[0];
+    float i1 = t.intensidades[1];
+    float i2 = t.intensidades[2];
+
+    ordenar_vértices_por_y(&v0, &v1, &v2, &i0, &i1, &i2);
 
     if (v0.y == v2.y) return;
 
@@ -304,27 +343,32 @@ void desenhar_triângulo_plano(Tela* tela, Triângulo t, uint32_t cor) {
     if (fim_y > tela->altura) fim_y = tela->altura;
 
     for (int y = início_y; y < fim_y; y++) {
-
         bool na_metade_superior = y < v1.y;
-
-        float t_total = (float)(y - v0.y) / (v2.y - v0.y);
-        float t_segmento = na_metade_superior ? (float)(y - v0.y) / (v1.y - v0.y) : (float)(y - v1.y) / (v2.y - v1.y);
 
         if (na_metade_superior && v0.y == v1.y) continue;
         if (!na_metade_superior && v1.y == v2.y) continue;
 
+        float t_total = (float)(y - v0.y) / (v2.y - v0.y);
+        float t_segmento = na_metade_superior ? (float)(y - v0.y) / (v1.y - v0.y) : (float)(y - v1.y) / (v2.y - v1.y);
+
         float ax = v0.x + t_total * (v2.x - v0.x);
         float az = v0.z + t_total * (v2.z - v0.z);
+        float ai = i0   + t_total * (i2 - i0);
 
         float bx = na_metade_superior ? v0.x + t_segmento * (v1.x - v0.x) : v1.x + t_segmento * (v2.x - v1.x);
         float bz = na_metade_superior ? v0.z + t_segmento * (v1.z - v0.z) : v1.z + t_segmento * (v2.z - v1.z);
+        float bi = na_metade_superior ? i0   + t_segmento * (i1 - i0)   : i1   + t_segmento * (i2 - i1);
 
-        desenhar_linha_z_buffer(tela, y, ax, az, bx, bz, cor);
+        desenhar_linha_z_buffer_gouraud(tela, y, ax, az, ai, bx, bz, bi, cor_base);
     }
 }
 
-void renderizar_objeto(Tela* tela, InstânciaObjeto obj, Matriz4x4 mat_projeção, Vetor3D direção_luz, uint32_t cor_base) {
-    Matriz4x4 mat_mundo = instância_calcular_matriz_mundo(obj);
+void renderizar_objeto(Tela* tela, InstânciaObjeto obj, Matriz4x4 mat_projeção, Vetor3D direção_luz, uint32_t cor_base, bool usar_gouraud) {
+    Matriz4x4 mat_rot_y = matriz4x4_rotação_y(obj.rotação.y);
+    Matriz4x4 mat_rot_x = matriz4x4_rotação_x(obj.rotação.x);
+    Matriz4x4 mat_rotação = matriz4x4_multiplicar(mat_rot_x, mat_rot_y);
+    Matriz4x4 mat_trans = matriz4x4_translação(obj.posição.x, obj.posição.y, obj.posição.z);
+    Matriz4x4 mat_mundo = matriz4x4_multiplicar(mat_rotação, mat_trans);
 
     for (int i = 0; i < obj.malha.total_triângulos; i++) {
         Triângulo t_original = obj.malha.triângulos[i];
@@ -335,7 +379,18 @@ void renderizar_objeto(Tela* tela, InstânciaObjeto obj, Matriz4x4 mat_projeçã
         }
 
         if (verificar_face_visível(t_transformado)) {
-            uint32_t cor_iluminada = calcular_iluminação_plana(t_transformado, direção_luz, cor_base);
+            if (usar_gouraud) {
+                for (int v = 0; v < 3; v++) {
+                    Vetor3D normal_rodada = matriz4x4_multiplicar_vetor3d(mat_rotação, t_original.normais[v]);
+                    t_projetado.intensidades[v] = calcular_fator_iluminação(normal_rodada, direção_luz);
+                }
+            } else {
+                Vetor3D normal_face = triângulo_calcular_normal(t_transformado);
+                float fator_plano = calcular_fator_iluminação(normal_face, direção_luz);
+                t_projetado.intensidades[0] = fator_plano;
+                t_projetado.intensidades[1] = fator_plano;
+                t_projetado.intensidades[2] = fator_plano;
+            }
 
             for (int v = 0; v < 3; v++) {
                 t_projetado.vértices[v] = projetar_vértice(
@@ -346,7 +401,7 @@ void renderizar_objeto(Tela* tela, InstânciaObjeto obj, Matriz4x4 mat_projeçã
                 );
             }
 
-            desenhar_triângulo_plano(tela, t_projetado, cor_iluminada);
+            desenhar_triângulo_sombreado(tela, t_projetado, cor_base);
         }
     }
 }
@@ -447,21 +502,26 @@ int main(int argc, char* argv[]) {
     );
 
     bool em_execução = true;
+    bool modo_anterior = false;
 
     while (em_execução) {
         processar_eventos(&em_execução);
 
+        bool usar_gouraud = ((SDL_GetTicks() / 5000) % 2) == 1;
+        if (usar_gouraud != modo_anterior) {
+            SDL_SetWindowTitle(
+                sistema_visual.janela,
+                usar_gouraud ? "Demonstração em C23 - Gouraud Shading" : "Demonstração em C23 - Flat Shading"
+            );
+            modo_anterior = usar_gouraud;
+        }
+
         objeto.rotação.y += 0.005f;
         objeto.rotação.x += 0.002f;
 
-        uint32_t cor_fundo_tela = 0xFF101015;
-
-        tela_limpar(&tela, cor_fundo_tela);
-
-        renderizar_objeto(&tela, objeto, mat_projeção, direção_luz, cor_base_objeto);
-
+        tela_limpar(&tela, 0xFF101015);
+        renderizar_objeto(&tela, objeto, mat_projeção, direção_luz, cor_base_objeto, usar_gouraud);
         atualizar_janela_com_tela(&sistema_visual, &tela);
-
     }
 
     free(objeto.malha.triângulos);
