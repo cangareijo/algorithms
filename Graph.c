@@ -396,7 +396,7 @@ double calculateSecondZagrebIndex(const Graph *g);
 double calculate_natural_connectivity(const Graph *g);
 double calculatePercolationThreshold(const Graph *g);
 double calculateCorePeripheralScore(const Graph *g);
-double calculateSymmetryRatio(const Graph *g);
+double calculate_symmetry_ratio(const Graph *g);
 double calculate_vulnerability_index(const Graph *g);
 double calculate_graph_tenacity(const Graph *g);
 double calculate_scattering_number(const Graph *g);
@@ -7781,7 +7781,7 @@ double calculateCorePeripheralScore(const Graph *g) {
   return score;
 }
 
-double calculateSymmetryRatio(const Graph *g) {
+double calculate_symmetry_ratio(const Graph *g) {
   if (!g || g->size == 0 || !g->edges) return 0;
   unsigned n = g->size;
   double matrix[n][n] = {}, eigenvalues[n];
