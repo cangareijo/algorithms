@@ -67,6 +67,12 @@ float vetor3d_produto_escalar(Vetor3D a, Vetor3D b) {
     return a.x * b.x + a.y * b.y + a.z * b.z;
 }
 
+void ordenar_vértices_por_y(Vetor3D* v0, Vetor3D* v1, Vetor3D* v2) {
+    if (v0->y > v1->y) { Vetor3D tmp = *v0; *v0 = *v1; *v1 = tmp; }
+    if (v0->y > v2->y) { Vetor3D tmp = *v0; *v0 = *v2; *v2 = tmp; }
+    if (v1->y > v2->y) { Vetor3D tmp = *v1; *v1 = *v2; *v2 = tmp; }
+}
+
 Matriz4x4 matriz4x4_identidade(void) {
     Matriz4x4 mat = {0};
     mat.m[0][0] = 1.0f;
@@ -247,6 +253,15 @@ Malha3D malha_criar_esfera(float raio, int anéis, int segmentos) {
     return malha;
 }
 
+Matriz4x4 instância_calcular_matriz_mundo(InstânciaObjeto obj) {
+    Matriz4x4 mat_rot_y = matriz4x4_rotação_y(obj.rotação.y);
+    Matriz4x4 mat_rot_x = matriz4x4_rotação_x(obj.rotação.x);
+    Matriz4x4 mat_trans = matriz4x4_translação(obj.posição.x, obj.posição.y, obj.posição.z);
+
+    Matriz4x4 mat_mundo = matriz4x4_multiplicar(mat_rot_x, mat_rot_y);
+    return matriz4x4_multiplicar(mat_mundo, mat_trans);
+}
+
 void desenhar_linha_z_buffer(Tela* tela, int y, float x1, float z1, float x2, float z2, uint32_t cor) {
     if (x1 > x2) {
         float temp_x = x1; x1 = x2; x2 = temp_x;
@@ -278,9 +293,7 @@ void desenhar_triângulo_plano(Tela* tela, Triângulo t, uint32_t cor) {
     Vetor3D v1 = t.vértices[1];
     Vetor3D v2 = t.vértices[2];
 
-    if (v0.y > v1.y) { Vetor3D tmp = v0; v0 = v1; v1 = tmp; }
-    if (v0.y > v2.y) { Vetor3D tmp = v0; v0 = v2; v2 = tmp; }
-    if (v1.y > v2.y) { Vetor3D tmp = v1; v1 = v2; v2 = tmp; }
+    ordenar_vértices_por_y(&v0, &v1, &v2);
 
     if (v0.y == v2.y) return;
 
@@ -307,6 +320,34 @@ void desenhar_triângulo_plano(Tela* tela, Triângulo t, uint32_t cor) {
         float bz = na_metade_superior ? v0.z + t_segmento * (v1.z - v0.z) : v1.z + t_segmento * (v2.z - v1.z);
 
         desenhar_linha_z_buffer(tela, y, ax, az, bx, bz, cor);
+    }
+}
+
+void renderizar_objeto(Tela* tela, InstânciaObjeto obj, Matriz4x4 mat_projeção, Vetor3D direção_luz, uint32_t cor_base) {
+    Matriz4x4 mat_mundo = instância_calcular_matriz_mundo(obj);
+
+    for (int i = 0; i < obj.malha.total_triângulos; i++) {
+        Triângulo t_original = obj.malha.triângulos[i];
+        Triângulo t_transformado, t_projetado;
+
+        for (int v = 0; v < 3; v++) {
+            t_transformado.vértices[v] = matriz4x4_multiplicar_vetor3d(mat_mundo, t_original.vértices[v]);
+        }
+
+        if (verificar_face_visível(t_transformado)) {
+            uint32_t cor_iluminada = calcular_iluminação_plana(t_transformado, direção_luz, cor_base);
+
+            for (int v = 0; v < 3; v++) {
+                t_projetado.vértices[v] = projetar_vértice(
+                    t_transformado.vértices[v],
+                    mat_projeção,
+                    tela->largura,
+                    tela->altura
+                );
+            }
+
+            desenhar_triângulo_plano(tela, t_projetado, cor_iluminada);
+        }
     }
 }
 
@@ -417,36 +458,7 @@ int main(int argc, char* argv[]) {
 
         tela_limpar(&tela, cor_fundo_tela);
 
-        Matriz4x4 mat_rot_y = matriz4x4_rotação_y(objeto.rotação.y);
-        Matriz4x4 mat_rot_x = matriz4x4_rotação_x(objeto.rotação.x);
-        Matriz4x4 mat_trans = matriz4x4_translação(objeto.posição.x, objeto.posição.y, objeto.posição.z);
-
-        Matriz4x4 mat_mundo = matriz4x4_multiplicar(mat_rot_x, mat_rot_y);
-        mat_mundo = matriz4x4_multiplicar(mat_mundo, mat_trans);
-
-        for (int i = 0; i < objeto.malha.total_triângulos; i++) {
-            Triângulo t_original = objeto.malha.triângulos[i];
-            Triângulo t_transformado, t_projetado;
-
-            for (int v = 0; v < 3; v++) {
-                t_transformado.vértices[v] = matriz4x4_multiplicar_vetor3d(mat_mundo, t_original.vértices[v]);
-            }
-
-            if (verificar_face_visível(t_transformado)) {
-                uint32_t cor_iluminada = calcular_iluminação_plana(t_transformado, direção_luz, cor_base_objeto);
-
-                for (int v = 0; v < 3; v++) {
-                    t_projetado.vértices[v] = projetar_vértice(
-                        t_transformado.vértices[v],
-                        mat_projeção,
-                        tela.largura,
-                        tela.altura
-                    );
-                }
-
-                desenhar_triângulo_plano(&tela, t_projetado, cor_iluminada);
-            }
-        }
+        renderizar_objeto(&tela, objeto, mat_projeção, direção_luz, cor_base_objeto);
 
         atualizar_janela_com_tela(&sistema_visual, &tela);
 
