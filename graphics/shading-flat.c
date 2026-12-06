@@ -109,6 +109,10 @@ Vetor3D vetor3d_interpolar(Vetor3D a, Vetor3D b, float t) {
     };
 }
 
+Vetor3D vetor3d_multiplicar_escalar(Vetor3D v, float s) {
+    return (Vetor3D){v.x * s, v.y * s, v.z * s};
+}
+
 Matriz4x4 matriz4x4_identidade(void) {
     Matriz4x4 mat = {0};
     mat.m[0][0] = 1.0f;
@@ -398,14 +402,21 @@ void desenhar_linha_z_buffer(
 
         if (inv_w > tela->buffer_de_profundidade[índice]) {
             tela->buffer_de_profundidade[índice] = inv_w;
+
+            float w_atual = 1.0f / inv_w;
             float intensidade_atual;
 
             if (modo == SOMBREAMENTO_PHONG) {
-                Vetor3D normal_atual = vetor3d_interpolar(n1, n2, t);
-                Vetor3D pos_mundo_atual = vetor3d_interpolar(m1, m2, t);
+                Vetor3D normal_sobre_w    = vetor3d_interpolar(n1, n2, t);
+                Vetor3D pos_mundo_sobre_w = vetor3d_interpolar(m1, m2, t);
+
+                Vetor3D normal_atual    = vetor3d_multiplicar_escalar(normal_sobre_w, w_atual);
+                Vetor3D pos_mundo_atual = vetor3d_multiplicar_escalar(pos_mundo_sobre_w, w_atual);
+
                 intensidade_atual = calcular_fator_iluminação_phong(normal_atual, direção_luz, pos_mundo_atual);
             } else {
-                intensidade_atual = i1 + t * (i2 - i1);
+                float intensidade_sobre_w = i1 + t * (i2 - i1);
+                intensidade_atual = intensidade_sobre_w * w_atual;
             }
 
             tela->píxeis[índice] = cor_multiplicar_intensidade(cor_base, intensidade_atual);
@@ -425,6 +436,16 @@ void desenhar_triângulo_sombreado(
     ordenar_vértices_por_y(&v0, &v1, &v2, &i0, &i1, &i2, &n0, &n1, &n2, &m0, &m1, &m2);
 
     if (v0.y == v2.y) return;
+
+    i0 *= v0.z;  i1 *= v1.z;  i2 *= v2.z;
+
+    n0 = vetor3d_multiplicar_escalar(n0, v0.z);
+    n1 = vetor3d_multiplicar_escalar(n1, v1.z);
+    n2 = vetor3d_multiplicar_escalar(n2, v2.z);
+
+    m0 = vetor3d_multiplicar_escalar(m0, v0.z);
+    m1 = vetor3d_multiplicar_escalar(m1, v1.z);
+    m2 = vetor3d_multiplicar_escalar(m2, v2.z);
 
     int início_y = (int)ceilf(v0.y);
     int fim_y = (int)ceilf(v2.y);
