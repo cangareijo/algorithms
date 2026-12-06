@@ -250,22 +250,8 @@ uint32_t cor_multiplicar_intensidade(uint32_t cor, float fator) {
     return ((uint32_t)a << 24) | ((uint32_t)b << 16) | ((uint32_t)g << 8) | (uint32_t)r;
 }
 
-uint32_t calcular_iluminação_plana(Triângulo t, Vetor3D direção_luz, uint32_t cor_base) {
-    Vetor3D normal = vetor3d_normalizar(triângulo_calcular_normal(t));
-
-    direção_luz = vetor3d_normalizar(direção_luz);
-    float intensidade = vetor3d_produto_escalar(normal, direção_luz);
-    if (intensidade < 0.0f) intensidade = 0.0f;
-
-    float ambiente = 0.15f;
-    float fator_total = ambiente + intensidade * (1.0f - ambiente);
-
-    return cor_multiplicar_intensidade(cor_base, fator_total);
-}
-
 float calcular_fator_iluminação(Vetor3D normal, Vetor3D direção_luz) {
     normal = vetor3d_normalizar(normal);
-    direção_luz = vetor3d_normalizar(direção_luz);
 
     float intensidade = vetor3d_produto_escalar(normal, direção_luz);
     if (intensidade < 0.0f) intensidade = 0.0f;
@@ -276,7 +262,6 @@ float calcular_fator_iluminação(Vetor3D normal, Vetor3D direção_luz) {
 
 float calcular_fator_iluminação_phong(Vetor3D normal, Vetor3D direção_luz, Vetor3D pos_mundo) {
     normal = vetor3d_normalizar(normal);
-    direção_luz = vetor3d_normalizar(direção_luz);
 
     float difusa = vetor3d_produto_escalar(normal, direção_luz);
     if (difusa < 0.0f) difusa = 0.0f;
@@ -479,6 +464,8 @@ void desenhar_triângulo_sombreado(
 }
 
 void renderizar_objeto(Tela* tela, InstânciaObjeto obj, Matriz4x4 mat_projeção, Vetor3D direção_luz, uint32_t cor_base, ModoSombreamento modo) {
+    direção_luz = vetor3d_normalizar(direção_luz);
+
     Matriz4x4 mat_rot_y = matriz4x4_rotação_y(obj.rotação.y);
     Matriz4x4 mat_rot_x = matriz4x4_rotação_x(obj.rotação.x);
     Matriz4x4 mat_rotação = matriz4x4_multiplicar(mat_rot_x, mat_rot_y);
@@ -610,7 +597,7 @@ int main(int argc, char* argv[]) {
         .rotação = {0.0f, 0.0f, 0.0f}
     };
 
-    Vetor3D direção_luz = {1.0f, 1.0f, -1.0f};
+    Vetor3D direção_luz = vetor3d_normalizar((Vetor3D){1.0f, 1.0f, -1.0f});
 
     uint32_t cor_base_objeto = 0xFF0096FF;
 
