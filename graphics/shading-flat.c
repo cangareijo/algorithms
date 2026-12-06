@@ -272,11 +272,19 @@ float calcular_fator_iluminação_phong(Vetor3D normal, Vetor3D direção_luz, V
         direção_luz.y + direção_visão.y,
         direção_luz.z + direção_visão.z
     });
-    
-    float spec_ângulo = vetor3d_produto_escalar(normal, meio_vetor);
-    float especular = (spec_ângulo > 0.0f) ? powf(spec_ângulo, 32.0f) : 0.0f;
 
-    float ambiente = 0.15f;
+    float spec_ângulo = vetor3d_produto_escalar(normal, meio_vetor);
+    float especular = 0.0f;
+
+    if (spec_ângulo > 0.0f) {
+        float s2  = spec_ângulo * spec_ângulo;
+        float s4  = s2 * s2;
+        float s8  = s4 * s4;
+        float s16 = s8 * s8;
+        especular = s16 * s16;
+    }
+
+    constexpr float ambiente = 0.15f;
     return ambiente + difusa * (1.0f - ambiente) + especular * 0.5f;
 }
 
