@@ -46,13 +46,13 @@ bool hasSelfLoops(const Graph *g);
 bool isBalanced(const Graph *g);
 bool isEulerianUndirected(const Graph *g);
 bool isEulerianDirected(const Graph *g);
-bool isWeaklyConnected(const Graph *g);
-bool isStronglyConnected(const Graph *g);
+bool is_weakly_connected(const Graph *g);
+bool is_strongly_connected(const Graph *g);
 bool isBipartite(const Graph *g);
 bool isUndirected(const Graph *g);
 bool has_parallel_edges(const Graph *g);
-bool isDirectedForest(const Graph *g);
-bool isUndirectedForest(const Graph *g);
+bool is_directed_forest(const Graph *g);
+bool is_undirected_forest(const Graph *g);
 bool is_directed_tree(const Graph *g);
 bool isUndirectedTree(const Graph *g);
 bool is_directed_path_graph(const Graph *g);
@@ -113,12 +113,12 @@ bool isIndependentSet(const Graph *g, const bool *set);
 bool isVertexCover(const Graph *g, const bool *set);
 bool is_dominating_set(const Graph *g, const bool *set);
 bool is_total_dominating_set(const Graph *g, const bool *set);
+bool is_roman_dominating_set(const Graph *g, const char *set);
 bool is_connected_subset(const Graph *g, const bool *set);
 bool is_subgraph_cyclic(const Graph *g, const bool *set);
 bool is_dominated_vertex(const Graph *g, const bool *set, unsigned v);
 bool is_totally_dominated_vertex(const Graph *g, const bool *set, unsigned v);
 bool is_clique_extension(const Graph *g, const bool *set, unsigned v);
-bool is_roman_dominating_set(const Graph *g, const char *set);
 bool is_roman_dominated_vertex(const Graph *g, const char *set, unsigned v);
 bool isTopologicalSort(const Graph *g, const unsigned *ordering);
 bool is_maximal_matching(const Graph *g, const unsigned *matching);
@@ -263,6 +263,7 @@ unsigned countSinkLeaves(const Graph *g);
 unsigned countUndirectedLeaves(const Graph *g);
 unsigned countParallelEdges(const Graph *g);
 unsigned countIsolatedVertices(const Graph *g);
+unsigned count_weakly_connected_components(const Graph *g);
 unsigned countStronglyConnectedComponents(const Graph *g);
 unsigned count_components(const Graph *g);
 unsigned calculate_maximum_component_size(const Graph *g);
@@ -762,53 +763,12 @@ bool isEulerianDirected(const Graph *g) {
   return true;
 }
 
-bool isWeaklyConnected(const Graph *g) {
-  if (!g) return false;
-  if (g->size <= 1) return true;
-  if (!g->edges) return false;
-  bool visited[g->size] = {};
-  unsigned queue[g->size];
-  unsigned head = 0, tail = 0;
-  visited[0] = true;
-  queue[tail++] = 0;
-  while (head < tail) {
-    unsigned u = queue[head++];
-    for (Edge *e = g->edges[u]; e; e = e->next)
-      if (e->destination < g->size && !visited[e->destination]) {
-        visited[e->destination] = true;
-        queue[tail++] = e->destination;
-      }
-    for (unsigned v = 0; v < g->size; v++)
-      if (!visited[v])
-        for (Edge *e = g->edges[v]; e; e = e->next)
-          if (e->destination == u) {
-            visited[v] = true;
-            queue[tail++] = v;
-            break;
-          }
-  }
-  return tail == g->size;
+bool is_weakly_connected(const Graph *g) {
+  return count_weakly_connected_components(g) <= 1;
 }
 
-static void isStronglyConnectedDfs(const Graph *g, unsigned v, bool visited[g->size]) {
-  visited[v] = true;
-  for (const Edge *e = g->edges[v]; e; e = e->next)
-    if (e->destination < g->size && !visited[e->destination])
-      isStronglyConnectedDfs(g, e->destination, visited);
-}
-
-bool isStronglyConnected(const Graph *g) {
-  if (!g) return false;
-  if (g->size <= 1) return true;
-  if (!g->edges) return false;
-  for (unsigned u = 0; u < g->size; u++) {
-    bool visited[g->size] = {};
-    isStronglyConnectedDfs(g, u, visited);
-    for (unsigned v = 0; v < g->size; v++)
-      if (!visited[v])
-        return false;
-  }
-  return true;
+bool is_strongly_connected(const Graph *g) {
+  return countStronglyConnectedComponents(g) <= 1;
 }
 
 bool isBipartite(const Graph *g) {
@@ -864,25 +824,16 @@ bool has_parallel_edges(const Graph *g) {
   return false;
 }
 
-bool isDirectedForest(const Graph *g) {
+bool is_directed_forest(const Graph *g) {
   if (!g) return false;
-  if (g->size == 0) return true;
-  if (!g->edges) return false;
-  unsigned in_degree[g->size] = {};
+  if (hasDirectedCycle(g)) return false;
   for (unsigned v = 0; v < g->size; v++)
-    for (Edge *e = g->edges[v]; e; e = e->next)
-      if (e->destination >= g->size || ++in_degree[e->destination] > 1) return false;
-  unsigned queue[g->size], head = 0, tail = 0;
-  for (unsigned v = 0; v < g->size; v++)
-    if (in_degree[v] == 0)
-      queue[tail++] = v;
-  while (head < tail)
-    for (Edge *e = g->edges[queue[head++]]; e; e = e->next)
-      queue[tail++] = e->destination;
-  return tail == g->size;
+    if (getInDegree(g, v) > 1)
+      return false;
+  return true;
 }
 
-bool isUndirectedForest(const Graph *g) {
+bool is_undirected_forest(const Graph *g) {
   return isUndirected(g) && !hasUndirectedCycle(g);
 }
 
@@ -918,7 +869,7 @@ bool is_directed_tree(const Graph *graph) {
 }
 
 bool isUndirectedTree(const Graph *g) {
-  return isUndirected(g) && !hasUndirectedCycle(g) && isWeaklyConnected(g);
+  return isUndirected(g) && !hasUndirectedCycle(g) && is_weakly_connected(g);
 }
 
 bool is_directed_path_graph(const Graph *g) {
@@ -977,7 +928,7 @@ bool is_undirected_path_graph(const Graph *g) {
 }
 
 bool isCycleGraph(const Graph *g) {
-  return getSize(g) >= 3 && !hasSelfLoops(g) && !has_parallel_edges(g) && isUndirected(g) && isWeaklyConnected(g) && isKRegular(g, 2);
+  return getSize(g) >= 3 && !hasSelfLoops(g) && !has_parallel_edges(g) && isUndirected(g) && is_weakly_connected(g) && isKRegular(g, 2);
 }
 
 bool isStarGraph(const Graph *g) {
@@ -1496,24 +1447,11 @@ bool is_interval_graph(const Graph *g) {
 }
 
 bool has_sources(const Graph *g) {
-  if (!g || g->size == 0 || !g->edges) return false;
-  bool seen[g->size] = {};
-  for (unsigned v = 0; v < g->size; v++)
-    for (Edge *e = g->edges[v]; e; e = e->next)
-      if (e->destination < g->size)
-        seen[e->destination] = true;
-  for (unsigned v = 0; v < g->size; v++)
-    if (!seen[v])
-      return true;
-  return false;
+  return find_source(g) != UINT_MAX;
 }
 
 bool has_sinks(const Graph *g) {
-  if (!g || g->size == 0 || !g->edges) return false;
-  for (unsigned v = 0; v < g->size; v++)
-    if (!g->edges[v])
-      return true;
-  return false;
+  return find_sink(g) != UINT_MAX;
 }
 
 static bool has_path_of_length(const Graph *g, unsigned current, unsigned target, unsigned k, bool *visited) {
@@ -1814,15 +1752,7 @@ bool is_maximal_clique(const Graph *g, const bool *set) {
 }
 
 bool is_maximum_clique(const Graph *g, const bool *set) {
-  if (!g) return false;
-  if (g->size == 0) return true;
-  if (!set) return false;
-  if (!is_clique(g, set)) return false;
-  unsigned size = 0;
-  for (unsigned v = 0; v < g->size; v++)
-    if (set[v])
-      size++;
-  return size == calculate_clique_number(g);
+  return is_clique(g, set) && get_subset_size(g, set) == calculate_clique_number(g);
 }
 
 bool isIndependentSet(const Graph *g, const bool *set) {
@@ -1917,18 +1847,18 @@ bool is_totally_dominated_vertex(const Graph *g, const bool *set, unsigned v) {
   return false;
 }
 
-bool is_clique_extension(const Graph *g, const bool *set, unsigned v) {
-  if (!g || !g->edges || !set || v >= g->size) return false;
-  for (unsigned u = 0; u < g->size; u++)
-    if (set[u] && (!has_directed_edge(g, u, v) || !has_directed_edge(g, v, u)))
-      return false;
-  return true;
-}
-
 bool is_roman_dominating_set(const Graph *g, const char *set) {
   if (!g || (g->size > 0 && !set)) return false;
   for (unsigned v = 0; v < g->size; v++)
     if (set[v] < 0 || set[v] > 2 || !is_roman_dominated_vertex(g, set, v))
+      return false;
+  return true;
+}
+
+bool is_clique_extension(const Graph *g, const bool *set, unsigned v) {
+  if (!g || !g->edges || !set || v >= g->size) return false;
+  for (unsigned u = 0; u < g->size; u++)
+    if (set[u] && (!has_directed_edge(g, u, v) || !has_directed_edge(g, v, u)))
       return false;
   return true;
 }
@@ -2223,7 +2153,7 @@ bool isSubGraph(const Graph *g1, const Graph *g2) {
 
 bool isSpanningDirectedTree(const Graph *g1, const Graph *g2) {
   return g1 && g2 && g1->size == g2->size && g1->size > 0 && count_directed_edges(g1) == g1->size - 1 &&
-    isWeaklyConnected(g1) && isSubGraph(g1, g2);
+    is_weakly_connected(g1) && isSubGraph(g1, g2);
 }
 
 static bool is_spanning_undirected_tree_check(const Graph *g, unsigned u, unsigned parent, bool *visited, unsigned *count) {
@@ -4378,6 +4308,13 @@ unsigned countIsolatedVertices(const Graph *g) {
       n++;
   free(isolated);
   return n;
+}
+
+unsigned count_weakly_connected_components(const Graph *g) {
+  Graph *underlying = createUnderlying(g);
+  unsigned count = count_components(underlying);
+  destroy_graph(underlying);
+  return count;
 }
 
 unsigned countStronglyConnectedComponents(const Graph *g) {
