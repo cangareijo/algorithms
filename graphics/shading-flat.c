@@ -329,43 +329,6 @@ Malha3D malha_criar_esfera(float raio, int anéis, int segmentos) {
     return malha;
 }
 
-Matriz4x4 instância_calcular_matriz_mundo(InstânciaObjeto obj) {
-    Matriz4x4 mat_rot_y = matriz4x4_rotação_y(obj.rotação.y);
-    Matriz4x4 mat_rot_x = matriz4x4_rotação_x(obj.rotação.x);
-    Matriz4x4 mat_trans = matriz4x4_translação(obj.posição.x, obj.posição.y, obj.posição.z);
-
-    Matriz4x4 mat_mundo = matriz4x4_multiplicar(mat_rot_x, mat_rot_y);
-    return matriz4x4_multiplicar(mat_mundo, mat_trans);
-}
-
-void desenhar_linha_z_buffer_gouraud(Tela* tela, int y, float x1, float z1, float i1, float x2, float z2, float i2, uint32_t cor_base) {
-    if (x1 > x2) {
-        float temp_x = x1; x1 = x2; x2 = temp_x;
-        float temp_z = z1; z1 = z2; z2 = temp_z;
-        float temp_i = i1; i1 = i2; i2 = temp_i;
-    }
-
-    int início_x = (int)ceilf(x1);
-    int fim_x = (int)ceilf(x2);
-
-    if (início_x < 0) início_x = 0;
-    if (fim_x > tela->largura) fim_x = tela->largura;
-
-    float dx = x2 - x1;
-
-    for (int x = início_x; x < fim_x; x++) {
-        float t = (dx != 0.0f) ? ((float)x - x1) / dx : 0.0f;
-        float inv_w = z1 + t * (z2 - z1);
-        int índice = y * tela->largura + x;
-
-        if (inv_w > tela->buffer_de_profundidade[índice]) {
-            tela->buffer_de_profundidade[índice] = inv_w;
-            float intensidade_atual = i1 + t * (i2 - i1);
-            tela->píxeis[índice] = cor_multiplicar_intensidade(cor_base, intensidade_atual);
-        }
-    }
-}
-
 void desenhar_linha_z_buffer(
     Tela* tela, int y,
     float x1, float z1, float i1, Vetor3D n1, Vetor3D m1,
@@ -472,8 +435,6 @@ void desenhar_triângulo_sombreado(
 }
 
 void renderizar_objeto(Tela* tela, InstânciaObjeto obj, Matriz4x4 mat_projeção, Vetor3D direção_luz, uint32_t cor_base, ModoSombreamento modo) {
-    direção_luz = vetor3d_normalizar(direção_luz);
-
     Matriz4x4 mat_rot_y = matriz4x4_rotação_y(obj.rotação.y);
     Matriz4x4 mat_rot_x = matriz4x4_rotação_x(obj.rotação.x);
     Matriz4x4 mat_rotação = matriz4x4_multiplicar(mat_rot_x, mat_rot_y);
