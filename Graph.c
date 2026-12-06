@@ -38,9 +38,9 @@ typedef struct {
 
 bool is_valid(const Graph *g);
 bool isEmpty(const Graph *g);
-bool isTrivial(const Graph *g);
-bool isEdgeless(const Graph *g);
-bool isRegular(const Graph *g);
+bool is_trivial(const Graph *g);
+bool is_edgeless(const Graph *g);
+bool is_regular(const Graph *g);
 bool isComplete(const Graph *g);
 bool hasSelfLoops(const Graph *g);
 bool isBalanced(const Graph *g);
@@ -60,7 +60,7 @@ bool is_undirected_path_graph(const Graph *g);
 bool isCycleGraph(const Graph *g);
 bool isStarGraph(const Graph *g);
 bool isWheelGraph(const Graph *g);
-bool hasIsolatedVertices(const Graph *g);
+bool has_isolated_vertices(const Graph *g);
 bool isTournament(const Graph *g);
 bool hasNegativeWeights(const Graph *g);
 bool isCubic(const Graph *g);
@@ -93,7 +93,7 @@ bool isUniversalSource(const Graph *g, unsigned v);
 bool isUniversalSink(const Graph *g, unsigned v);
 bool isDirectedLeaf(const Graph *g, unsigned v);
 bool is_undirected_leaf(const Graph *g, unsigned v);
-bool canReachAll(const Graph *g, unsigned v);
+bool can_reach_all(const Graph *g, unsigned v);
 bool isArticulationVertex(const Graph *g, unsigned v);
 bool isSimplicial(const Graph *g, unsigned v);
 bool isCactus(const Graph *g);
@@ -275,7 +275,7 @@ unsigned calculateDirectedUnweightedGirth(const Graph *g);
 unsigned calculateUndirectedUnweightedGirth(const Graph *g);
 unsigned calculateUnweightedRadius(const Graph *g);
 unsigned calculateUnweightedDiameter(const Graph *g);
-unsigned calculateMinimumVertexCut(const Graph *g);
+unsigned calculate_minimum_vertex_cut(const Graph *g);
 unsigned countSpanningTrees(const Graph *g);
 unsigned calculate_chromatic_number(const Graph *g);
 unsigned calculate_clique_number(const Graph *g);
@@ -633,36 +633,16 @@ bool isEmpty(const Graph *g) {
   return g && g->size == 0;
 }
 
-bool isTrivial(const Graph *g) {
-  return g && g->size == 1 && g->edges && !g->edges[0];
+bool is_trivial(const Graph *g) {
+  return g && g->size == 1 && is_edgeless(g);
 }
 
-bool isEdgeless(const Graph *g) {
-  if (!g) return false;
-  if (g->size == 0) return true;
-  if (!g->edges) return false;
-  for (unsigned v = 0; v < g->size; v++)
-    if (g->edges[v])
-      return false;
-  return true;
+bool is_edgeless(const Graph *g) {
+  return count_directed_edges(g) == 0;
 }
 
-bool isRegular(const Graph *g) {
-  if (!g) return false;
-  if (g->size == 0) return true;
-  if (!g->edges) return false;
-  unsigned outdegrees[g->size] = {};
-  unsigned indegrees[g->size] = {};
-  for (unsigned v = 0; v < g->size; v++)
-    for (const Edge *e = g->edges[v]; e; e = e->next)
-      if (e->destination < g->size) {
-        outdegrees[v]++;
-        indegrees[e->destination]++;
-      }
-  for (unsigned v = 1; v < g->size; v++)
-    if (outdegrees[0] != outdegrees[v] || indegrees[0] != indegrees[v])
-      return false;
-  return true;
+bool is_regular(const Graph *g) {
+  return isKRegular(g, get_out_degree(g, 0));
 }
 
 bool isComplete(const Graph *g) {
@@ -1038,13 +1018,12 @@ bool isWheelGraph(const Graph *g) {
   return visitedCount == g->size;
 }
 
-bool hasIsolatedVertices(const Graph *g) {
-  bool *isolated = getIsolatedVertices(g);
-  if (!g || !isolated) return false;
-  bool b = false;
-  for (unsigned v = 0; v < g->size && !b; v++) b = b || isolated[v];
-  free(isolated);
-  return b;
+bool has_isolated_vertices(const Graph *g) {
+  if (!g) return false;
+  for (unsigned v = 0; v < g->size; v++)
+    if (isIsolated(g, v))
+      return true;
+  return false;
 }
 
 bool isTournament(const Graph *g) {
@@ -1649,22 +1628,11 @@ bool isDirectedLeaf(const Graph *g, unsigned v) {
 }
 
 bool is_undirected_leaf(const Graph *g, unsigned v) {
-  if (!g || !g->edges || v >= g->size) return false;
-  unsigned degree = 0;
-  for (Edge *e = g->edges[v]; e; e = e->next) {
-    if (e->destination >= g->size) return false;
-    degree++;
-  }
-  return degree == 1;
+  return get_out_degree(g, v) == 1 && getInDegree(g, v) == 1;
 }
 
-bool canReachAll(const Graph *g, unsigned v) {
-  bool *reachable = getVerticesReachableFrom(g, v);
-  if (!g || !reachable) return false;
-  bool b = true;
-  for (unsigned v = 0; v < g->size && b; v++) b = b && reachable[v];
-  free(reachable);
-  return b;
+bool can_reach_all(const Graph *g, unsigned v) {
+  return calculateUnweightedEccentricity(g, v) < UINT_MAX;
 }
 
 bool isArticulationVertex(const Graph *g, unsigned v) {
@@ -3734,17 +3702,6 @@ static void createStronglyConnectedComponentsQuotientBackward(
   return projection;
 }
 
-/*
- * A clique graph is the intersection graph of the maximal cliques of a given base graph. For any undirected graph G,
- * its clique graph—commonly denoted as K(G)—is formed by representing each maximal clique of G as a distinct vertex.
- * Two vertices in K(G) are then connected by an edge if and only if their corresponding maximal cliques in G share at
- * least one vertex in common. This mathematical transformation is a central concept in graph theory, especially when
- * exploring iterated clique graphs, written as Kⁿ(G) = K(Kⁿ⁻¹(G)). Depending on the structure of the initial graph,
- * iterating this operation can lead to drastically different structural behaviors: the graph sequence may eventually
- * become periodic (clique periodic), continuously grow in size (clique divergent), or eventually shrink down to a
- * single isolated vertex (clique convergent).
- */
-
 static void find_all_maximal_cliques_recursive(const Graph *g, bool *set, unsigned u, bool ***cliques, unsigned *count) {
   if (u >= g->size) {
     if (!is_maximal_clique(g, set)) return;
@@ -3785,18 +3742,6 @@ static void find_all_maximal_cliques_recursive(const Graph *g, bool *set, unsign
   free(cliques);
   return cg;
 }
-
-/*
- * A Gomory-Hu tree (or cut tree) is a specialized data structure in graph theory that compactly represents the minimum
- * s-t cuts and maximum flow values between all pairs of vertices in an undirected, weighted graph. Instead of
- * computing the maximum flow for all O(n²) pairs independently, which is computationally expensive, the Gomory-Hu tree
- * allows these values to be found using only n - 1 maximum flow computations. The tree is constructed over the same
- * vertex set as the original graph, and it possesses the remarkable property that the weight of the cheapest edge on
- * the unique path between any two vertices u and v in the tree is exactly equal to the maximum flow (or minimum cut
- * capacity) between u and v in the original graph. Furthermore, removing that bottleneck edge from the tree yields a
- * cut that is a valid minimum cut between u and v in the original network, making it an indispensable tool for network
- * reliability analysis, clustering, and solving complex routing problems.
- */
 
 static double st_min_cut(const Graph *g, unsigned s, unsigned t, bool reachable[g->size]) {
   double residual[g->size][g->size] = {};
@@ -4548,24 +4493,6 @@ unsigned calculate_wiener_polarity_index(const Graph *g) {
   return pairs / 2;
 }
 
-/*
- * The Hosoya index, also known as the Z-index, is a fundamental topological descriptor in chemical graph theory that
- * quantifies the structural complexity of a molecule by counting its total number of matchings. Introduced by Japanese
- * chemist Haruo Hosoya in 1971, this graph-theoretical invariant is defined for a given molecular graph as the sum of
- * all its non-adjacent edge combinations, including the empty set which counts as one. In practical terms, it
- * enumerates the ways to select sets of bonds in a molecule such that no two bonds in a set share a common atom. For
- * acyclic graphs, like the carbon skeletons of saturated alkanes, the Hosoya index directly correlates with the
- * coefficients of the graph's characteristic polynomial, acting as a bridge between structural topology and quantum
- * chemistry. The index possesses a fascinating mathematical connection to classical integer sequences; for instance,
- * the Hosoya indices of linear path graphs correspond to the Fibonacci sequence, while those of monocyclic ring graphs
- * relate to Lucas numbers. In quantitative structure-property relationship (QSPR) models, the Hosoya index serves as a
- * powerful molecular descriptor, showing strong correlations with physical and thermodynamic properties such as
- * boiling points, heats of formation, entropy, and chromatographic retention indices. By translating the visual
- * geometry of a chemical structure into a single, robust mathematical value, Hosoya’s invention has remained a
- * cornerstone for evaluating structural isomerism and predicting physicochemical behavior without the need for
- * intensive laboratory synthesis.
- */
-
 static unsigned calculate_hosoya_index_recursive(const Graph *g, unsigned u, Edge *e, bool visited[g->size]) {
   if (!e) {
     if (u + 1 >= g->size) return 1;
@@ -4687,30 +4614,8 @@ unsigned calculateUnweightedDiameter(const Graph *g) {
   return diameter;
 }
 
-unsigned calculateMinimumVertexCut(const Graph *g) {
-  if (!g || g->size < 2) return 0;
-  bool **adjacent = createAdjacencyMatrix(g);
-  Graph *net = create_graph(2 * g->size);
-  if (!adjacent || !net) {
-    freeBooleanMatrix(adjacent, g->size);
-    destroy_graph(net);
-    return 0;
-  }
-  for (unsigned v = 0; v < g->size; v++) add_weighted_directed_edge(net, v, v + g->size, 1);
-  for (unsigned v = 0; v < g->size; v++)
-    for (const Edge *e = g->edges[v]; e; e = e->next)
-      if (v != e->destination)
-        add_weighted_directed_edge(net, v + g->size, e->destination, INFINITY);
-  double minimum = g->size - 1;
-  for (unsigned u = 0; u < g->size; u++)
-    for (unsigned v = 0; v < g->size; v++) {
-      if (u == v || adjacent[u][v]) continue;
-      double flow = calculateEdmondsKarpMaximumFlow(net, u + g->size, v);
-      if (flow < minimum) minimum = flow;
-    }
-  freeBooleanMatrix(adjacent, g->size);
-  destroy_graph(net);
-  return round(minimum);
+unsigned calculate_minimum_vertex_cut(const Graph *g) {
+  return calculate_vertex_connectivity(g);
 }
 
 unsigned countSpanningTrees(const Graph *g) {
@@ -5284,22 +5189,6 @@ unsigned find_sink(const Graph *graph) {
       return vertex;
   return -1;
 }
-
-/*
- * Graph integrity is a vital structural vulnerability metric in graph theory designed to evaluate how robust a network
- * is against targeted disruptions and how operational it remains once those disruptions occur. Traditional network
- * metrics, such as standard vertex or edge connectivity, focus exclusively on the minimum number of elements that must
- * be removed to disconnect a graph, completely ignoring the structural state of what remains behind. Graph integrity
- * fixes this limitation by creating a dual optimization problem that balances the cost of an attack against the
- * resulting damage. It is defined as the minimum possible value, across all choices of vertex subsets to remove, of
- * the number of removed vertices plus the number of vertices in the largest surviving connected component. This
- * mathematical formulation makes it uniquely suited for testing real-world network resilience, such as assessing how a
- * power grid, a communication system, or a supply chain behaves under targeted failure, ensuring that an optimal
- * attack cannot isolate a massive, functional cluster while expending minimal effort. Because finding this exact
- * balance requires evaluating the fragmentation of the network across a massive combination of possibilities,
- * calculating graph integrity is a known NP-complete problem for general graphs, meaning that exact calculations scale
- * exponentially with network size and ultimately require exhaustive exploration strategies.
- */
 
 static unsigned calculate_graph_integrity_recursive(const Graph *g, bool *set, unsigned u, unsigned count) {
   if (u >= g->size) return count + calculate_subgraph_maximum_component_size(g, set);
@@ -6725,23 +6614,6 @@ static void getPostOrderSortDfs(const Graph *g, unsigned u, bool *visited, unsig
   free(visited);
   return result;
 }
-
-/*
- * A graphlet degree vector (GDV) is a highly effective, multi-dimensional topological signature used in network
- * analysis to capture the precise local structural role of a specific node within a graph. While the traditional
- * degree of a node simply counts its direct neighbors—essentially looking at a single link—the graphlet degree vector
- * generalizes this concept by counting the number of times a node participates in various small, connected,
- * non-isomorphic induced subgraphs called graphlets. Typically, researchers look at graphlets containing two, three,
- * four, or five nodes. Because these subgraphs have symmetrical properties, nodes within them occupy distinct
- * structural positions known as orbits. For instance, in a three-node path graphlet, the two outer nodes share one
- * orbit type because they are structurally identical, while the middle node occupies a different orbit type. A
- * graphlet degree vector breaks down a node's local connectivity across all possible orbits up to a certain graphlet
- * size—resulting in a 73-dimensional vector when looking at graphlets up to 5 nodes. By providing a detailed count of
- * how many times a node acts as the "root" for each distinct orbit, the GDV functions like a structural fingerprint.
- * This allows scientists to compare nodes across different parts of a network, or even between entirely different
- * networks, making it a cornerstone tool for detecting complex topological patterns, clustering similar nodes, and
- * matching proteins in biological interaction networks.
- */
 
 [[nodiscard]] unsigned *calculate_graphlet_degree_vector(const Graph *g, unsigned v) {
   if (!g || !g->edges || v >= g->size) return nullptr;
