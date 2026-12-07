@@ -215,6 +215,7 @@ Graph *create_tree_decomposition(const Graph *g);
 Graph *createPower(const Graph *g, unsigned k);
 Graph *createVertexSubgraph(const Graph *g, const bool *set);
 Graph *createEdgeSubgraph(const Graph *g, const bool *set);
+Graph *create_induced_subgraph(const Graph *g, const bool *set);
 Graph *createUnion(const Graph *g1, const Graph *g2);
 Graph *createDisjointUnion(const Graph *g1, const Graph *g2);
 Graph *create_cartesian_product(const Graph *g1, const Graph *g2);
@@ -3588,7 +3589,7 @@ static void find_all_maximal_cliques_recursive(const Graph *g, bool *set, unsign
   for (unsigned v = 0; v < g->size; v++)
     if (set[v])
       for (Edge *e = g->edges[v]; e; e = e->next)
-        if (set[e->destination])
+        if (e->destination < g->size && set[e->destination])
           add_weighted_directed_edge(g2, v, e->destination, e->weight);
   return g2;
 }
@@ -3604,6 +3605,21 @@ static void find_all_maximal_cliques_recursive(const Graph *g, bool *set, unsign
       i++;
     }
   return g2;
+}
+
+[[nodiscard]] Graph *create_induced_subgraph(const Graph *g, const bool *set) {
+  if (!g || (g->size > 0 && (!g->edges || !set))) return nullptr;
+  unsigned vertices = 0, map[g->size];
+  for (unsigned u = 0; u < g->size; u++)
+    map[u] = set[u] ? vertices++ : UINT_MAX;
+  Graph *subgraph = create_graph(vertices);
+  if (!subgraph) return nullptr;
+  for (unsigned u = 0; u < g->size; u++)
+    if (set[u])
+      for (const Edge *e = g->edges[u]; e; e = e->next)
+        if (e->destination < g->size && set[e->destination])
+          add_weighted_directed_edge(subgraph, map[u], map[e->destination], e->weight);
+  return subgraph;
 }
 
 [[nodiscard]] Graph *createUnion(const Graph *g1, const Graph *g2) {
