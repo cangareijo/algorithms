@@ -44,8 +44,8 @@ bool is_regular(const Graph *g);
 bool isComplete(const Graph *g);
 bool hasSelfLoops(const Graph *g);
 bool isBalanced(const Graph *g);
-bool isEulerianUndirected(const Graph *g);
-bool isEulerianDirected(const Graph *g);
+bool is_eulerian_directed(const Graph *g);
+bool is_eulerian_undirected(const Graph *g);
 bool is_weakly_connected(const Graph *g);
 bool is_strongly_connected(const Graph *g);
 bool isBipartite(const Graph *g);
@@ -69,7 +69,7 @@ bool hasUndirectedCycle(const Graph *g);
 bool hasNegativeCycle(const Graph *g);
 bool is_self_complementary(const Graph *g);
 bool isChordal(const Graph *g);
-bool isPerfect(const Graph *g);
+bool is_perfect(const Graph *g);
 bool isPlanar(const Graph *g);
 bool isOuterplanar(const Graph *g);
 bool is_self_centered(const Graph *g);
@@ -80,6 +80,7 @@ bool is_interval_graph(const Graph *g);
 bool has_sources(const Graph *g);
 bool has_sinks(const Graph *g);
 bool is_panconnected(const Graph *g);
+bool isCactus(const Graph *g);
 bool isKRegular(const Graph *g, unsigned k);
 bool is_k_connected(const Graph *g, unsigned k);
 bool is_proper_coloring(const Graph *g, const unsigned *coloring);
@@ -96,10 +97,9 @@ bool is_undirected_leaf(const Graph *g, unsigned v);
 bool can_reach_all(const Graph *g, unsigned v);
 bool isArticulationVertex(const Graph *g, unsigned v);
 bool isSimplicial(const Graph *g, unsigned v);
-bool isCactus(const Graph *g);
 bool has_directed_edge(const Graph *g, unsigned u, unsigned v);
 bool has_undirected_edge(const Graph *g, unsigned u, unsigned v);
-bool hasPath(const Graph *g, unsigned u, unsigned v);
+bool has_path(const Graph *g, unsigned u, unsigned v);
 bool have_common_neighbors(const Graph *g, unsigned u, unsigned v);
 bool isDirectedBridge(const Graph *g, unsigned u, unsigned v);
 bool is_undirected_bridge(const Graph *g, unsigned u, unsigned v);
@@ -289,8 +289,8 @@ unsigned count_automorphisms(const Graph *g);
 unsigned calculateVertexFrustrationNumber(const Graph *g);
 unsigned calculateEdgeFrustrationNumber(const Graph *g);
 unsigned calculate_independence_number(const Graph *g);
-unsigned calculateDominatingNumber(const Graph *g);
-unsigned calculateVertexCoverNumber(const Graph *g);
+unsigned calculate_dominating_number(const Graph *g);
+unsigned calculate_vertex_cover_number(const Graph *g);
 unsigned calculate_pathwidth(const Graph *g);
 unsigned calculateCliqueWidth(const Graph *g);
 unsigned calculate_carving_width(const Graph *g);
@@ -689,78 +689,46 @@ bool isBalanced(const Graph *g) {
   return true;
 }
 
-static void isEulerianUndirected_traverseGraph(const Graph *g, unsigned v, bool visited[g->size]) {
-  visited[v] = true;
-  for (const Edge *e = g->edges[v]; e; e = e->next)
-    if (e->destination < g->size && !visited[e->destination])
-      isEulerianUndirected_traverseGraph(g, e->destination, visited);
-}
-
-bool isEulerianUndirected(const Graph *g) {
+bool is_eulerian_directed(const Graph *g) {
   if (!g) return false;
   if (g->size == 0) return true;
   if (!g->edges) return false;
-
-  unsigned degrees[g->size] = {};
-  bool visited[g->size] = {};
-  unsigned first_active = g->size;
-
-  for (unsigned v = 0; v < g->size; v++) {
-    for (const Edge *e = g->edges[v]; e; e = e->next) degrees[v]++;
-    if (degrees[v] > 0 && first_active == g->size) first_active = v;
-  }
-
-  if (first_active < g->size) {
-    isEulerianUndirected_traverseGraph(g, first_active, visited);
-
-    for (unsigned v = 0; v < g->size; v++)
-      if (degrees[v] > 0 && !visited[v])
-        return false;
-  }
-
-  unsigned odd_count = 0;
-  for (unsigned v = 0; v < g->size; v++)
-    if (degrees[v] % 2 != 0)
-      odd_count++;
-
-  return odd_count == 0 || odd_count == 2;
-}
-
-static void isEulerianDirected_checkReachability(const Graph *g, unsigned v, bool visited[]) {
-  visited[v] = true;
-  for (Edge *e = g->edges[v]; e; e = e->next)
-    if (e->destination < g->size && !visited[e->destination])
-      isEulerianDirected_checkReachability(g, e->destination, visited);
-}
-
-bool isEulerianDirected(const Graph *g) {
-  if (!g) return false;
-  if (g->size == 0) return true;
-  if (!g->edges) return false;
-  unsigned in_degree[g->size] = {};
-  unsigned out_degree[g->size] = {};
-  for (unsigned v = 0; v < g->size; v++)
-    for (Edge *e = g->edges[v]; e; e = e->next)
-      if (e->destination < g->size) {
-        out_degree[v]++;
-        in_degree[e->destination]++;
-      }
-  for (unsigned v = 0; v < g->size; v++)
-    if (in_degree[v] != out_degree[v])
-      return false;
   unsigned start = UINT_MAX;
-  for (unsigned v = 0; v < g->size; v++)
-    if (out_degree[v] > 0) {
-      start = v;
-      break;
-    }
+  for (unsigned u = 0; u < g->size; u++) {
+    unsigned out = get_out_degree(g, u);
+    if (out != getInDegree(g, u)) return false;
+    if (out > 0 && start == UINT_MAX) start = u;
+  }
   if (start == UINT_MAX) return true;
-  bool visited[g->size] = {};
-  isEulerianDirected_checkReachability(g, start, visited);
-  for (unsigned i = 0; i < g->size; i++)
-    if (out_degree[i] > 0 && !visited[i])
-      return false;
-  return true;
+  bool *reachable = getVerticesReachableFrom(g, start);
+  if (!reachable) return false;
+  bool ok = true;
+  for (unsigned u = 0; u < g->size; u++)
+    if (get_out_degree(g, u) > 0 && !reachable[u])
+      ok = false;
+  free(reachable);
+  return ok;
+}
+
+bool is_eulerian_undirected(const Graph *g) {
+  if (!g) return false;
+  if (g->size == 0) return true;
+  if (!g->edges) return false;
+  unsigned start = UINT_MAX;
+  for (unsigned u = 0; u < g->size; u++) {
+    unsigned deg = get_out_degree(g, u);
+    if (deg % 2 != 0) return false;
+    if (deg > 0 && start == UINT_MAX) start = u;
+  }
+  if (start == UINT_MAX) return true;
+  bool *reachable = getVerticesReachableFrom(g, start);
+  if (!reachable) return false;
+  bool ok = true;
+  for (unsigned u = 0; u < g->size; u++)
+    if (get_out_degree(g, u) > 0 && !reachable[u])
+      ok = false;
+  free(reachable);
+  return ok;
 }
 
 bool is_weakly_connected(const Graph *g) {
@@ -1120,84 +1088,21 @@ bool isChordal(const Graph *g) {
   return true;
 }
 
-static void computeCliqueNumberRecursive(
-  const Graph *g, const bool *active, unsigned v, bool *current, unsigned currentSize, unsigned *maximumSize)
-{
-  if (v == g->size) {
-    if (currentSize > *maximumSize) *maximumSize = currentSize;
-    return;
+bool is_perfect(const Graph *g) {
+  if (!g) return false;
+  if (g->size == 0) return true;
+  bool subset[g->size] = {};
+  while (true) {
+    unsigned v = 0;
+    while (v < g->size && subset[v]) subset[v++] = false;
+    if (v == g->size) return true;
+    subset[v] = true;
+    Graph *subgraph = createVertexSubgraph(g, subset);
+    if (!subgraph) return false;
+    bool equal = calculate_chromatic_number(subgraph) == calculate_clique_number(subgraph);
+    destroy_graph(subgraph);
+    if (!equal) return false;
   }
-  if (active[v]) {
-    bool addable = true;
-    for (unsigned u = 0; u < v; u++)
-      if (current[u] && (!has_directed_edge(g, u, v) || !has_directed_edge(g, v, u)))
-        addable = false;
-    if (addable) {
-      current[v] = true;
-      computeCliqueNumberRecursive(g, active, v + 1, current, currentSize + 1, maximumSize);
-      current[v] = false;
-    }
-  }
-  computeCliqueNumberRecursive(g, active, v + 1, current, currentSize, maximumSize);
-}
-
-static unsigned computeCliqueNumber(const Graph *g, const bool *active) {
-  bool *current = calloc(g->size, sizeof(bool));
-  if (!current) return 0;
-  unsigned maximum = 0;
-  computeCliqueNumberRecursive(g, active, 0, current, 0, &maximum);
-  free(current);
-  return maximum;
-}
-
-static bool canColor(const Graph *g, const bool *active, unsigned v, unsigned *colors, unsigned numberColors) {
-  if (v == g->size) return true;
-  if (!active[v]) return canColor(g, active, v + 1, colors, numberColors);
-  for (unsigned c = 0; c < numberColors; c++) {
-    bool conflict = false;
-    for (unsigned u = 0; u < v; u++)
-      if (active[u] && colors[u] == c && (has_directed_edge(g, u, v) || has_directed_edge(g, v, u)))
-        conflict = true;
-    if (!conflict) {
-      colors[v] = c;
-      if (canColor(g, active, v + 1, colors, numberColors)) return true;
-    }
-  }
-  return false;
-}
-
-static unsigned computeChromaticNumber(const Graph *g, const bool *active) {
-  unsigned *colors = malloc(g->size * sizeof(unsigned));
-  if (!colors) return 0;
-  for (unsigned numberColors = 0; numberColors <= g->size; numberColors++)
-    if (canColor(g, active, 0, colors, numberColors)) {
-      free(colors);
-      return numberColors;
-    }
-  free(colors);
-  return 0;
-}
-
-static bool verifyAllInducedSubgraphs(const Graph *g, unsigned v, bool *active, unsigned activeCount) {
-  if (v == g->size) {
-    unsigned omega = computeCliqueNumber(g, active);
-    unsigned chi = computeChromaticNumber(g, active);
-    return omega == chi;
-  }
-  active[v] = false;
-  if (!verifyAllInducedSubgraphs(g, v + 1, active, activeCount)) return false;
-  active[v] = true;
-  if (!verifyAllInducedSubgraphs(g, v + 1, active, activeCount + 1)) return false;
-  return true;
-}
-
-bool isPerfect(const Graph *g) {
-  if (!g || g->size == 0) return true;
-  bool *active = calloc(g->size, sizeof(bool));
-  if (!active) return false;
-  bool result = verifyAllInducedSubgraphs(g, 0, active, 0);
-  free(active);
-  return result;
 }
 
 static bool holdsForbidden(unsigned n, bool adjacent[n][n], bool active[n]) {
@@ -1465,6 +1370,53 @@ bool is_panconnected(const Graph *g) {
   return true;
 }
 
+static bool isCactusDfs(
+  const Graph *g,
+  unsigned v,
+  unsigned parent,
+  bool visited[g->size],
+  unsigned depth[g->size],
+  unsigned parent_node[g->size],
+  unsigned cycle_count[g->size])
+{
+  visited[v] = true;
+  for (const Edge *e = g->edges[v]; e; e = e->next) {
+    if (e->destination >= g->size) continue;
+    if (e->destination == v) return false;
+    if (e->destination == parent) {
+      parent = UINT_MAX;
+      continue;
+    }
+    if (visited[e->destination]) {
+      if (depth[e->destination] < depth[v])
+        for (unsigned u = v; u != e->destination; u = parent_node[u]) {
+          cycle_count[u]++;
+          if (cycle_count[u] > 1) return false;
+        }
+    } else {
+      parent_node[e->destination] = v;
+      depth[e->destination] = depth[v] + 1;
+      if (!isCactusDfs(g, e->destination, v, visited, depth, parent_node, cycle_count)) return false;
+    }
+  }
+  return true;
+}
+
+bool isCactus(const Graph *g) {
+  if (!g) return false;
+  if (g->size <= 1) return true;
+  if (!g->edges) return false;
+  bool visited[g->size] = {};
+  unsigned depth[g->size] = {};
+  unsigned parent_node[g->size];
+  unsigned cycle_count[g->size] = {};
+  if (!isCactusDfs(g, 0, UINT_MAX, visited, depth, parent_node, cycle_count)) return false;
+  for (unsigned v = 0; v < g->size; v++)
+    if (!visited[v])
+      return false;
+  return true;
+}
+
 bool isKRegular(const Graph *g, unsigned k) {
   if (!g) return true;
   for (unsigned v = 0; v < g->size; v++)
@@ -1570,53 +1522,6 @@ bool isSimplicial(const Graph *g, unsigned v) {
   return true;
 }
 
-static bool isCactusDfs(
-  const Graph *g,
-  unsigned v,
-  unsigned parent,
-  bool visited[g->size],
-  unsigned depth[g->size],
-  unsigned parent_node[g->size],
-  unsigned cycle_count[g->size])
-{
-  visited[v] = true;
-  for (const Edge *e = g->edges[v]; e; e = e->next) {
-    if (e->destination >= g->size) continue;
-    if (e->destination == v) return false;
-    if (e->destination == parent) {
-      parent = UINT_MAX;
-      continue;
-    }
-    if (visited[e->destination]) {
-      if (depth[e->destination] < depth[v])
-        for (unsigned u = v; u != e->destination; u = parent_node[u]) {
-          cycle_count[u]++;
-          if (cycle_count[u] > 1) return false;
-        }
-    } else {
-      parent_node[e->destination] = v;
-      depth[e->destination] = depth[v] + 1;
-      if (!isCactusDfs(g, e->destination, v, visited, depth, parent_node, cycle_count)) return false;
-    }
-  }
-  return true;
-}
-
-bool isCactus(const Graph *g) {
-  if (!g) return false;
-  if (g->size <= 1) return true;
-  if (!g->edges) return false;
-  bool visited[g->size] = {};
-  unsigned depth[g->size] = {};
-  unsigned parent_node[g->size];
-  unsigned cycle_count[g->size] = {};
-  if (!isCactusDfs(g, 0, UINT_MAX, visited, depth, parent_node, cycle_count)) return false;
-  for (unsigned v = 0; v < g->size; v++)
-    if (!visited[v])
-      return false;
-  return true;
-}
-
 bool has_directed_edge(const Graph *g, unsigned u, unsigned v) {
   if (!g || !g->edges || u >= g->size || v >= g->size) return false;
   for (Edge *e = g->edges[u]; e; e = e->next)
@@ -1629,34 +1534,13 @@ bool has_undirected_edge(const Graph *g, unsigned u, unsigned v) {
   return has_directed_edge(g, u, v) && has_directed_edge(g, v, u);
 }
 
-bool hasPath(const Graph *g, unsigned u, unsigned v) {
-  if (!g || !g->edges || u >= g->size) return false;
-  bool *visited = calloc(g->size, sizeof(bool));
-  unsigned *stack = malloc(g->size * sizeof(unsigned));
-  if (!visited || !stack) {
-    free(visited);
-    free(stack);
-    return false;
-  }
-  int top = 0;
-  visited[u] = true;
-  stack[top++] = u;
-  bool found = false;
-  while (top > 0) {
-    u = stack[--top];
-    if (u == v) {
-      found = true;
-      break;
-    }
-    for (Edge *e = g->edges[u]; e; e = e->next)
-      if (e->destination < g->size && !visited[e->destination]) {
-        visited[e->destination] = true;
-        stack[top++] = e->destination;
-      }
-  }
-  free(stack);
-  free(visited);
-  return found;
+bool has_path(const Graph *g, unsigned u, unsigned v) {
+  if (!g || u >= g->size || v >= g->size) return false;
+  bool *reachable = getVerticesReachableFrom(g, u);
+  if (!reachable) return false;
+  bool result = reachable[v];
+  free(reachable);
+  return result;
 }
 
 bool have_common_neighbors(const Graph *g, unsigned u, unsigned v) {
@@ -3329,7 +3213,7 @@ static void graph_to_canonical_string_recursive(const Graph *g, unsigned *permut
   Graph *closure = create_graph(g->size);
   for (unsigned u = 0; u < g->size; u++)
     for (unsigned v = 0; v < g->size; v++)
-      if (u != v && hasPath(g, u, v))
+      if (u != v && has_path(g, u, v))
         add_directed_edge(closure, u, v);
   return closure;
 }
@@ -4707,69 +4591,28 @@ unsigned calculate_independence_number(const Graph *g) {
   return n;
 }
 
-unsigned calculateDominatingNumber(const Graph *g) {
-  if (!g || g->size == 0 || !g->edges) return 0;
-  unsigned minimum = g->size;
-  bool set[g->size] = {};
-  while (true) {
-    bool covered[g->size] = {};
-    unsigned size = 0;
-    for (unsigned v = 0; v < g->size; v++)
-      if (set[v]) {
-        size++;
-        covered[v] = true;
-        for (Edge *e = g->edges[v]; e; e = e->next)
-          if (e->destination < g->size)
-            covered[e->destination] = true;
-      }
-    bool dominating = true;
-    for (unsigned v = 0; v < g->size; v++)
-      if (!covered[v]) {
-        dominating = false;
-        break;
-      }
-    if (dominating && size < minimum) minimum = size;
-    unsigned v = 0;
-    while (v < g->size && set[v]) set[v++] = false;
-    if (v == g->size) break;
-    set[v] = true;
-  }
-  return minimum;
+unsigned calculate_dominating_number(const Graph *g) {
+  if (!g || g->size == 0) return 0;
+  bool *set = find_minimum_dominating_set(g);
+  if (!set) return 0;
+  unsigned count = 0;
+  for (unsigned u = 0; u < g->size; u++)
+    if (set[u])
+      count++;
+  free(set);
+  return count;
 }
 
-unsigned calculateVertexCoverNumber(const Graph *g) {
-  if (!g || g->size == 0 || !g->edges) return 0;
-  bool chosen[g->size];
-  for (unsigned k = 0; k <= g->size; k++) {
-    for (unsigned v = 0; v < g->size; v++) chosen[v] = v < k;
-    while (true) {
-      bool cover = true;
-      for (unsigned v = 0; v < g->size; v++) {
-        for (const Edge *e = g->edges[v]; e; e = e->next)
-          if (e->destination < g->size && !chosen[v] && !chosen[e->destination]) {
-            cover = false;
-            break;
-          }
-        if (!cover) break;
-      }
-      if (cover) return k;
-      bool swap = false;
-      unsigned u = 0;
-      for (unsigned v = 1; v < g->size; v++)
-        if (chosen[v - 1]) {
-          chosen[v - 1] = false;
-          if (!chosen[v]) {
-            chosen[v] = true;
-            swap = true;
-            break;
-          } else {
-            chosen[u++] = true;
-          }
-        }
-      if (!swap) break;
-    }
-  }
-  return g->size;
+unsigned calculate_vertex_cover_number(const Graph *g) {
+  if (!g || g->size == 0) return 0;
+  bool *cover = findMinimumVertexCover(g);
+  if (!cover) return 0;
+  unsigned count = 0;
+  for (unsigned u = 0; u < g->size; u++)
+    if (cover[u])
+      count++;
+  free(cover);
+  return count;
 }
 
 static unsigned calculate_pathwidth_recursive(const Graph *g, unsigned *ordering, unsigned i) {
