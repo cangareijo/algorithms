@@ -72,7 +72,7 @@ bool isChordal(const Graph *g);
 bool isPerfect(const Graph *g);
 bool isPlanar(const Graph *g);
 bool isOuterplanar(const Graph *g);
-bool isSelfCentered(const Graph *g);
+bool is_self_centered(const Graph *g);
 bool isDistanceRegular(const Graph *g);
 bool hasHamiltonianPathSufficientCondition(const Graph *g);
 bool is_permutation_graph(const Graph *g);
@@ -312,7 +312,7 @@ unsigned count_out_neighbors(const Graph *g, unsigned v);
 unsigned count_neighbors(const Graph *g, unsigned v);
 unsigned calculate_vertex_h_index(const Graph *g, unsigned v);
 unsigned get_neighbor(const Graph *g, unsigned v, unsigned i);
-unsigned getNeighborhoodSize(const Graph *g, unsigned v, unsigned k);
+unsigned get_neighborhood_size(const Graph *g, unsigned v, unsigned k);
 unsigned countCommonNeighbors(const Graph *g, unsigned u, unsigned v);
 unsigned countShortestPaths(const Graph *g, unsigned u, unsigned v);
 unsigned calculate_unweighted_distance(const Graph *g, unsigned u, unsigned v);
@@ -1287,35 +1287,24 @@ bool isOuterplanar(const Graph *g) {
   return true;
 }
 
-bool isSelfCentered(const Graph *g) {
+bool is_self_centered(const Graph *g) {
   if (!g) return false;
   if (g->size <= 1) return true;
-  if (!g->edges) return false;
-  double distance[g->size][g->size];
-  for (unsigned u = 0; u < g->size; u++) {
-    for (unsigned v = 0; v < g->size; v++)
-      distance[u][v] = u == v ? 0 : INFINITY;
-    for (Edge *e = g->edges[u]; e; e = e->next)
-      if (e->destination < g->size && e->weight < distance[u][e->destination])
-        distance[u][e->destination] = e->weight;
-  }
-  for (unsigned w = 0; w < g->size; w++)
-    for (unsigned u = 0; u < g->size; u++)
-      for (unsigned v = 0; v < g->size; v++)
-        if (distance[u][w] + distance[w][v] < distance[u][v])
-          distance[u][v] = distance[u][w] + distance[w][v];
-  double target_eccentricity;
+  double **distance = create_distance_matrix_by_floyd_warshall(g);
+  if (!distance) return false;
+  double target_eccentricity = 0;
   for (unsigned u = 0; u < g->size; u++) {
     double current_eccentricity = 0;
     for (unsigned v = 0; v < g->size; v++)
       if (distance[u][v] > current_eccentricity)
         current_eccentricity = distance[u][v];
-    if (current_eccentricity == INFINITY) return false;
-    if (u == 0)
-      target_eccentricity = current_eccentricity;
-    else if (current_eccentricity != target_eccentricity)
+    if (current_eccentricity == INFINITY || (u > 0 && current_eccentricity != target_eccentricity)) {
+      freeMatrix(distance, g->size);
       return false;
+    }
+    if (u == 0) target_eccentricity = current_eccentricity;
   }
+  freeMatrix(distance, g->size);
   return true;
 }
 
@@ -4351,53 +4340,35 @@ unsigned getFirstActiveVertex(const Graph *g) {
 
 unsigned calculate_wiener_index(const Graph *g) {
   if (!g || g->size == 0 || !g->edges) return 0;
-  unsigned sum = 0;
-  for (unsigned u = 0; u < g->size; u++) {
-    unsigned distance[g->size];
-    for (unsigned v = 0; v < g->size; v++) distance[v] = UINT_MAX;
-    distance[u] = 0;
-    unsigned queue[g->size];
-    unsigned head = 0, tail = 0;
-    queue[tail++] = u;
-    while (head < tail) {
-      unsigned v = queue[head++];
-      for (Edge *e = g->edges[v]; e; e = e->next)
-        if (e->destination < g->size && distance[e->destination] == UINT_MAX) {
-          distance[e->destination] = distance[v] + 1;
-          queue[tail++] = e->destination;
-        }
-    }
+  unsigned **distances = getAllPairsUnweightedDistances(g);
+  if (!distances) return 0;
+  for (unsigned u = 0; u < g->size; u++)
     for (unsigned v = 0; v < g->size; v++)
-      if (distance[v] < UINT_MAX)
-        sum += distance[v];
-      else
+      if (distances[u][v] == UINT_MAX) {
+        for (unsigned w = 0; w < g->size; w++) free(distances[w]);
+        free(distances);
         return UINT_MAX;
-  }
+      }
+  unsigned sum = 0;
+  for (unsigned u = 0; u < g->size; u++)
+    for (unsigned v = 0; v < g->size; v++)
+      sum += distances[u][v];
+  for (unsigned u = 0; u < g->size; u++) free(distances[u]);
+  free(distances);
   return sum / 2;
 }
 
 unsigned calculate_wiener_polarity_index(const Graph *g) {
   if (!g || g->size == 0 || !g->edges) return 0;
+  unsigned **distances = getAllPairsUnweightedDistances(g);
+  if (!distances) return 0;
   unsigned pairs = 0;
-  for (unsigned u = 0; u < g->size; u++) {
-    unsigned distance[g->size];
-    for (unsigned v = 0; v < g->size; v++) distance[v] = UINT_MAX;
-    distance[u] = 0;
-    unsigned queue[g->size];
-    unsigned head = 0, tail = 0;
-    queue[tail++] = u;
-    while (head < tail) {
-      unsigned v = queue[head++];
-      for (Edge *e = g->edges[v]; e; e = e->next)
-        if (e->destination < g->size && distance[e->destination] == UINT_MAX) {
-          distance[e->destination] = distance[v] + 1;
-          queue[tail++] = e->destination;
-        }
-    }
+  for (unsigned u = 0; u < g->size; u++)
     for (unsigned v = 0; v < g->size; v++)
-      if (distance[v] == 3)
+      if (distances[u][v] == 3)
         pairs++;
-  }
+  for (unsigned u = 0; u < g->size; u++) free(distances[u]);
+  free(distances);
   return pairs / 2;
 }
 
@@ -5253,30 +5224,14 @@ unsigned get_neighbor(const Graph *g, unsigned v, unsigned i) {
   return UINT_MAX;
 }
 
-unsigned getNeighborhoodSize(const Graph *g, unsigned v, unsigned k) {
-  if (!g || !g->edges || v >= g->size) return 0;
-  unsigned *distance = malloc(g->size * sizeof(unsigned));
-  unsigned *queue = malloc(g->size * sizeof(unsigned));
-  if (!distance || !queue) {
-    free(distance); free(queue);
-    return 0;
-  }
-  for (unsigned i = 0; i < g->size; i++) distance[i] = UINT_MAX;
-  distance[v] = 0;
-  unsigned front = 0, rear = 0;
-  queue[rear++] = v;
-  unsigned n = 1;
-  while (front < rear) {
-    v = queue[front++];
-    if (distance[v] >= k) break;
-    for (Edge *e = g->edges[v]; e; e = e->next)
-      if (e->destination < g->size && distance[e->destination] == UINT_MAX) {
-        distance[e->destination] = distance[v] + 1;
-        queue[rear++] = e->destination;
-        n++;
-      }
-  }
-  free(distance); free(queue);
+unsigned get_neighborhood_size(const Graph *g, unsigned v, unsigned k) {
+  unsigned *distances = calculateUnweightedDistances(g, v);
+  if (!distances) return 0;
+  unsigned n = 0;
+  for (unsigned u = 0; u < g->size; u++)
+    if (distances[u] <= k)
+      n++;
+  free(distances);
   return n;
 }
 
@@ -5342,20 +5297,12 @@ unsigned countShortestPaths(const Graph *g, unsigned u, unsigned v) {
 }
 
 unsigned calculate_unweighted_distance(const Graph *g, unsigned u, unsigned v) {
-  if (!g || !g->edges || u >= g->size || v >= g->size) return UINT_MAX;
-  unsigned distance[g->size], queue[g->size], head = 0, tail = 0;
-  for (unsigned vertex = 0; vertex < g->size; vertex++) distance[vertex] = UINT_MAX;
-  distance[u] = 0;
-  queue[tail++] = u;
-  while (head < tail) {
-    unsigned current = queue[head++];
-    for (Edge *e = g->edges[current]; e; e = e->next)
-      if (e->destination < g->size && distance[e->destination] == UINT_MAX) {
-        distance[e->destination] = distance[current] + 1;
-        queue[tail++] = e->destination;
-      }
-  }
-  return distance[v];
+  if (!g || v >= g->size) return UINT_MAX;
+  unsigned *distances = calculateUnweightedDistances(g, u);
+  if (!distances) return UINT_MAX;
+  unsigned d = distances[v];
+  free(distances);
+  return d;
 }
 
 unsigned count_matching_edges(const Graph *g, unsigned u, unsigned v) {
@@ -7146,25 +7093,15 @@ double calculate_algebraic_connectivity(const Graph *g) {
 }
 
 double calculate_global_efficiency(const Graph *g) {
-  if (!g || g->size < 2 || !g->edges) return 0;
-  double distance[g->size][g->size];
-  for (unsigned u = 0; u < g->size; u++)
-    for (unsigned v = 0; v < g->size; v++)
-      distance[u][v] = u == v ? 0 : INFINITY;
-  for (unsigned u = 0; u < g->size; u++)
-    for (Edge *e = g->edges[u]; e; e = e->next)
-      if (e->destination < g->size && e->weight > 0 && e->weight < distance[u][e->destination])
-        distance[u][e->destination] = e->weight;
-  for (unsigned w = 0; w < g->size; w++)
-    for (unsigned u = 0; u < g->size; u++)
-      for (unsigned v = 0; v < g->size; v++)
-        if (distance[u][w] + distance[w][v] < distance[u][v])
-          distance[u][v] = distance[u][w] + distance[w][v];
+  if (!g || g->size < 2) return 0;
+  double **distance = create_distance_matrix_by_floyd_warshall(g);
+  if (!distance) return 0;
   double sum = 0;
   for (unsigned u = 0; u < g->size; u++)
     for (unsigned v = 0; v < g->size; v++)
       if (u != v)
         sum += 1 / distance[u][v];
+  freeMatrix(distance, g->size);
   return sum / g->size / (g->size - 1);
 }
 
@@ -7479,32 +7416,20 @@ double calculate_estrada_index(const Graph *g) {
 
 double calculate_balaban_j_index(const Graph *g) {
   if (!g || g->size == 0 || !g->edges) return 0;
-  double d[g->size][g->size], D[g->size], M = 0, sum = 0;
-  for (unsigned u = 0; u < g->size; u++) {
-    for (unsigned v = 0; v < g->size; v++)
-      d[u][v] = u == v ? 0 : INFINITY;
-    for (Edge *e = g->edges[u]; e; e = e->next)
-      if (e->destination < g->size)
-        d[u][e->destination] = e->weight;
-  }
-  for (unsigned w = 0; w < g->size; w++)
-    for (unsigned u = 0; u < g->size; u++)
-      for (unsigned v = 0; v < g->size; v++)
-        if (d[u][w] + d[w][v] < d[u][v])
-          d[u][v] = d[u][w] + d[w][v];
-  for (unsigned u = 0; u < g->size; u++) {
-    D[u] = 0;
+  double **d = create_distance_matrix_by_floyd_warshall(g);
+  if (!d) return 0;
+  double D[g->size] = {}, M = 0, sum = 0;
+  for (unsigned u = 0; u < g->size; u++)
     for (unsigned v = 0; v < g->size; v++)
       D[u] += d[u][v];
-  }
+  freeMatrix(d, g->size);
   for (unsigned u = 0; u < g->size; u++)
     for (Edge *e = g->edges[u]; e; e = e->next)
       if (u < e->destination && e->destination < g->size) {
         M++;
         sum += 1 / sqrt(D[u] * D[e->destination]);
       }
-  if (M + 2 <= g->size) return 0;
-  return (M / (M - g->size + 2)) * sum;
+  return M + 2 <= g->size ? 0 : M / (M - g->size + 2) * sum;
 }
 
 double calculate_von_neumann_entropy(const Graph *g) {
