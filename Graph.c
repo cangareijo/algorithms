@@ -284,7 +284,7 @@ unsigned calculateTreewidth(const Graph *g);
 unsigned calculateDirectedEdgeConnectivity(const Graph *g);
 unsigned calculateDegeneracy(const Graph *g);
 unsigned calculate_vertex_connectivity(const Graph *g);
-unsigned calculateEdgeConnectivity(const Graph *g);
+unsigned calculate_edge_connectivity(const Graph *g);
 unsigned count_automorphisms(const Graph *g);
 unsigned calculateVertexFrustrationNumber(const Graph *g);
 unsigned calculateEdgeFrustrationNumber(const Graph *g);
@@ -382,7 +382,7 @@ double calculate_density(const Graph *g);
 double calculateAverageClusteringCoefficient(const Graph *g);
 double calculate_directed_weighted_girth(const Graph *g);
 double calculateUndirectedWeightedGirth(const Graph *g);
-double calculateFordFulkersonMinCut(const Graph *g);
+double calculate_ford_fulkerson_min_cut(const Graph *g);
 double calculateStoerWagnerMinCut(const Graph *g);
 double calculateBruteForceMinCut(const Graph *g);
 double calculateMinCut(const Graph *g);
@@ -4684,15 +4684,12 @@ unsigned calculate_vertex_connectivity(const Graph *g) {
   return minimum;
 }
 
-unsigned calculateEdgeConnectivity(const Graph *g) {
+unsigned calculate_edge_connectivity(const Graph *g) {
   if (!g || g->size <= 1) return 0;
   unsigned minimum = UINT_MAX;
   for (unsigned v = 1; v < g->size; v++) {
-    unsigned flow = calculateLocalEdgeConnectivity(g, 0, v);
-    if (flow < minimum) minimum = flow;
-    flow = calculateLocalEdgeConnectivity(g, v, 0);
-    if (flow < minimum) minimum = flow;
-    if (minimum == 0) return 0;
+    minimum = unsignedMinimum(minimum, calculateLocalEdgeConnectivity(g, 0, v));
+    minimum = unsignedMinimum(minimum, calculateLocalEdgeConnectivity(g, v, 0));
   }
   return minimum;
 }
@@ -7007,46 +7004,14 @@ double calculateUndirectedWeightedGirth(const Graph *g) {
   return minimum;
 }
 
-static double searchFordFulkersonMinCut(unsigned u, unsigned t, double flow, unsigned size, double cap[size][size], bool visited[size]) {
-  if (u == t) return flow;
-  visited[u] = true;
-  for (unsigned v = 0; v < size; v++)
-    if (!visited[v] && cap[u][v] > 1e-9) {
-      double currentCap = flow < cap[u][v] ? flow : cap[u][v];
-      double pushed = searchFordFulkersonMinCut(v, t, currentCap, size, cap, visited);
-      if (pushed > 0) {
-        cap[u][v] -= pushed;
-        cap[v][u] += pushed;
-        return pushed;
-      }
-    }
-  return 0;
-}
-
-double calculateFordFulkersonMinCut(const Graph *g) {
+double calculate_ford_fulkerson_min_cut(const Graph *g) {
   if (!is_valid(g) || g->size < 2) return 0;
-
-  double minCut = INFINITY;
-
-  for (unsigned t = 1; t < g->size; t++) {
-    double cap[g->size][g->size] = {};
-
-    for (unsigned u = 0; u < g->size; u++)
-      for (Edge *e = g->edges[u]; e; e = e->next)
-        cap[u][e->destination] += e->weight;
-
-    double totalFlow = 0, pushed;
-
-    do {
-      bool visited[g->size] = {};
-      pushed = searchFordFulkersonMinCut(0, t, INFINITY, g->size, cap, visited);
-      totalFlow += pushed;
-    } while (pushed > 0);
-
-    if (totalFlow < minCut) minCut = totalFlow;
+  double cut = INFINITY;
+  for (unsigned v = 1; v < g->size; v++) {
+    cut = fmin(cut, calculateEdmondsKarpMaximumFlow(g, 0, v));
+    cut = fmin(cut, calculateEdmondsKarpMaximumFlow(g, v, 0));
   }
-
-  return minCut;
+  return cut;
 }
 
 double calculateStoerWagnerMinCut(const Graph *g) {
@@ -7106,46 +7071,32 @@ double calculateStoerWagnerMinCut(const Graph *g) {
   return minCut;
 }
 
-static double searchBruteForceMinCut(const Graph *g, bool side[g->size], unsigned v) {
-  if (v == g->size) {
-    bool hasSideA = false;
-    bool hasSideB = false;
-
+double calculateBruteForceMinCut(const Graph *g) {
+  if (!is_valid(g) || g->size < 2) return 0;
+  double minimum = INFINITY;
+  bool side[g->size] = {};
+  while (true) {
+    unsigned v = 0;
+    while (v < g->size && side[v]) side[v++] = false;
+    if (v == g->size) break;
+    side[v] = true;
+    bool has_b = false;
     for (unsigned u = 0; u < g->size; u++)
-      if (side[u])
-        hasSideA = true;
-      else
-        hasSideB = true;
-
-    if (!hasSideA || !hasSideB) return INFINITY;
-
+      if (!side[u])
+        has_b = true;
+    if (!has_b) continue;
     double cut = 0;
-
     for (unsigned u = 0; u < g->size; u++)
       for (Edge *e = g->edges[u]; e; e = e->next)
         if (side[u] && !side[e->destination])
           cut += e->weight;
-
-    return cut;
+    if (cut < minimum) minimum = cut;
   }
-
-  side[v] = true;
-  double cutA = searchBruteForceMinCut(g, side, v + 1);
-
-  side[v] = false;
-  double cutB = searchBruteForceMinCut(g, side, v + 1);
-
-  return cutA < cutB ? cutA : cutB;
-}
-
-double calculateBruteForceMinCut(const Graph *g) {
-  if (!is_valid(g) || g->size < 2) return 0;
-  bool side[g->size] = {};
-  return searchBruteForceMinCut(g, side, 0);
+  return minimum;
 }
 
 double calculateMinCut(const Graph *g) {
-  return calculateFordFulkersonMinCut(g);
+  return calculate_ford_fulkerson_min_cut(g);
 }
 
 double calculate_graph_energy(const Graph *g) {
