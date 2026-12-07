@@ -318,7 +318,7 @@ unsigned countShortestPaths(const Graph *g, unsigned u, unsigned v);
 unsigned calculate_unweighted_distance(const Graph *g, unsigned u, unsigned v);
 unsigned count_matching_edges(const Graph *g, unsigned u, unsigned v);
 unsigned calculate_local_vertex_connectivity(const Graph *g, unsigned u, unsigned v);
-unsigned calculateLocalEdgeConnectivity(const Graph *g, unsigned u, unsigned v);
+unsigned calculate_local_edge_connectivity(const Graph *g, unsigned u, unsigned v);
 unsigned countWalks(const Graph *g, unsigned u, unsigned v);
 unsigned countPaths(const Graph *g, unsigned u, unsigned v);
 unsigned countDirectedTrails(const Graph *g, unsigned u, unsigned v);
@@ -431,7 +431,7 @@ double calculatePathWeight(const Graph *g, const unsigned *path, unsigned length
 double *calculate_degree_centrality(const Graph *g);
 double *calculateClosenessCentrality(const Graph *g);
 double *calculateBetweennessCentrality(const Graph *g);
-double *calculateHarmonicCentrality(const Graph *g);
+double *calculate_harmonic_centrality(const Graph *g);
 double *calculateSubgraphCentrality(const Graph *g);
 double *calculateLoadCentrality(const Graph *g);
 double *calculate_information_centrality(const Graph *g);
@@ -453,7 +453,7 @@ double **create_distance_matrix_by_floyd_warshall(const Graph *g);
 double **calculateJaccardCoefficientMatrix(const Graph *g);
 double **calculateAdamicAdarIndex(const Graph *g);
 double **calculate_preferential_attachment(const Graph *g);
-double **calculateOllivierRicciCurvature(const Graph *g);
+double **calculate_ollivier_ricci_curvature(const Graph *g);
 double **calculate_forman_ricci_curvature(const Graph *g);
 double **calculate_resource_allocation_index(const Graph *g);
 double **create_directed_normalized_laplacian_matrix(const Graph *g);
@@ -1290,22 +1290,8 @@ bool isOuterplanar(const Graph *g) {
 bool is_self_centered(const Graph *g) {
   if (!g) return false;
   if (g->size <= 1) return true;
-  double **distance = create_distance_matrix_by_floyd_warshall(g);
-  if (!distance) return false;
-  double target_eccentricity = 0;
-  for (unsigned u = 0; u < g->size; u++) {
-    double current_eccentricity = 0;
-    for (unsigned v = 0; v < g->size; v++)
-      if (distance[u][v] > current_eccentricity)
-        current_eccentricity = distance[u][v];
-    if (current_eccentricity == INFINITY || (u > 0 && current_eccentricity != target_eccentricity)) {
-      freeMatrix(distance, g->size);
-      return false;
-    }
-    if (u == 0) target_eccentricity = current_eccentricity;
-  }
-  freeMatrix(distance, g->size);
-  return true;
+  double radius = calculateWeightedRadius(g);
+  return radius < INFINITY && radius == calculateWeightedDiameter(g);
 }
 
 bool isDistanceRegular(const Graph *g) {
@@ -2849,13 +2835,13 @@ static void findReachableVertices(unsigned u, unsigned n, unsigned capacity[n][n
   unsigned source = 0;
   unsigned sink = 1;
   for (unsigned v = 1; v < g->size; v++) {
-    unsigned flow = calculateLocalEdgeConnectivity(g, 0, v);
+    unsigned flow = calculate_local_edge_connectivity(g, 0, v);
     if (flow < minimum) {
       minimum = flow;
       source = 0;
       sink = v;
     }
-    flow = calculateLocalEdgeConnectivity(g, v, 0);
+    flow = calculate_local_edge_connectivity(g, v, 0);
     if (flow < minimum) {
       minimum = flow;
       source = v;
@@ -3633,71 +3619,24 @@ static void find_all_maximal_cliques_recursive(const Graph *g, bool *set, unsign
   return cg;
 }
 
-static double st_min_cut(const Graph *g, unsigned s, unsigned t, bool reachable[g->size]) {
-  double residual[g->size][g->size] = {};
-  for (unsigned u = 0; u < g->size; u++)
-    for (Edge *e = g->edges[u]; e; e = e->next)
-      if (e->destination < g->size)
-        residual[u][e->destination] += e->weight;
-  double max_flow = 0;
-  unsigned parent[g->size];
-  unsigned queue[g->size];
-  while (true) {
-    for (unsigned u = 0; u < g->size; u++) parent[u] = UINT_MAX;
-    parent[s] = s;
-    unsigned head = 0, tail = 0;
-    queue[tail++] = s;
-    while (head < tail) {
-      unsigned u = queue[head++];
-      for (unsigned v = 0; v < g->size; v++)
-        if (parent[v] == UINT_MAX && residual[u][v] > 1e-9) {
-          parent[v] = u;
-          queue[tail++] = v;
-        }
-    }
-    if (parent[t] == UINT_MAX) break;
-    double push = INFINITY;
-    for (unsigned v = t; v != s; v = parent[v]) {
-      unsigned u = parent[v];
-      if (residual[u][v] < push) push = residual[u][v];
-    }
-    for (unsigned v = t; v != s; v = parent[v]) {
-      unsigned u = parent[v];
-      residual[u][v] -= push;
-      residual[v][u] += push;
-    }
-    max_flow += push;
-  }
-  for (unsigned u = 0; u < g->size; u++) reachable[u] = false;
-  reachable[s] = true;
-  unsigned head = 0, tail = 0;
-  queue[tail++] = s;
-  while (head < tail) {
-    unsigned u = queue[head++];
-    for (unsigned v = 0; v < g->size; v++)
-      if (!reachable[v] && residual[u][v] > 1e-9) {
-        reachable[v] = true;
-        queue[tail++] = v;
-      }
-  }
-  return max_flow;
-}
-
 [[nodiscard]] Graph *create_gomory_hu_tree(const Graph *g) {
   if (!g || (g->size > 0 && !g->edges)) return nullptr;
   Graph *tree = create_graph(g->size);
   if (g->size == 0 || !tree) return tree;
   unsigned p[g->size] = {};
   double fl[g->size] = {};
-  bool reachable[g->size];
-  for (unsigned u = 1; u < g->size; u++) {
-    unsigned s = u;
-    unsigned t = p[u];
-    double cut_weight = st_min_cut(g, s, t, reachable);
-    fl[u] = cut_weight;
-    for (unsigned v = u + 1; v < g->size; v++)
-      if (p[v] == t && reachable[v])
-        p[v] = s;
+  for (unsigned s = 1; s < g->size; s++) {
+    unsigned t = p[s];
+    fl[s] = calculateEdmondsKarpMaximumFlow(g, s, t);
+    for (unsigned v = s + 1; v < g->size; v++)
+      if (p[v] == t) {
+        Graph *copy = copy_graph(g);
+        if (!copy) continue;
+        add_weighted_directed_edge(copy, s, v, INFINITY);
+        bool reachable = calculateEdmondsKarpMaximumFlow(copy, s, t) <= fl[s] + 1e-9;
+        destroy_graph(copy);
+        if (reachable) p[v] = s;
+      }
   }
   for (unsigned u = 1; u < g->size; u++) add_weighted_undirected_edge(tree, u, p[u], fl[u]);
   return tree;
@@ -4659,8 +4598,8 @@ unsigned calculate_edge_connectivity(const Graph *g) {
   if (!g || g->size <= 1) return 0;
   unsigned minimum = UINT_MAX;
   for (unsigned v = 1; v < g->size; v++) {
-    minimum = unsignedMinimum(minimum, calculateLocalEdgeConnectivity(g, 0, v));
-    minimum = unsignedMinimum(minimum, calculateLocalEdgeConnectivity(g, v, 0));
+    minimum = unsignedMinimum(minimum, calculate_local_edge_connectivity(g, 0, v));
+    minimum = unsignedMinimum(minimum, calculate_local_edge_connectivity(g, v, 0));
   }
   return minimum;
 }
@@ -5327,31 +5266,11 @@ unsigned calculate_local_vertex_connectivity(const Graph *g, unsigned u, unsigne
   return connectivity;
 }
 
-static bool calculateLocalEdgeConnectivityHelper(unsigned u, unsigned v, unsigned n, unsigned residual[n][n], bool visited[n]) {
-  visited[u] = true;
-  if (u == v) return true;
-  for (unsigned w = 0; w < n; w++)
-    if (!visited[w] && residual[u][w] > 0 && calculateLocalEdgeConnectivityHelper(w, v, n, residual, visited)) {
-      residual[u][w]--;
-      residual[w][u]++;
-      return true;
-    }
-  return false;
-}
-
-unsigned calculateLocalEdgeConnectivity(const Graph *g, unsigned u, unsigned v) {
-  if (!g || !g->edges || u >= g->size || v >= g->size || u == v) return 0;
-  unsigned residual[g->size][g->size] = {};
-  for (unsigned w = 0; w < g->size; w++)
-    for (const Edge *e = g->edges[w]; e; e = e->next)
-      if (e->destination < g->size)
-        residual[w][e->destination]++;
-  unsigned flow = 0;
-  while (true) {
-    bool visited[g->size] = {};
-    if (!calculateLocalEdgeConnectivityHelper(u, v, g->size, residual, visited)) break;
-    flow++;
-  }
+unsigned calculate_local_edge_connectivity(const Graph *g, unsigned u, unsigned v) {
+  Graph *unweighted = createUnweighted(g);
+  if (!unweighted) return 0;
+  unsigned flow = (unsigned)round(calculateEdmondsKarpMaximumFlow(unweighted, u, v));
+  destroy_graph(unweighted);
   return flow;
 }
 
@@ -6625,31 +6544,35 @@ static void getPostOrderSortDfs(const Graph *g, unsigned u, bool *visited, unsig
 }
 
 [[nodiscard]] unsigned *get_shortest_path(const Graph *g, unsigned u, unsigned v) {
-  if (!g || !g->edges || u >= g->size || v >= g->size) return nullptr;
-  double distance[g->size], parent[g->size];
-  for (unsigned w = 0; w < g->size; w++) distance[w] = INFINITY;
-  distance[u] = 0;
-  for (unsigned i = 1; i < g->size; i++)
-    for (unsigned w = 0; w < g->size; w++)
-      for (Edge *e = g->edges[w]; e; e = e->next)
-        if (e->destination < g->size && distance[w] + e->weight < distance[e->destination]) {
-          distance[e->destination] = distance[w] + e->weight;
-          parent[e->destination] = w;
+  if (!g || u >= g->size || v >= g->size) return nullptr;
+  double *distances = calculateBellmanFord(g, u);
+  if (!distances) return nullptr;
+  if (!isfinite(distances[v])) {
+    free(distances);
+    return nullptr;
+  }
+  unsigned stack[g->size], count = 0, current = v;
+  stack[count++] = current;
+  while (current != u && count < g->size) {
+    bool found = false;
+    for (unsigned previous = 0; previous < g->size && !found; previous++)
+      for (const Edge *e = g->edges[previous]; e; e = e->next)
+        if (e->destination == current && distances[previous] + e->weight == distances[current]) {
+          current = previous;
+          stack[count++] = current;
+          found = true;
+          break;
         }
-  if (distance[v] == INFINITY) return nullptr;
-  unsigned length = 1, current = v;
-  while (current != u) {
-    if (length > g->size) return nullptr;
-    length++;
-    current = parent[current];
+    if (!found) {
+      free(distances);
+      return nullptr;
+    }
   }
-  unsigned *path = malloc(length * sizeof(unsigned));
+  free(distances);
+  if (current != u) return nullptr;
+  unsigned *path = malloc(count * sizeof(unsigned));
   if (!path) return nullptr;
-  current = v;
-  for (unsigned i = length; i > 0; i--) {
-    path[i - 1] = current;
-    current = parent[current];
-  }
+  for (unsigned i = 0; i < count; i++) path[i] = stack[count - 1 - i];
   return path;
 }
 
@@ -7513,50 +7436,16 @@ double sum_out_weights(const Graph *g, unsigned v) {
   return total;
 }
 
-static double vertex_flow_vitality_dfs(unsigned n, double res[n][n], unsigned u, unsigned sink, double flow, bool visited[n]) {
-  if (u == sink) return flow;
-  visited[u] = true;
-  for (unsigned v = 0; v < n; v++)
-    if (!visited[v] && res[u][v] > 0.0) {
-      double min_cap = flow < res[u][v] ? flow : res[u][v];
-      double pushed = vertex_flow_vitality_dfs(n, res, v, sink, min_cap, visited);
-      if (pushed > 1e-9) {
-        res[u][v] -= pushed;
-        res[v][u] += pushed;
-        return pushed;
-      }
-    }
-  return 0.0;
-}
-
-static double vertex_flow_vitality_max_flow(const Graph *g, unsigned skip_vertex) {
-  unsigned n = g->size;
-  double res[n][n] = {};
-  for (unsigned u = 0; u < n; u++)
-    if (u != skip_vertex)
-      for (Edge *e = g->edges[u]; e; e = e->next)
-        if (e->destination != skip_vertex && e->destination < g->size && e->weight > 0.0)
-          res[u][e->destination] += e->weight;
-  unsigned source = 0;
-  unsigned sink = n - 1;
-  double total_flow = 0.0;
-  while (true) {
-    bool visited[n] = {};
-    double pushed = vertex_flow_vitality_dfs(n, res, source, sink, 1e9, visited);
-    if (pushed <= 1e-9) break;
-    total_flow += pushed;
-  }
-  return total_flow;
-}
-
 double calculate_vertex_flow_vitality(const Graph *g, unsigned v) {
-  if (!g || g->size < 2 || !g->edges || v >= g->size) return 0.0;
-  unsigned source = 0;
-  unsigned sink = g->size - 1;
-  unsigned no_skip = -1;
-  double orig_flow = vertex_flow_vitality_max_flow(g, no_skip);
-  if (v == source || v == sink) return orig_flow;
-  double mod_flow = vertex_flow_vitality_max_flow(g, v);
+  if (!g || g->size < 2 || !g->edges || v >= g->size) return 0;
+  double orig_flow = calculateEdmondsKarpMaximumFlow(g, 0, g->size - 1);
+  if (v == 0 || v == g->size - 1) return orig_flow;
+  Graph *copy = copy_graph(g);
+  if (!copy) return 0;
+  deleteIncomingEdges(copy, v);
+  deleteOutgoingEdges(copy, v);
+  double mod_flow = calculateEdmondsKarpMaximumFlow(copy, 0, g->size - 1);
+  destroy_graph(copy);
   return orig_flow - mod_flow;
 }
 
@@ -7618,23 +7507,12 @@ double get_weight(const Graph *g, unsigned u, unsigned v) {
 }
 
 double calculate_weighted_distance(const Graph *g, unsigned u, unsigned v) {
-  if (!g || !g->edges || u >= g->size || v >= g->size) return INFINITY;
-  double distance[g->size];
-  for (unsigned w = 0; w < g->size; w++) distance[w] = INFINITY;
-  distance[u] = 0;
-  for (unsigned i = 0; i < g->size; i++)
-    for (unsigned w = 0; w < g->size; w++)
-      if (distance[w] < INFINITY)
-        for (Edge *e = g->edges[w]; e; e = e->next)
-          if (e->destination < g->size && distance[w] + e->weight < distance[e->destination])
-            distance[e->destination] = distance[w] + e->weight;
-  for (unsigned i = 0; i < g->size; i++)
-    for (unsigned w = 0; w < g->size; w++)
-      if (distance[w] < INFINITY)
-        for (Edge *e = g->edges[w]; e; e = e->next)
-          if (e->destination < g->size && distance[w] + e->weight < distance[e->destination])
-            distance[e->destination] = -INFINITY;
-  return distance[v];
+  if (!g || u >= g->size || v >= g->size) return INFINITY;
+  double *distances = calculateBellmanFord(g, u);
+  if (!distances) return INFINITY;
+  double d = distances[v];
+  free(distances);
+  return d;
 }
 
 double calculateEdmondsKarpMaximumFlow(const Graph *g, unsigned u, unsigned v) {
@@ -7977,27 +7855,20 @@ double calculatePathWeight(const Graph *g, const unsigned *path, unsigned length
   return c;
 }
 
-[[nodiscard]] double *calculateHarmonicCentrality(const Graph *g) {
-  if (!g || g->size == 0 || !g->edges) return nullptr;
+[[nodiscard]] double *calculate_harmonic_centrality(const Graph *g) {
+  if (!g || g->size == 0) return nullptr;
+  double **distance = create_distance_matrix_by_floyd_warshall(g);
   double *centrality = calloc(g->size, sizeof(double));
-  if (!centrality) return nullptr;
-  double distance[g->size][g->size];
-  for (unsigned u = 0; u < g->size; u++)
-    for (unsigned v = 0; v < g->size; v++)
-      distance[u][v] = u == v ? 0 : INFINITY;
-  for (unsigned u = 0; u < g->size; u++)
-    for (Edge *e = g->edges[u]; e; e = e->next)
-      if (e->destination < g->size && e->weight > 0 && e->weight < distance[u][e->destination])
-        distance[u][e->destination] = e->weight;
-  for (unsigned w = 0; w < g->size; w++)
-    for (unsigned u = 0; u < g->size; u++)
-      for (unsigned v = 0; v < g->size; v++)
-        if (distance[u][w] + distance[w][v] < distance[u][v])
-          distance[u][v] = distance[u][w] + distance[w][v];
+  if (!distance || !centrality) {
+    freeMatrix(distance, g->size);
+    free(centrality);
+    return nullptr;
+  }
   for (unsigned u = 0; u < g->size; u++)
     for (unsigned v = 0; v < g->size; v++)
       if (u != v)
         centrality[u] += 1 / distance[u][v];
+  freeMatrix(distance, g->size);
   return centrality;
 }
 
@@ -8649,50 +8520,30 @@ static void find_minimum_fractional_vertex_cover_recursive(
   return matrix;
 }
 
-[[nodiscard]] double **calculateOllivierRicciCurvature(const Graph *g) {
+[[nodiscard]] double **calculate_ollivier_ricci_curvature(const Graph *g) {
   if (!g || g->size == 0 || !g->edges) return nullptr;
-  double **curvature = malloc(g->size * sizeof(double *));
-  if (!curvature) return nullptr;
-  for (unsigned u = 0; u < g->size; u++) {
-    curvature[u] = calloc(g->size, sizeof(double));
-    if (!curvature[u]) {
-      for (unsigned v = 0; v < u; v++) free(curvature[v]);
-      free(curvature);
-      return nullptr;
-    }
+  double **curvature = allocate_zero_matrix(g->size, g->size);
+  double **distances = create_distance_matrix_by_floyd_warshall(g);
+  if (!curvature || !distances) {
+    freeMatrix(curvature, g->size);
+    freeMatrix(distances, g->size);
+    return nullptr;
   }
-  double distances[g->size][g->size];
-  for (unsigned u = 0; u < g->size; u++)
-    for (unsigned v = 0; v < g->size; v++)
-      distances[u][v] = u == v ? 0 : INFINITY;
-  for (unsigned u = 0; u < g->size; u++)
-    for (Edge *e = g->edges[u]; e; e = e->next)
-      if (e->destination < g->size && e->weight < distances[u][e->destination])
-        distances[u][e->destination] = e->weight;
-  for (unsigned w = 0; w < g->size; w++)
-    for (unsigned u = 0; u < g->size; u++)
-      for (unsigned v = 0; v < g->size; v++)
-        if (distances[u][w] + distances[w][v] < distances[u][v])
-          distances[u][v] = distances[u][w] + distances[w][v];
-  double degrees[g->size] = {};
-  for (unsigned u = 0; u < g->size; u++)
-    for (Edge *e = g->edges[u]; e; e = e->next)
-      if (e->destination < g->size)
-        degrees[u]++;
   double mu[g->size][g->size] = {};
-  for (unsigned u = 0; u < g->size; u++)
-    if (degrees[u] > 0) {
+  for (unsigned u = 0; u < g->size; u++) {
+    unsigned degree = get_out_degree(g, u);
+    if (degree > 0) {
       for (Edge *e = g->edges[u]; e; e = e->next)
         if (e->destination < g->size)
-          mu[u][e->destination] = 1 / degrees[u];
+          mu[u][e->destination] = 1.0 / degree;
     } else {
       mu[u][u] = 1;
     }
-  double cost[g->size][g->size] = {};
+  }
   for (unsigned u = 0; u < g->size; u++)
     for (Edge *e = g->edges[u]; e; e = e->next)
-      if (e->destination < g->size) {
-        double supply[g->size], demand[g->size];
+      if (e->destination < g->size && distances[u][e->destination] > 0 && !isinf(distances[u][e->destination])) {
+        double cost = 0, supply[g->size], demand[g->size];
         for (unsigned i = 0; i < g->size; i++) {
           supply[i] = mu[u][i];
           demand[i] = mu[e->destination][i];
@@ -8701,15 +8552,13 @@ static void find_minimum_fractional_vertex_cover_recursive(
           for (unsigned j = 0; j < g->size && supply[i] > 0; j++)
             if (demand[j] > 0) {
               double gain = supply[i] < demand[j] ? supply[i] : demand[j];
-              cost[u][e->destination] += gain * distances[i][j];
+              cost += gain * distances[i][j];
               supply[i] -= gain;
               demand[j] -= gain;
             }
+        curvature[u][e->destination] = 1 - cost / distances[u][e->destination];
       }
-  for (unsigned u = 0; u < g->size; u++)
-    for (Edge *e = g->edges[u]; e; e = e->next)
-      if (e->destination < g->size && distances[u][e->destination] > 0 && !isinf(distances[u][e->destination]))
-        curvature[u][e->destination] = 1 - cost[u][e->destination] / distances[u][e->destination];
+  freeMatrix(distances, g->size);
   return curvature;
 }
 
