@@ -61,7 +61,7 @@ bool isCycleGraph(const Graph *g);
 bool isStarGraph(const Graph *g);
 bool isWheelGraph(const Graph *g);
 bool has_isolated_vertices(const Graph *g);
-bool isTournament(const Graph *g);
+bool is_tournament(const Graph *g);
 bool hasNegativeWeights(const Graph *g);
 bool isCubic(const Graph *g);
 bool hasDirectedCycle(const Graph *g);
@@ -130,8 +130,8 @@ bool isPath(const Graph *g, const unsigned *sequence, unsigned length);
 bool isHamiltonianPath(const Graph *g, const unsigned *sequence, unsigned length);
 bool isDirectedTrail(const Graph *g, const unsigned *sequence, unsigned length);
 bool isUndirectedTrail(const Graph *g, const unsigned *sequence, unsigned length);
-bool isDirectedEulerianPath(const Graph *g, const unsigned *sequence, unsigned length);
-bool isUndirectedEulerianPath(const Graph *g, const unsigned *sequence, unsigned length);
+bool is_directed_eulerian_path(const Graph *g, const unsigned *sequence, unsigned length);
+bool is_undirected_eulerian_path(const Graph *g, const unsigned *sequence, unsigned length);
 bool isDirectedCycle(const Graph *g, const unsigned *sequence, unsigned length);
 bool is_simple_directed_cycle(const Graph *g, const unsigned *sequence, unsigned length);
 bool is_simple_undirected_cycle(const Graph *g, const unsigned *sequence, unsigned length);
@@ -157,7 +157,7 @@ bool *findMinimumVertexCover(const Graph *g);
 bool *findApproximatedMinimumVertexCover(const Graph *g);
 bool *getSelfLoops(const Graph *g);
 bool *findMaximalIndependentSet(const Graph *g);
-bool *findMaximumIndependentSet(const Graph *g);
+bool *find_maximum_independent_set(const Graph *g);
 bool *find_feedback_vertex_set(const Graph *g);
 bool *findVertexCut(const Graph *g);
 bool *find_minimum_dominating_set(const Graph *g);
@@ -873,7 +873,9 @@ bool isUndirectedTree(const Graph *g) {
 }
 
 bool is_directed_path_graph(const Graph *g) {
-  if (!g || g->size == 0 || !g->edges) return true;
+  if (!g) return false;
+  if (g->size == 0) return true;
+  if (!g->edges) return false;
   unsigned start = g->size, zero = 0, in[g->size] = {};
   for (unsigned v = 0; v < g->size; v++) {
     unsigned out = 0;
@@ -901,7 +903,9 @@ bool is_directed_path_graph(const Graph *g) {
 }
 
 bool is_undirected_path_graph(const Graph *g) {
-  if (!g || g->size == 0 || !g->edges) return true;
+  if (!g) return false;
+  if (g->size == 0) return true;
+  if (!g->edges) return false;
   unsigned start = g->size, total = 0;
   for (unsigned v = 0; v < g->size; v++) {
     unsigned degree = 0;
@@ -977,9 +981,9 @@ bool has_isolated_vertices(const Graph *g) {
   return false;
 }
 
-bool isTournament(const Graph *g) {
+bool is_tournament(const Graph *g) {
   if (!is_valid(g)) return false;
-  unsigned *m = malloc(g->size * g->size * sizeof(unsigned *));
+  unsigned *m = calloc(g->size * g->size, sizeof(unsigned *));
   if (!m) return false;
   for (unsigned v = 0; v < g->size; v++)
     for (Edge *e = g->edges[v]; e; e = e->next)
@@ -1999,45 +2003,12 @@ bool isUndirectedTrail(const Graph *g, const unsigned *sequence, unsigned length
   return valid;
 }
 
-bool isDirectedEulerianPath(const Graph *g, const unsigned *sequence, unsigned length) {
-  if (!g || (g->size > 0 && !g->edges) || (length > 0 && !sequence)) return false;
-  if (g->size == 0) return length == 0;
-  unsigned unused[g->size][g->size] = {};
-  unsigned edges = 0;
-  for (unsigned v = 0; v < g->size; v++)
-    for (Edge *e = g->edges[v]; e; e = e->next)
-      if (e->destination < g->size) {
-        unused[v][e->destination]++;
-        edges++;
-      }
-  if (length != edges + 1) return length == 0 && edges == 0;
-  if (length > 0 && sequence[0] >= g->size) return false;
-  for (unsigned i = 1; i < length; i++) {
-    if (sequence[i] >= g->size || unused[sequence[i - 1]][sequence[i]] == 0) return false;
-    unused[sequence[i - 1]][sequence[i]]--;
-  }
-  return true;
+bool is_directed_eulerian_path(const Graph *g, const unsigned *sequence, unsigned length) {
+  return isDirectedTrail(g, sequence, length) && length == count_directed_edges(g) + 1;
 }
 
-bool isUndirectedEulerianPath(const Graph *g, const unsigned *sequence, unsigned length) {
-  if (!g || (g->size > 0 && !g->edges) || (length > 0 && !sequence)) return false;
-  if (g->size == 0) return length == 0;
-  unsigned unused[g->size][g->size] = {};
-  unsigned edges = 0;
-  for (unsigned v = 0; v < g->size; v++)
-    for (Edge *e = g->edges[v]; e; e = e->next)
-      if (e->destination < g->size) {
-        unused[v][e->destination]++;
-        edges++;
-      }
-  if (2 * length != edges + 2) return length == 0 && edges == 0;
-  if (length > 0 && sequence[0] >= g->size) return false;
-  for (unsigned i = 1; i < length; i++) {
-    if (sequence[i] >= g->size || unused[sequence[i - 1]][sequence[i]] == 0 || unused[sequence[i]][sequence[i - 1]] == 0 ) return false;
-    unused[sequence[i - 1]][sequence[i]]--;
-    unused[sequence[i]][sequence[i - 1]]--;
-  }
-  return true;
+bool is_undirected_eulerian_path(const Graph *g, const unsigned *sequence, unsigned length) {
+  return isUndirectedTrail(g, sequence, length) && length == count_undirected_edges(g) + 1;
 }
 
 bool isDirectedCycle(const Graph *g, const unsigned *sequence, unsigned length) {
@@ -2102,7 +2073,7 @@ bool is_simple_undirected_cycle(const Graph *g, const unsigned *sequence, unsign
 }
 
 bool isHamiltonianCycle(const Graph *g, const unsigned *sequence, unsigned length) {
-  return g && length == g->size && is_simple_directed_cycle(g, sequence, length);
+  return g && length == g->size && sequence[0] == sequence[length - 1] && isHamiltonianPath(g, sequence, length - 1);
 }
 
 bool isDirectedCircuit(const Graph *g, const unsigned *sequence, unsigned length) {
@@ -2558,7 +2529,7 @@ static void searchForMaximumIndependentSet(
   searchForMaximumIndependentSet(g, v + 1, current, currentCount, maximum, maximumCount);
 }
 
-[[nodiscard]] bool *findMaximumIndependentSet(const Graph *g) {
+[[nodiscard]] bool *find_maximum_independent_set(const Graph *g) {
   if (!g || !g->edges || g->size == 0) return nullptr;
   bool *current = malloc(g->size * sizeof(bool));
   bool *maximum = malloc(g->size * sizeof(bool));
@@ -4610,10 +4581,7 @@ unsigned calculate_clique_number(const Graph *g) {
   if (!g) return 0;
   bool *clique = find_maximum_clique(g);
   if (!clique) return 0;
-  unsigned size = 0;
-  for (unsigned v = 0; v < g->size; v++)
-    if (clique[v])
-      size++;
+  unsigned size = get_subset_size(g, clique);
   free(clique);
   return size;
 }
@@ -4825,26 +4793,11 @@ unsigned calculateEdgeFrustrationNumber(const Graph *g) {
 }
 
 unsigned calculate_independence_number(const Graph *g) {
-  if (!g || g->size == 0 || !g->edges) return 0;
-  bool set[g->size] = {};
-  unsigned maximum = 0;
-  while (true) {
-    bool independent = true;
-    unsigned count = 0;
-    for (unsigned v = 0; v < g->size && independent; v++)
-      if (set[v]) {
-        count++;
-        for (Edge *e = g->edges[v]; e; e = e->next)
-          if (e->destination < g->size && set[e->destination])
-            independent = false;
-      }
-    if (independent && count > maximum) maximum = count;
-    unsigned v = 0;
-    while (v < g->size && set[v]) set[v++] = false;
-    if (v == g->size) break;
-    set[v] = true;
-  }
-  return maximum;
+  bool *set = find_maximum_independent_set(g);
+  if (!set) return 0;
+  unsigned n = get_subset_size(g, set);
+  free(set);
+  return n;
 }
 
 unsigned calculateDominatingNumber(const Graph *g) {
