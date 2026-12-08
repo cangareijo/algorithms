@@ -510,6 +510,7 @@ bool next_permutation(unsigned n, unsigned *p) {
 
 
 
+// To be deleted
 void copy_unsigned_array(unsigned n, unsigned *destination, const unsigned *source) {
   if (!destination || !source) return;
   for (unsigned i = 0; i < n; i++) destination[i] = source[i];
