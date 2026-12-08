@@ -11,14 +11,15 @@
 #define M_PI 3.14159265358979323846
 #endif
 
+bool next_subset(unsigned n, bool *s);
+bool next_permutation(unsigned n, unsigned *p);
+bool **allocateFalseMatrix(unsigned m, unsigned n);
+
 void copy_unsigned_array(unsigned n, unsigned *destination, const unsigned *source);
 void swap_unsigned(unsigned *a, unsigned *b);
 bool equal_unsigned_arrays(unsigned n, const unsigned *a, const unsigned *b);
 unsigned unsignedMinimum(unsigned a, unsigned b);
 unsigned unsignedMaximum(unsigned a, unsigned b);
-
-bool **allocateFalseMatrix(unsigned m, unsigned n);
-void freeBooleanMatrix(bool **matrix, unsigned m);
 
 void jacobi_eigenvalues(unsigned n, double A[n][n], double eigenvalues[n]);
 void qr_real_eigenvalues(unsigned n, const double A[n][n], double evals[n]);
@@ -473,6 +474,42 @@ int main();
 
 
 
+bool next_subset(unsigned n, bool *s) {
+  if (!s) return false;
+  for (unsigned i = 0; i < n; i++)
+    if (!(s[i] = !s[i]))
+      return true;
+  return false;
+}
+
+bool next_permutation(unsigned n, unsigned *p) {
+  if (!p || n < 2) return false;
+  unsigned i = n - 1;
+  while (i > 0 && p[i - 1] >= p[i]) i--;
+  if (i == 0) return false;
+  unsigned j = n - 1;
+  while (p[j] <= p[i - 1]) j--;
+  swap_unsigned(&p[i - 1], &p[j]);
+  for (unsigned l = i, r = n - 1; l < r; l++, r--) swap_unsigned(&p[l], &p[r]);
+  return true;
+}
+
+[[nodiscard]] bool **allocateFalseMatrix(unsigned m, unsigned n) {
+  bool **matrix = malloc(m * sizeof(bool *));
+  if (!matrix) return nullptr;
+  for (unsigned i = 0; i < m; i++) {
+    matrix[i] = calloc(n, sizeof(bool));
+    if (!matrix[i]) {
+      for (unsigned j = 0; j < i; j++) free(matrix[j]);
+      free(matrix);
+      return nullptr;
+    }
+  }
+  return matrix;
+}
+
+
+
 void copy_unsigned_array(unsigned n, unsigned *destination, const unsigned *source) {
   if (!destination || !source) return;
   for (unsigned i = 0; i < n; i++) destination[i] = source[i];
@@ -500,28 +537,6 @@ unsigned unsignedMinimum(unsigned a, unsigned b) {
 
 unsigned unsignedMaximum(unsigned a, unsigned b) {
   return a >= b ? a : b;
-}
-
-
-
-[[nodiscard]] bool **allocateFalseMatrix(unsigned m, unsigned n) {
-  bool **matrix = malloc(m * sizeof(bool *));
-  if (!matrix) return nullptr;
-  for (unsigned i = 0; i < m; i++) {
-    matrix[i] = calloc(n, sizeof(bool));
-    if (!matrix[i]) {
-      for (unsigned j = 0; j < i; j++) free(matrix[j]);
-      free(matrix);
-      return nullptr;
-    }
-  }
-  return matrix;
-}
-
-void freeBooleanMatrix(bool **matrix, unsigned m) {
-  if (!matrix) return;
-  for (unsigned i = 0; i < m; i++) free(matrix[i]);
-  free(matrix);
 }
 
 
@@ -4659,26 +4674,14 @@ unsigned calculate_vertex_cover_number(const Graph *g) {
   return count;
 }
 
-static unsigned calculate_pathwidth_recursive(const Graph *g, unsigned *ordering, unsigned i) {
-  if (i >= g->size) return calculate_layout_pathwidth(g, ordering);
-  unsigned best = UINT_MAX;
-  for (unsigned j = i; j < g->size; j++) {
-    unsigned temporary = ordering[i];
-    ordering[i] = ordering[j];
-    ordering[j] = temporary;
-    unsigned result = calculate_pathwidth_recursive(g, ordering, i + 1);
-    if (result < best) best = result;
-    ordering[j] = ordering[i];
-    ordering[i] = temporary;
-  }
-  return best;
-}
-
 unsigned calculate_pathwidth(const Graph *g) {
   if (!g || g->size <= 1 || !g->edges) return 0;
-  unsigned ordering[g->size];
-  for (unsigned v = 0; v < g->size; v++) ordering[v] = v;
-  return calculate_pathwidth_recursive(g, ordering, 0);
+  unsigned p[g->size], best = UINT_MAX;
+  for (unsigned v = 0; v < g->size; v++) p[v] = v;
+  do {
+    best = unsignedMinimum(best, calculate_layout_pathwidth(g, p));
+  } while (next_permutation(g->size, p));
+  return best;
 }
 
 unsigned calculateCliqueWidth(const Graph *g) {
@@ -7254,38 +7257,9 @@ double calculate_local_efficiency(const Graph *g, unsigned v) {
   if (!g || !g->edges || v >= g->size) return 0;
   bool neighbor[g->size] = {};
   for (Edge *e = g->edges[v]; e; e = e->next)
-    if (e->destination != v)
+    if (e->destination != v && e->destination < g->size)
       neighbor[e->destination] = true;
-  unsigned neighbor_count = 0;
-  for (unsigned v = 0; v < g->size; v++)
-    if (neighbor[v])
-      neighbor_count++;
-  if (neighbor_count < 2) return 0;
-  unsigned i = 0;
-  unsigned neighbors[neighbor_count];
-  for (unsigned v = 0; v < g->size; v++)
-    if (neighbor[v])
-      neighbors[i++] = v;
-  double distance[neighbor_count][neighbor_count];
-  for (unsigned i = 0; i < neighbor_count; i++)
-    for (unsigned j = 0; j < neighbor_count; j++)
-      distance[i][j] = i == j ? 0 : INFINITY;
-  for (unsigned i = 0; i < neighbor_count; i++)
-    for (Edge *e = g->edges[neighbors[i]]; e; e = e->next)
-      for (unsigned j = 0; j < neighbor_count; j++)
-        if (e->destination == neighbors[j] && e->weight > 0 && e->weight < distance[i][j])
-          distance[i][j] = e->weight;
-  for (unsigned k = 0; k < neighbor_count; k++)
-    for (unsigned i = 0; i < neighbor_count; i++)
-      for (unsigned j = 0; j < neighbor_count; j++)
-        if (distance[i][k] + distance[k][j] < distance[i][j])
-          distance[i][j] = distance[i][k] + distance[k][j];
-  double efficiency_sum = 0;
-  for (unsigned i = 0; i < neighbor_count; i++)
-    for (unsigned j = 0; j < neighbor_count; j++)
-      if (distance[i][j] > 0 && distance[i][j] < INFINITY)
-        efficiency_sum += 1 / distance[i][j];
-  return efficiency_sum / neighbor_count / (neighbor_count - 1);
+  return calculate_subgraph_efficiency(g, neighbor);
 }
 
 double get_weight(const Graph *g, unsigned u, unsigned v) {
@@ -7498,33 +7472,11 @@ double calculateNormalizedCut(const Graph *g, const bool *set) {
 }
 
 double calculate_subgraph_efficiency(const Graph *g, const bool *set) {
-  if (!g || !g->edges) return 0;
-  double distance[g->size][g->size];
-  for (unsigned u = 0; u < g->size; u++)
-    for (unsigned v = 0; v < g->size; v++)
-      distance[u][v] = u == v ? 0 : INFINITY;
-  for (unsigned u = 0; u < g->size; u++)
-    if (set[u])
-      for (Edge *e = g->edges[u]; e; e = e->next)
-        if (e->destination < g->size && set[e->destination] && e->weight > 0 && e->weight < distance[u][e->destination])
-          distance[u][e->destination] = e->weight;
-  for (unsigned w = 0; w < g->size; w++)
-    if (set[w])
-      for (unsigned u = 0; u < g->size; u++)
-        if (set[u])
-          for (unsigned v = 0; v < g->size; v++)
-            if (set[v] && distance[u][w] + distance[w][v] < distance[u][v])
-                distance[u][v] = distance[u][w] + distance[w][v];
-  double sum = 0;
-  unsigned pairs = 0;
-  for (unsigned u = 0; u < g->size; u++)
-    if (set[u])
-      for (unsigned v = 0; v < g->size; v++)
-        if (set[v] && u != v) {
-          sum += 1 / distance[u][v];
-          pairs++;
-        }
-  return pairs > 0 ? sum / pairs : 0;
+  Graph *sub = create_induced_subgraph(g, set);
+  if (!sub) return 0;
+  double eff = calculate_global_efficiency(sub);
+  destroy_graph(sub);
+  return eff;
 }
 
 double calculateModularity(const Graph *g, const unsigned *partition) {
