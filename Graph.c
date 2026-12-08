@@ -281,7 +281,6 @@ unsigned calculateDirectedUnweightedGirth(const Graph *g);
 unsigned calculateUndirectedUnweightedGirth(const Graph *g);
 unsigned calculateUnweightedRadius(const Graph *g);
 unsigned calculateUnweightedDiameter(const Graph *g);
-unsigned calculate_minimum_vertex_cut(const Graph *g);
 unsigned countSpanningTrees(const Graph *g);
 unsigned calculate_chromatic_number(const Graph *g);
 unsigned calculate_clique_number(const Graph *g);
@@ -390,7 +389,7 @@ double calculateUndirectedWeightedGirth(const Graph *g);
 double calculate_ford_fulkerson_min_cut(const Graph *g);
 double calculateStoerWagnerMinCut(const Graph *g);
 double calculate_brute_force_min_cut(const Graph *g);
-double calculateMinCut(const Graph *g);
+double calculate_min_cut(const Graph *g);
 double calculate_graph_energy(const Graph *g);
 double calculateAssortativityCoefficient(const Graph *g);
 double calculate_algebraic_connectivity(const Graph *g);
@@ -812,13 +811,7 @@ bool isUndirected(const Graph *g) {
 }
 
 bool has_parallel_edges(const Graph *g) {
-  if (!g || !g->edges) return false;
-  for (unsigned v = 0; v < g->size; v++)
-    for (Edge *e1 = g->edges[v]; e1; e1 = e1->next)
-      for (Edge *e2 = e1->next; e2; e2 = e2->next)
-        if (e1->destination == e2->destination)
-          return true;
-  return false;
+  return countParallelEdges(g) > 0;
 }
 
 bool is_directed_forest(const Graph *g) {
@@ -4218,10 +4211,6 @@ unsigned calculateUnweightedDiameter(const Graph *g) {
   return diameter;
 }
 
-unsigned calculate_minimum_vertex_cut(const Graph *g) {
-  return calculate_vertex_connectivity(g);
-}
-
 unsigned countSpanningTrees(const Graph *g) {
   if (!g || g->size == 0 || !g->edges) return 0;
   const unsigned n = g->size;
@@ -6509,7 +6498,7 @@ double calculate_brute_force_min_cut(const Graph *g) {
   return minimum;
 }
 
-double calculateMinCut(const Graph *g) {
+double calculate_min_cut(const Graph *g) {
   return calculate_ford_fulkerson_min_cut(g);
 }
 
