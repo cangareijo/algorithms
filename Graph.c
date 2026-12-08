@@ -11,7 +11,9 @@
 #define M_PI 3.14159265358979323846
 #endif
 
+void copy_unsigned_array(unsigned n, unsigned *destination, const unsigned *source);
 void swap_unsigned(unsigned *a, unsigned *b);
+bool equal_unsigned_arrays(unsigned n, const unsigned *a, const unsigned *b);
 unsigned unsignedMinimum(unsigned a, unsigned b);
 unsigned unsignedMaximum(unsigned a, unsigned b);
 
@@ -142,7 +144,7 @@ bool is_fractional_vertex_cover(const Graph *g, double *cover);
 bool isSubGraph(const Graph *g1, const Graph *g2);
 bool isSpanningDirectedTree(const Graph *g1, const Graph *g2);
 bool is_spanning_undirected_tree(const Graph *g1, const Graph *g2);
-bool isIsomorphic(const Graph *g1, const Graph *g2);
+bool is_isomorphic(const Graph *g1, const Graph *g2);
 bool is_isomorphism(const Graph *g1, const Graph *g2, const unsigned *mapping);
 
 bool *graphCenter(const Graph *g);
@@ -372,7 +374,7 @@ unsigned *find_isomorphic_mapping(const Graph *g1, const Graph *g2);
 
 unsigned **getAllPairsUnweightedDistances(const Graph *g);
 unsigned **getBridges(const Graph *g);
-unsigned **get_automorphism_group_generators(const Graph *g, unsigned *count);
+unsigned **find_minimal_automorphism_generators(const Graph *g);
 
 double getMinimumWeight(const Graph *g);
 double getMaximumWeight(const Graph *g);
@@ -470,11 +472,25 @@ int main();
 
 
 
+void copy_unsigned_array(unsigned n, unsigned *destination, const unsigned *source) {
+  if (!destination || !source) return;
+  for (unsigned i = 0; i < n; i++) destination[i] = source[i];
+}
+
 void swap_unsigned(unsigned *a, unsigned *b) {
   if (!a || !b) return;
   unsigned t = *a;
   *a = *b;
   *b = t;
+}
+
+bool equal_unsigned_arrays(unsigned n, const unsigned *a, const unsigned *b) {
+  if (n == 0) return true;
+  if (!a || !b) return false;
+  for (unsigned i = 0; i < n; i++)
+    if (a[i] != b[i])
+      return false;
+  return true;
 }
 
 unsigned unsignedMinimum(unsigned a, unsigned b) {
@@ -1043,25 +1059,13 @@ bool hasNegativeCycle(const Graph *g) {
   return false;
 }
 
-static bool is_self_complementary_recursive(const Graph *g, unsigned *permutation, unsigned v) {
-  if (v >= g->size) return is_self_complement(g, permutation);
-  for (unsigned u = v; u < g->size; u++) {
-    unsigned temporary = permutation[v];
-    permutation[v] = permutation[u];
-    permutation[u] = temporary;
-    if (is_self_complementary_recursive(g, permutation, v + 1)) return true;
-    permutation[u] = permutation[v];
-    permutation[v] = temporary;
-  }
-  return false;
-}
-
 bool is_self_complementary(const Graph *g) {
   if (!g) return false;
-  if (g->size == 0) return true;
-  unsigned permutation[g->size];
-  for (unsigned v = 0; v < g->size; v++) permutation[v] = v;
-  return is_self_complementary_recursive(g, permutation, 0);
+  Graph *complement = createComplement(g);
+  if (!complement) return false;
+  bool result = is_isomorphic(g, complement);
+  destroy_graph(complement);
+  return result;
 }
 
 bool isChordal(const Graph *g) {
@@ -2024,33 +2028,12 @@ bool is_spanning_undirected_tree(const Graph *g1, const Graph *g2) {
   return result;
 }
 
-static bool isIsomorphicRecursive(const Graph *g1, const Graph *g2, unsigned v1, unsigned *mapping, bool *used) {
-  for (unsigned u = 0; u < v1; u++)
-    for (const Edge *e = g1->edges[u]; e; e = e->next)
-      if (e->destination < v1 && (u == v1 - 1 || e->destination == v1 - 1)) {
-        unsigned count1 = count_matching_weighted_edges(g1, u, e->destination, e->weight);
-        unsigned count2 = count_matching_weighted_edges(g2, mapping[u], mapping[e->destination], e->weight);
-        if (count1 != count2) return false;
-      }
-  if (v1 == g1->size) return true;
-  for (unsigned v2 = 0; v2 < g2->size; v2++)
-    if (!used[v2]) {
-      mapping[v1] = v2;
-      used[v2] = true;
-      if (isIsomorphicRecursive(g1, g2, v1 + 1, mapping, used)) return true;
-      used[v2] = false;
-    }
-  return false;
-}
-
-bool isIsomorphic(const Graph *g1, const Graph *g2) {
-  if (!g1 || !g2 || g1->size != g2->size) return false;
-  if (g1->size == 0) return true;
-  if (!g1->edges || !g2->edges) return false;
-  if (count_directed_edges(g1) != count_directed_edges(g2)) return false;
-  unsigned mapping[g1->size] = {};
-  bool used[g1->size] = {};
-  return isIsomorphicRecursive(g1, g2, 0, mapping, used);
+bool is_isomorphic(const Graph *g1, const Graph *g2) {
+  if (!g1 || !g2) return false;
+  if (g1->size == 0 && g2->size == 0) return true;
+  unsigned *mapping = find_isomorphic_mapping(g1, g2);
+  free(mapping);
+  return mapping != nullptr;
 }
 
 bool is_isomorphism(const Graph *g1, const Graph *g2, const unsigned *mapping) {
@@ -4504,27 +4487,26 @@ unsigned calculate_edge_connectivity(const Graph *g) {
   return minimum;
 }
 
-static unsigned count_automorphisms_recursive(const Graph *g, unsigned *permutation, unsigned v) {
-  if (v >= g->size) return is_automorphism(g, permutation) ? 1 : 0;
-  unsigned count = 0;
-  for (unsigned u = v; u < g->size; u++) {
-    unsigned temporary = permutation[v];
-    permutation[v] = permutation[u];
-    permutation[u] = temporary;
-    count += count_automorphisms_recursive(g, permutation, v + 1);
-    permutation[u] = permutation[v];
-    permutation[v] = temporary;
-  }
-  return count;
-}
-
 unsigned count_automorphisms(const Graph *g) {
   if (!g) return 0;
   if (g->size == 0) return 1;
-  if (!g->edges) return 0;
-  unsigned permutation[g->size];
-  for (unsigned v = 0; v < g->size; v++) permutation[v] = v;
-  return count_automorphisms_recursive(g, permutation, 0);
+  unsigned p[g->size], c[g->size] = {}, count = 0;
+  for (unsigned u = 0; u < g->size; u++) p[u] = u;
+  if (is_automorphism(g, p)) count++;
+  for (unsigned u = 0; u < g->size;) {
+    if (c[u] < u) {
+      unsigned v = u % 2 == 0 ? 0 : c[u];
+      unsigned w = p[v];
+      p[v] = p[u];
+      p[u] = w;
+      if (is_automorphism(g, p)) count++;
+      c[u]++;
+      u = 0;
+    } else {
+      c[u++] = 0;
+    }
+  }
+  return count;
 }
 
 static bool isBipartiteWithRemovals(const Graph *g, bool removed[g->size]) {
@@ -6469,132 +6451,63 @@ static bool find_isomorphic_mapping_recursive(const Graph *g1, const Graph *g2, 
   return distances;
 }
 
-static void getBridgesDfs(
-  const Graph *g, unsigned v, unsigned parent, unsigned *timer, unsigned *discovery, unsigned *low, unsigned **bridges, unsigned *count)
-{
-  discovery[v] = low[v] = ++(*timer);
-  bool skipped = false;
-  for (Edge *e = g->edges[v]; e; e = e->next) {
-    if (e->destination == parent && !skipped) {
-      skipped = true;
-      continue;
+[[nodiscard]] unsigned **find_minimal_automorphism_generators(const Graph *g) {
+  if (!g) return nullptr;
+  unsigned n = g->size, total = count_automorphisms(g);
+  if (n == 0 || total == 0) return nullptr;
+  unsigned **gen = calloc(total + 1, sizeof(unsigned *));
+  if (!gen) return nullptr;
+  if (total == 1) return gen;
+  unsigned all[total][n], sub[total][n], p[n], c[n] = {}, k = 0, sub_sz = 1, num_gen = 0;
+  for (unsigned i = 0; i < n; i++) p[i] = sub[0][i] = i;
+  for (unsigned i = 0; i <= n;) {
+    if (i == 0 && is_automorphism(g, p)) {
+      for (unsigned j = 0; j < n; j++) all[k][j] = p[j];
+      k++;
     }
-    if (discovery[e->destination] > 0) {
-      if (discovery[e->destination] < low[v]) low[v] = discovery[e->destination];
-    } else {
-      getBridgesDfs(g, e->destination, v, timer, discovery, low, bridges, count);
-      if (low[e->destination] < low[v]) low[v] = low[e->destination];
-      if (low[e->destination] > discovery[v]) {
-        unsigned *bridge = malloc(2 * sizeof(unsigned));
-        if (bridge) {
-          bridge[0] = v;
-          bridge[1] = e->destination;
-          bridges[*count] = bridge;
-          (*count)++;
+    if (i == n) break;
+    if (c[i] < i) {
+      unsigned s = i % 2 == 0 ? 0 : c[i], t = p[s];
+      p[s] = p[i];
+      p[i] = t;
+      c[i]++;
+      i = 0;
+    } else c[i++] = 0;
+  }
+  for (unsigned a = 0; a < k; a++) {
+    bool in_sub = false;
+    for (unsigned s = 0; s < sub_sz && !in_sub; s++) {
+      bool eq = true;
+      for (unsigned j = 0; j < n && eq; j++) eq = all[a][j] == sub[s][j];
+      in_sub = eq;
+    }
+    if (in_sub) continue;
+    gen[num_gen] = malloc(n * sizeof(unsigned));
+    if (!gen[num_gen]) {
+      for (unsigned j = 0; j < num_gen; j++) free(gen[j]);
+      free(gen);
+      return nullptr;
+    }
+    for (unsigned j = 0; j < n; j++) gen[num_gen][j] = all[a][j];
+    num_gen++;
+    for (unsigned s = 0; s < sub_sz; s++)
+      for (unsigned r = 0; r < num_gen; r++) {
+        unsigned prod[n];
+        for (unsigned i = 0; i < n; i++) prod[i] = sub[s][gen[r][i]];
+        bool exists = false;
+        for (unsigned t = 0; t < sub_sz && !exists; t++) {
+          bool eq = true;
+          for (unsigned j = 0; j < n && eq; j++) eq = prod[j] == sub[t][j];
+          exists = eq;
+        }
+        if (!exists) {
+          for (unsigned j = 0; j < n; j++) sub[sub_sz][j] = prod[j];
+          sub_sz++;
         }
       }
-    }
   }
+  return gen;
 }
-
-[[nodiscard]] unsigned **getBridges(const Graph *g) {
-  if (!is_valid(g)) return nullptr;
-  unsigned *discovery = calloc(g->size, sizeof(unsigned));
-  unsigned *low = calloc(g->size, sizeof(unsigned));
-  unsigned **bridges = calloc(g->size + 1, sizeof(unsigned *));
-  if ((g->size > 0 && (!discovery || !low)) || !bridges) {
-    free(discovery);
-    free(low);
-    free(bridges);
-    return nullptr;
-  }
-  unsigned timer = 0;
-  unsigned count = 0;
-  for (unsigned v = 0; v < g->size; v++)
-    if (discovery[v] == 0)
-      getBridgesDfs(g, v, UINT_MAX, &timer, discovery, low, bridges, &count);
-  free(discovery);
-  free(low);
-  return bridges;
-}
-
-static void collect_automorphisms(
-  const Graph *g, unsigned *permutation, bool *chosen, unsigned u, unsigned ***automorphisms, unsigned *count)
-{
-  if (u >= g->size) {
-    if (is_automorphism(g, permutation)) {
-      unsigned **reallocated = realloc(*automorphisms, (*count + 1) * sizeof(unsigned *));
-      if (!reallocated) return;
-      *automorphisms = reallocated;
-      (*automorphisms)[*count] = malloc(g->size * sizeof(unsigned));
-      if (!(*automorphisms)[*count]) return;
-      for (unsigned v = 0; v < g->size; v++) (*automorphisms)[*count][v] = permutation[v];
-      (*count)++;
-    }
-    return;
-  }
-  for (unsigned v = 0; v < g->size; v++)
-    if (!chosen[v]) {
-      chosen[v] = true;
-      permutation[u] = v;
-      collect_automorphisms(g, permutation, chosen, u + 1, automorphisms, count);
-      chosen[v] = false;
-    }
-}
-
-[[nodiscard]] unsigned **get_automorphism_group_generators(const Graph *g, unsigned *count) {
-  if (count) *count = 0;
-  if (!g || g->size == 0 || !count) return nullptr;
-  unsigned permutation[g->size], total_automorphisms = 0, **automorphisms = nullptr;
-  bool chosen[g->size] = {};
-  collect_automorphisms(g, permutation, chosen, 0, &automorphisms, &total_automorphisms);
-  if (total_automorphisms == 0) return nullptr;
-  bool closure[total_automorphisms] = {}, is_generator[total_automorphisms] = {};
-  closure[0] = true;
-  for (unsigned i = 1; i < total_automorphisms; i++) {
-    if (closure[i]) continue;
-    is_generator[i] = closure[i] = true;
-    bool progress = true;
-    while (progress) {
-      progress = false;
-      for (unsigned x = 0; x < total_automorphisms; x++) {
-        if (!closure[x]) continue;
-        for (unsigned y = 0; y < total_automorphisms; y++) {
-          if (!closure[y]) continue;
-          for (unsigned z = 0; z < total_automorphisms; z++) {
-            if (closure[z]) continue;
-            bool match = true;
-            for (unsigned v = 0; v < g->size; v++)
-              if (automorphisms[z][v] != automorphisms[x][automorphisms[y][v]]) {
-                match = false;
-                break;
-              }
-            if (match) {
-              closure[z] = true;
-              progress = true;
-            }
-          }
-        }
-      }
-    }
-  }
-  unsigned **generators = nullptr;
-  for (unsigned i = 0; i < total_automorphisms; i++) {
-    if (is_generator[i]) {
-      unsigned **reallocated = realloc(generators, (*count + 1) * sizeof(unsigned *));
-      if (!reallocated) continue;
-      generators = reallocated;
-      generators[*count] = automorphisms[i];
-      (*count)++;
-    } else {
-      free(automorphisms[i]);
-    }
-  }
-  free(automorphisms);
-  return generators;
-}
-
-
 
 double getMinimumWeight(const Graph *g) {
   if (!g || !g->edges) return INFINITY;
