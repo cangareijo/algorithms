@@ -204,7 +204,8 @@ Graph *get_minimum_spanning_tree_by_prim(const Graph *g);
 Graph *create_directed_barycentric_subdivision(const Graph *g);
 Graph *create_undirected_barycentric_subdivision(const Graph *g);
 Graph *createTransitiveClosure(const Graph *g);
-Graph *findFeedbackArcSet(const Graph *g);
+Graph *find_feedback_arc_set(const Graph *g);
+Graph *find_greedy_feedback_arc_set(const Graph *g);
 Graph *find_undirected_unweighted_feedback_edge_set(const Graph *g);
 Graph *createCactusGraph(const Graph *g);
 Graph *createDualGraph(const Graph *g);
@@ -435,7 +436,7 @@ double *calculate_degree_centrality(const Graph *g);
 double *calculateClosenessCentrality(const Graph *g);
 double *calculateBetweennessCentrality(const Graph *g);
 double *calculate_harmonic_centrality(const Graph *g);
-double *calculateSubgraphCentrality(const Graph *g);
+double *calculate_subgraph_centrality(const Graph *g);
 double *calculateLoadCentrality(const Graph *g);
 double *calculate_information_centrality(const Graph *g);
 double *calculate_eigenvector_centrality(const Graph *g);
@@ -641,7 +642,7 @@ bool is_valid(const Graph *g) {
   if (g->size == 0) return true;
   if (!g->edges) return false;
   for (unsigned v = 0; v < g->size; v++)
-    for (const Edge *e = g->edges[v]; e; e = e->next)
+    for (Edge *e = g->edges[v]; e; e = e->next)
       if (e->destination >= g->size)
         return false;
   return true;
@@ -670,7 +671,7 @@ bool isComplete(const Graph *g) {
   bool visited[g->size];
   for (unsigned u = 0; u < g->size; u++) {
     for (unsigned v = 0; v < g->size; v++) visited[v] = false;
-    for (const Edge *e = g->edges[u]; e; e = e->next)
+    for (Edge *e = g->edges[u]; e; e = e->next)
       if (e->destination < g->size)
         visited[e->destination] = true;
     for (unsigned v = 0; v < g->size; v++)
@@ -683,7 +684,7 @@ bool isComplete(const Graph *g) {
 bool hasSelfLoops(const Graph *g) {
   if (!g || !g->edges) return false;
   for (unsigned v = 0; v < g->size; v++)
-    for (const Edge *e = g->edges[v]; e; e = e->next)
+    for (Edge *e = g->edges[v]; e; e = e->next)
       if (e->destination == v)
         return true;
   return false;
@@ -695,7 +696,7 @@ bool isBalanced(const Graph *g) {
   if (!g->edges) return false;
   int balance[g->size] = {};
   for (unsigned v = 0; v < g->size; v++)
-    for (const Edge *e = g->edges[v]; e; e = e->next)
+    for (Edge *e = g->edges[v]; e; e = e->next)
       if (e->destination < g->size) {
         balance[v]++;
         balance[e->destination]--;
@@ -1049,11 +1050,11 @@ bool hasNegativeCycle(const Graph *g) {
   double distances[g->size] = {};
   for (unsigned i = 1; i < g->size; i++)
     for (unsigned v = 0; v < g->size; v++)
-      for (const Edge *e = g->edges[v]; e; e = e->next)
+      for (Edge *e = g->edges[v]; e; e = e->next)
         if (distances[v] + e->weight < distances[e->destination])
           distances[e->destination] = distances[v] + e->weight;
   for (unsigned v = 0; v < g->size; v++)
-    for (const Edge *e = g->edges[v]; e; e = e->next)
+    for (Edge *e = g->edges[v]; e; e = e->next)
       if (distances[v] + e->weight < distances[e->destination])
         return true;
   return false;
@@ -1208,7 +1209,7 @@ bool isDistanceRegular(const Graph *g) {
   if (!g || g->size == 0 || !g->edges) return false;
   for (unsigned v = 0; v < g->size; v++) {
     bool visited[g->size] = {};
-    for (const Edge *e = g->edges[v]; e; e = e->next) {
+    for (Edge *e = g->edges[v]; e; e = e->next) {
       if (e->destination == v || e->destination >= g->size || visited[e->destination]) return false;
       visited[e->destination] = true;
     }
@@ -1267,7 +1268,7 @@ bool hasHamiltonianPathSufficientCondition(const Graph *g) {
     for (unsigned v = 0; v < n; v++)
       adjacent[u][v] = (u == v);
   for (unsigned u = 0; u < n; u++)
-    for (const Edge *e = g->edges[u]; e; e = e->next)
+    for (Edge *e = g->edges[u]; e; e = e->next)
       if (e->destination < g->size && !adjacent[u][e->destination]) {
         adjacent[u][e->destination] = true;
         degree[u]++;
@@ -1385,7 +1386,7 @@ static bool isCactusDfs(
   unsigned cycle_count[g->size])
 {
   visited[v] = true;
-  for (const Edge *e = g->edges[v]; e; e = e->next) {
+  for (Edge *e = g->edges[v]; e; e = e->next) {
     if (e->destination >= g->size) continue;
     if (e->destination == v) return false;
     if (e->destination == parent) {
@@ -1519,8 +1520,8 @@ bool isArticulationVertex(const Graph *g, unsigned v) {
 
 bool isSimplicial(const Graph *g, unsigned v) {
   if (!g || !g->edges || v >= g->size) return false;
-  for (const Edge *e1 = g->edges[v]; e1; e1 = e1->next)
-    for (const Edge *e2 = e1->next; e2; e2 = e2->next) {
+  for (Edge *e1 = g->edges[v]; e1; e1 = e1->next)
+    for (Edge *e2 = e1->next; e2; e2 = e2->next) {
       unsigned v2 = e1->destination, v3 = e2->destination;
       if (v != v2 && v != v3 && v2 != v3 && !has_directed_edge(g, v2, v3) && !has_directed_edge(g, v3, v2)) return false;
     }
@@ -1709,7 +1710,7 @@ bool is_dominated_vertex(const Graph *g, const bool *set, unsigned v) {
 
 bool is_totally_dominated_vertex(const Graph *g, const bool *set, unsigned v) {
   if (!g || !g->edges || !set || v >= g->size) return false;
-  for (const Edge *e = g->edges[v]; e; e = e->next)
+  for (Edge *e = g->edges[v]; e; e = e->next)
     if (e->destination < g->size && set[e->destination])
       return true;
   return false;
@@ -2691,7 +2692,7 @@ static void findReachableVertices(unsigned u, unsigned n, unsigned capacity[n][n
   bool **adjacency = allocateFalseMatrix(g->size, g->size);
   if (!adjacency) return nullptr;
   for (unsigned u = 0; u < g->size; u++)
-    for (const Edge *e = g->edges[u]; e; e = e->next)
+    for (Edge *e = g->edges[u]; e; e = e->next)
       if (e->destination < g->size)
         adjacency[u][e->destination] = true;
   return adjacency;
@@ -2725,7 +2726,7 @@ static void findReachableVertices(unsigned u, unsigned n, unsigned capacity[n][n
   if (!cut) return nullptr;
   unsigned residual[g->size][g->size] = {};
   for (unsigned w = 0; w < g->size; w++)
-    for (const Edge *e = g->edges[w]; e; e = e->next)
+    for (Edge *e = g->edges[w]; e; e = e->next)
       if (e->destination < g->size)
         residual[w][e->destination]++;
   while (true) {
@@ -2736,7 +2737,7 @@ static void findReachableVertices(unsigned u, unsigned n, unsigned capacity[n][n
   findReachableVertices(u, g->size, residual, reachable);
   for (unsigned w = 0; w < g->size; w++)
     if (reachable[w])
-      for (const Edge *e = g->edges[w]; e; e = e->next)
+      for (Edge *e = g->edges[w]; e; e = e->next)
         if (e->destination < g->size && !reachable[e->destination])
           cut[w][e->destination] = true;
   return cut;
@@ -3202,40 +3203,85 @@ static void graph_to_canonical_string_recursive(const Graph *g, unsigned *permut
   return closure;
 }
 
-[[nodiscard]] Graph *findFeedbackArcSet(const Graph *g) {
-  if (!g) return nullptr;
-  double *weights = calloc(g->size, sizeof(double));
-  unsigned *permutation = malloc(g->size * sizeof(unsigned));
-  unsigned *position = malloc(g->size * sizeof(unsigned));
-  Graph *result = create_graph(g->size);
-  if ((g->size > 0 && (!weights || !permutation || !position)) || !result) {
-    free(weights);
-    free(permutation);
-    free(position);
-    destroy_graph(result);
-    return nullptr;
-  }
-  for (unsigned v = 0; v < g->size; v++)
-    for (const Edge *e = g->edges[v]; e; e = e->next)
-      if (e->destination < g->size) {
-        weights[v] += e->weight;
-        weights[e->destination] -= e->weight;
+[[nodiscard]] Graph *find_feedback_arc_set(const Graph *g) {
+  if (!g || (g->size > 0 && !g->edges)) return nullptr;
+  Graph *fas = create_graph(g->size);
+  if (g->size == 0 || !fas) return fas;
+  unsigned n = g->size, p[n], c[n] = {}, best_p[n], min_arcs = UINT_MAX;
+  for (unsigned i = 0; i < n; i++) p[i] = best_p[i] = i;
+  for (unsigned i = 0; i <= n;) {
+    if (i == 0) {
+      unsigned pos[n], arcs = 0;
+      for (unsigned j = 0; j < n; j++) pos[p[j]] = j;
+      for (unsigned u = 0; u < n; u++)
+        for (Edge *e = g->edges[u]; e; e = e->next)
+          if (e->destination < n && pos[u] >= pos[e->destination])
+            arcs++;
+      if (arcs < min_arcs) {
+        min_arcs = arcs;
+        copy_unsigned_array(n, best_p, p);
       }
-  for (unsigned i = 0; i < g->size; i++) permutation[i] = i;
-  for (unsigned i = 1; i < g->size; i++) {
-    unsigned v = permutation[i], j;
-    for (j = i; j > 0 && weights[permutation[j - 1]] < weights[v]; j--) permutation[j] = permutation[j - 1];
-    permutation[j] = v;
+    }
+    if (i == n) break;
+    if (c[i] < i) {
+      unsigned s = i % 2 == 0 ? 0 : c[i], t = p[s];
+      p[s] = p[i]; p[i] = t;
+      c[i]++; i = 0;
+    } else c[i++] = 0;
   }
-  for (unsigned i = 0; i < g->size; i++) position[permutation[i]] = i;
-  for (unsigned v = 0; v < g->size; v++)
-    for (const Edge *e = g->edges[v]; e; e = e->next)
-      if (e->destination < g->size && position[v] >= position[e->destination])
-        add_weighted_directed_edge(result, v, e->destination, e->weight);
-  free(weights);
-  free(permutation);
-  free(position);
-  return result;
+  unsigned pos[n];
+  for (unsigned j = 0; j < n; j++) pos[best_p[j]] = j;
+  for (unsigned u = 0; u < n; u++)
+    for (Edge *e = g->edges[u]; e; e = e->next)
+      if (e->destination < n && pos[u] >= pos[e->destination])
+        add_weighted_directed_edge(fas, u, e->destination, e->weight);
+  return fas;
+}
+
+[[nodiscard]] Graph *find_greedy_feedback_arc_set(const Graph *g) {
+  if (!g || (g->size > 0 && !g->edges)) return nullptr;
+  Graph *fas = create_graph(g->size);
+  if (g->size == 0 || !fas) return fas;
+  unsigned n = g->size, in_deg[n] = {}, out_deg[n] = {}, order[n], pos[n], head = 0, tail = n;
+  bool removed[n] = {};
+  for (unsigned u = 0; u < n; u++)
+    for (Edge *e = g->edges[u]; e; e = e->next)
+      if (e->destination < n && e->destination != u) {
+        out_deg[u]++;
+        in_deg[e->destination]++;
+      }
+  while (head < tail) {
+    unsigned sink = UINT_MAX, source = UINT_MAX, best = UINT_MAX;
+    int max_diff = INT_MIN;
+    for (unsigned u = 0; u < n; u++) {
+      if (removed[u]) continue;
+      if (out_deg[u] == 0) { sink = u; break; }
+      if (in_deg[u] == 0 && source == UINT_MAX) source = u;
+      int diff = (int)out_deg[u] - (int)in_deg[u];
+      if (diff > max_diff) {
+        max_diff = diff;
+        best = u;
+      }
+    }
+    unsigned chosen = sink != UINT_MAX ? sink : (source != UINT_MAX ? source : best);
+    removed[chosen] = true;
+    if (sink != UINT_MAX) order[--tail] = chosen;
+    else order[head++] = chosen;
+    for (Edge *e = g->edges[chosen]; e; e = e->next)
+      if (e->destination < n && !removed[e->destination] && e->destination != chosen)
+        in_deg[e->destination]--;
+    for (unsigned u = 0; u < n; u++)
+      if (!removed[u] && u != chosen)
+        for (Edge *e = g->edges[u]; e; e = e->next)
+          if (e->destination == chosen)
+            out_deg[u]--;
+  }
+  for (unsigned i = 0; i < n; i++) pos[order[i]] = i;
+  for (unsigned u = 0; u < n; u++)
+    for (Edge *e = g->edges[u]; e; e = e->next)
+      if (e->destination < n && pos[u] >= pos[e->destination])
+        add_weighted_directed_edge(fas, u, e->destination, e->weight);
+  return fas;
 }
 
 static void find_undirected_unweighted_feedback_edge_set_dfs(const Graph *g, unsigned v, unsigned parent, bool *visited, Graph *fes) {
@@ -3266,7 +3312,7 @@ static void createCactusGraphDfs(
   const Graph *g, unsigned v, unsigned discovery[g->size], unsigned parent[g->size], bool taken[g->size][g->size], unsigned *timer)
 {
   discovery[v] = ++(*timer);
-  for (const Edge *e = g->edges[v]; e; e = e->next) {
+  for (Edge *e = g->edges[v]; e; e = e->next) {
     if (e->destination >= g->size || e->destination == parent[v]) continue;
     if (discovery[e->destination] && discovery[e->destination] < discovery[v]) {
       bool free = true;
@@ -3300,7 +3346,7 @@ static void createCactusGraphDfs(
       createCactusGraphDfs(g, v, discovery, parent, taken, &timer);
   for (unsigned u = 0; u < g->size; u++) {
     if (parent[u] != g->size) add_undirected_edge(cactus, u, parent[u]);
-    for (const Edge *e = g->edges[u]; e; e = e->next)
+    for (Edge *e = g->edges[u]; e; e = e->next)
       if (
         e->destination < g->size && u < e->destination &&
         parent[u] != e->destination && parent[e->destination] != u && taken[u][e->destination]
@@ -3318,7 +3364,7 @@ static void createCactusGraphDfs(
   if (!g->edges) return nullptr;
   unsigned total = 0;
   for (unsigned v = 0; v < g->size; v++)
-    for (const Edge *e = g->edges[v]; e; e = e->next)
+    for (Edge *e = g->edges[v]; e; e = e->next)
       total++;
   if (total == 0) return create_graph(1);
   unsigned sources[total];
@@ -3328,7 +3374,7 @@ static void createCactusGraphDfs(
   unsigned faces[total];
   for (unsigned i = 0; i < total; i++) faces[i] = UINT_MAX;
   for (unsigned v = 0, i = 0; v < g->size; v++)
-    for (const Edge *e = g->edges[v]; e; e = e->next) {
+    for (Edge *e = g->edges[v]; e; e = e->next) {
       unsigned occurrence = 0;
       for (unsigned j = 0; j < i; j++)
         if (sources[j] == v && targets[j] == e->destination && weights[j] == e->weight)
@@ -3350,7 +3396,7 @@ static void createCactusGraphDfs(
         unsigned next = UINT_MAX;
         for (unsigned v = 0, j = 0; v < g->size && next == UINT_MAX; v++) {
           unsigned first = j;
-          for (const Edge *e = g->edges[v]; e && next == UINT_MAX; e = e->next, j++)
+          for (Edge *e = g->edges[v]; e && next == UINT_MAX; e = e->next, j++)
             if (v == targets[current] && e->destination == sources[current] && e->weight == weights[current]) {
               if (occurrence == reverse_occurrence) next = e->next ? j + 1 : first;
               occurrence++;
@@ -3377,7 +3423,7 @@ static void createCactusGraphDfs(
   Graph *g2 = create_graph(g->size * 2);
   if (!g2) return nullptr;
   for (unsigned v = 0; v < g->size; v++)
-    for (const Edge *e = g->edges[v]; e; e = e->next) {
+    for (Edge *e = g->edges[v]; e; e = e->next) {
       add_weighted_directed_edge(g2, v, e->destination + g->size, e->weight);
       add_weighted_directed_edge(g2, v + g->size, e->destination, e->weight);
     }
@@ -3599,7 +3645,7 @@ static void find_all_maximal_cliques_recursive(const Graph *g, bool *set, unsign
   if (!subgraph) return nullptr;
   for (unsigned u = 0; u < g->size; u++)
     if (set[u])
-      for (const Edge *e = g->edges[u]; e; e = e->next)
+      for (Edge *e = g->edges[u]; e; e = e->next)
         if (e->destination < g->size && set[e->destination])
           add_weighted_directed_edge(subgraph, map[u], map[e->destination], e->weight);
   return subgraph;
@@ -3694,12 +3740,12 @@ static void find_all_maximal_cliques_recursive(const Graph *g, bool *set, unsign
   Graph *result = create_graph(n);
   if (!result) return nullptr;
   for (unsigned u = 0; u < g1->size; u++)
-    for (const Edge *e = g1->edges[u]; e; e = e->next)
+    for (Edge *e = g1->edges[u]; e; e = e->next)
       add_weighted_directed_edge(result, u, e->destination, e->weight);
   for (unsigned u = 0; u < g1->size; u++)
     for (unsigned v = 0; v < g2->size; v++) {
       unsigned mapped_source = (v == 0) ? u : g1->size + u * (g2->size - 1) + (v - 1);
-      for (const Edge *e = g2->edges[v]; e; e = e->next) {
+      for (Edge *e = g2->edges[v]; e; e = e->next) {
         unsigned mapped_destination = (e->destination == 0) ? u : g1->size + u * (g2->size - 1) + (e->destination - 1);
         add_weighted_directed_edge(result, mapped_source, mapped_destination, e->weight);
       }
@@ -3773,7 +3819,7 @@ void printGraph(const Graph *g) {
   for (unsigned v = 0; v < g->size; v++)
     if (g->edges[v]) {
       printf("  ");
-      for (const Edge *e = g->edges[v]; e; e = e->next) printf("(%u, %u, %lg), ", v, e->destination, e->weight);
+      for (Edge *e = g->edges[v]; e; e = e->next) printf("(%u, %u, %lg), ", v, e->destination, e->weight);
       printf("\n");
     }
   printf("}\n");
@@ -4241,7 +4287,7 @@ unsigned calculateDirectedUnweightedGirth(const Graph *g) {
     queue[tail++] = start;
     while (head < tail) {
       unsigned v = queue[head++];
-      for (const Edge *e = g->edges[v]; e; e = e->next)
+      for (Edge *e = g->edges[v]; e; e = e->next)
         if (e->destination == start) {
           if (distances[v] + 1 < minimum) minimum = distances[v] + 1;
         } else if (e->destination < g->size && distances[e->destination] == UINT_MAX) {
@@ -4274,7 +4320,7 @@ unsigned calculateUndirectedUnweightedGirth(const Graph *g) {
     queue[tail++] = start;
     while (head < tail) {
       unsigned v = queue[head++];
-      for (const Edge *e = g->edges[v]; e; e = e->next)
+      for (Edge *e = g->edges[v]; e; e = e->next)
         if (e->destination < g->size) {
           if (distances[e->destination] == UINT_MAX) {
             distances[e->destination] = distances[v] + 1;
@@ -4326,7 +4372,7 @@ unsigned countSpanningTrees(const Graph *g) {
   const unsigned m = n - 1;
   double laplacian[m][m] = {};
   for (unsigned u = 0; u < n; u++)
-    for (const Edge *e = g->edges[u]; e; e = e->next) {
+    for (Edge *e = g->edges[u]; e; e = e->next) {
       const unsigned v = e->destination;
       if (v < m) {
         laplacian[v][v] += 1;
@@ -4561,13 +4607,13 @@ static void calculateEdgeFrustrationNumberRecursively(const Graph *g, unsigned v
   }
   colors[v] = false;
   unsigned conflicts_false = 0;
-  for (const Edge *e = g->edges[v]; e; e = e->next)
+  for (Edge *e = g->edges[v]; e; e = e->next)
     if (e->destination < v && colors[e->destination] == false)
       conflicts_false++;
   calculateEdgeFrustrationNumberRecursively(g, v + 1, colors, current + conflicts_false, frustration);
   colors[v] = true;
   unsigned conflicts_true = 0;
-  for (const Edge *e = g->edges[v]; e; e = e->next)
+  for (Edge *e = g->edges[v]; e; e = e->next)
     if (e->destination < v && colors[e->destination] == true)
       conflicts_true++;
   calculateEdgeFrustrationNumberRecursively(g, v + 1, colors, current + conflicts_true, frustration);
@@ -4784,46 +4830,31 @@ unsigned calculate_feedback_vertex_set_number(const Graph *g) {
   return calculate_feedback_vertex_set_number_recursive(g, 0, kept, 0);
 }
 
-static unsigned calculate_feedback_arc_set_number_recursive(const Graph *g, bool *placed, unsigned depth, unsigned cost) {
-  if (depth >= g->size) return cost;
-  unsigned best = -1;
-  for (unsigned v = 0; v < g->size; v++)
-    if (!placed[v]) {
-      placed[v] = true;
-      unsigned penalty = 0;
-      for (Edge *e = g->edges[v]; e; e = e->next)
-        if (e->destination < g->size && placed[e->destination])
-          penalty++;
-      unsigned result = calculate_feedback_arc_set_number_recursive(g, placed, depth + 1, cost + penalty);
-      if (result < best) best = result;
-      placed[v] = false;
-    }
-  return best;
-}
-
 unsigned calculate_feedback_arc_set_number(const Graph *g) {
-  if (!g || g->size == 0 || !g->edges) return 0;
-  bool placed[g->size] = {};
-  return calculate_feedback_arc_set_number_recursive(g, placed, 0, 0);
+  Graph *fas = find_feedback_arc_set(g);
+  if (!fas) return 0;
+  unsigned count = count_directed_edges(fas);
+  destroy_graph(fas);
+  return count;
 }
 
-unsigned find_source(const Graph *graph) {
-  if (!graph || graph->size == 0 || !graph->edges) return -1;
-  bool target[graph->size] = {};
-  for (unsigned vertex = 0; vertex < graph->size; vertex++)
-    for (Edge *edge = graph->edges[vertex]; edge; edge = edge->next)
-      if (edge->destination < graph->size)
+unsigned find_source(const Graph *g) {
+  if (!g || g->size == 0 || !g->edges) return -1;
+  bool target[g->size] = {};
+  for (unsigned vertex = 0; vertex < g->size; vertex++)
+    for (Edge *edge = g->edges[vertex]; edge; edge = edge->next)
+      if (edge->destination < g->size)
         target[edge->destination] = true;
-  for (unsigned vertex = 0; vertex < graph->size; vertex++)
+  for (unsigned vertex = 0; vertex < g->size; vertex++)
     if (!target[vertex])
       return vertex;
   return -1;
 }
 
-unsigned find_sink(const Graph *graph) {
-  if (!graph || graph->size == 0 || !graph->edges) return -1;
-  for (unsigned vertex = 0; vertex < graph->size; vertex++)
-    if (!graph->edges[vertex])
+unsigned find_sink(const Graph *g) {
+  if (!g || g->size == 0 || !g->edges) return -1;
+  for (unsigned vertex = 0; vertex < g->size; vertex++)
+    if (!g->edges[vertex])
       return vertex;
   return -1;
 }
@@ -4922,7 +4953,7 @@ static unsigned countSimpleCyclesThroughVertexDfs(const Graph *g, unsigned u, un
   if (u == v && length >= 3) return 1;
   visited[v] = true;
   unsigned count = 0;
-  for (const Edge *e = g->edges[v]; e; e = e->next)
+  for (Edge *e = g->edges[v]; e; e = e->next)
     count += countSimpleCyclesThroughVertexDfs(g, u, e->destination, visited, length + 1);
   visited[v] = false;
   return count;
@@ -4932,7 +4963,7 @@ unsigned countSimpleCyclesThroughVertex(const Graph *g, unsigned v) {
   if (!g || !g->edges || v >= g->size) return 0;
   bool visited[g->size] = {};
   unsigned count = 0;
-  for (const Edge *e = g->edges[v]; e; e = e->next)
+  for (Edge *e = g->edges[v]; e; e = e->next)
     count += countSimpleCyclesThroughVertexDfs(g, v, e->destination, visited, 1);
   return count;
 }
@@ -5088,7 +5119,7 @@ unsigned calculate_unweighted_distance(const Graph *g, unsigned u, unsigned v) {
 unsigned count_matching_edges(const Graph *g, unsigned u, unsigned v) {
   if (!g || !g->edges || u >= g->size) return 0;
   unsigned n = 0;
-  for (const Edge *e = g->edges[u]; e; e = e->next)
+  for (Edge *e = g->edges[u]; e; e = e->next)
     if (e->destination == v)
       n++;
   return n;
@@ -5118,7 +5149,7 @@ unsigned calculate_local_edge_connectivity(const Graph *g, unsigned u, unsigned 
 static void canReachTargetHelper(const Graph *g, unsigned v, bool *reach) {
   reach[v] = true;
   for (unsigned u = 0; u < g->size; u++)
-    for (const Edge *e = g->edges[u]; e; e = e->next)
+    for (Edge *e = g->edges[u]; e; e = e->next)
       if (e->destination == v && !reach[u])
         canReachTargetHelper(g, u, reach);
 }
@@ -5127,7 +5158,7 @@ static bool hasInfiniteWalkHelper(const Graph *g, unsigned v, const bool *reach,
   if (v >= g->size) return false;
   if (visiting[v]) return reach[v];
   visiting[v] = true;
-  for (const Edge *e = g->edges[v]; e; e = e->next)
+  for (Edge *e = g->edges[v]; e; e = e->next)
     if (hasInfiniteWalkHelper(g, e->destination, reach, visiting))
       return true;
   visiting[v] = false;
@@ -5138,7 +5169,7 @@ static unsigned countAcyclicWalksHelper(const Graph *g, unsigned u, unsigned v, 
   if (u >= g->size || !reach[u]) return 0;
   if (u == v) return 1;
   unsigned total = 0;
-  for (const Edge *e = g->edges[u]; e; e = e->next) {
+  for (Edge *e = g->edges[u]; e; e = e->next) {
     unsigned result = countAcyclicWalksHelper(g, e->destination, v, reach);
     if (total > UINT_MAX - result)
       return UINT_MAX;
@@ -5162,7 +5193,7 @@ static unsigned countPathsDfs(const Graph *g, unsigned u, unsigned v, bool visit
   if (visited[u]) return 0;
   visited[u] = true;
   unsigned count = 0;
-  for (const Edge *e = g->edges[u]; e; e = e->next)
+  for (Edge *e = g->edges[u]; e; e = e->next)
     if (e->destination < g->size)
       count += countPathsDfs(g, e->destination, v, visited);
   visited[u] = false;
@@ -5198,7 +5229,7 @@ unsigned countDirectedTrails(const Graph *g, unsigned u, unsigned v) {
 
 static unsigned countUndirectedTrailsDfs(const Graph *g, unsigned u, unsigned v, unsigned available[g->size][g->size]) {
   unsigned trails = u == v;
-  for (const Edge *e = g->edges[u]; e; e = e->next)
+  for (Edge *e = g->edges[u]; e; e = e->next)
     if (e->destination < g->size && available[u][e->destination] > 0 && available[e->destination][u] > 0) {
       available[u][e->destination]--;
       if (u != e->destination) available[e->destination][u]--;
@@ -5213,7 +5244,7 @@ unsigned countUndirectedTrails(const Graph *g, unsigned u, unsigned v) {
   if (!g || !g->edges || u >= g->size || v >= g->size) return 0;
   unsigned available[g->size][g->size] = {};
   for (unsigned w = 0; w < g->size; w++)
-    for (const Edge *e = g->edges[w]; e; e = e->next)
+    for (Edge *e = g->edges[w]; e; e = e->next)
       if (e->destination < g->size)
         available[w][e->destination]++;
   return countUndirectedTrailsDfs(g, u, v, available);
@@ -5224,7 +5255,7 @@ static unsigned countSimpleCyclesThroughEdgeDfs(const Graph *g, unsigned u, unsi
   if (u == v) return 1;
   visited[v] = true;
   unsigned count = 0;
-  for (const Edge *e = g->edges[v]; e; e = e->next)
+  for (Edge *e = g->edges[v]; e; e = e->next)
     count += countSimpleCyclesThroughEdgeDfs(g, u, e->destination, visited);
   visited[v] = false;
   return count;
@@ -5235,7 +5266,7 @@ unsigned countSimpleCyclesThroughEdge(const Graph *g, unsigned u, unsigned v) {
   bool visited[g->size] = {};
   visited[v] = true;
   unsigned count = 0;
-  for (const Edge *e = g->edges[v]; e; e = e->next)
+  for (Edge *e = g->edges[v]; e; e = e->next)
     if (e->destination != u)
       count += countSimpleCyclesThroughEdgeDfs(g, u, e->destination, visited);
   return count;
@@ -5345,7 +5376,7 @@ unsigned calculateBandwidth(const Graph *g, const unsigned *ordering) {
       position[ordering[i]] = i;
   unsigned bandwidth = 0;
   for (unsigned v = 0; v < g->size; v++)
-    for (const Edge *e = g->edges[v]; e; e = e->next)
+    for (Edge *e = g->edges[v]; e; e = e->next)
       if (e->destination < g->size) {
         unsigned i = position[v];
         unsigned j = position[e->destination];
@@ -5481,7 +5512,7 @@ static bool can_be_colored(const Graph *g, unsigned *coloring, unsigned v, unsig
 [[nodiscard]] unsigned *findWelchPowellGraphColoring(const Graph *g) {
   if (!g || g->size == 0 || !g->edges) return nullptr;
   for (unsigned v = 0; v < g->size; v++)
-    for (const Edge *e = g->edges[v]; e; e = e->next)
+    for (Edge *e = g->edges[v]; e; e = e->next)
       if (e->destination == v)
         return nullptr;
   unsigned *neighbor_mask = calloc(g->size, sizeof(unsigned));
@@ -5501,7 +5532,7 @@ static bool can_be_colored(const Graph *g, unsigned *coloring, unsigned v, unsig
   }
   for (unsigned u = 0; u < g->size; u++) {
     const unsigned marker = u + 1;
-    for (const Edge *e = g->edges[u]; e; e = e->next) {
+    for (Edge *e = g->edges[u]; e; e = e->next) {
       unsigned v = e->destination;
       if (v < g->size && neighbor_mask[v] != marker) {
         neighbor_mask[v] = marker;
@@ -5521,7 +5552,7 @@ static bool can_be_colored(const Graph *g, unsigned *coloring, unsigned v, unsig
   free(counts);
   for (unsigned i = 0; i < g->size; i++) {
     unsigned u = vertices[i];
-    for (const Edge *e = g->edges[u]; e; e = e->next) {
+    for (Edge *e = g->edges[u]; e; e = e->next) {
       unsigned v = e->destination;
       if (v < g->size && colors[v] != 0) blocked_colors[colors[v]] = u + 1;
     }
@@ -5914,7 +5945,7 @@ static void searchForMinimumEdgeCover(
       unsigned original_community = partition[u];
       unsigned best_community = original_community;
       double maximum_modularity = current_modularity;
-      for (const Edge *e = g->edges[u]; e; e = e->next) {
+      for (Edge *e = g->edges[u]; e; e = e->next) {
         if (e->destination >= g->size || partition[e->destination] == best_community) continue;
         partition[u] = partition[e->destination];
         double next_modularity = calculateModularity(g, partition);
@@ -6133,7 +6164,7 @@ static void find_max_clique(
 static void getPreOrderSortDfs(const Graph *g, unsigned u, bool *visited, unsigned *order, unsigned *index) {
   visited[u] = true;
   order[(*index)++] = u;
-  for (const Edge *e = g->edges[u]; e; e = e->next)
+  for (Edge *e = g->edges[u]; e; e = e->next)
     if (!visited[e->destination])
       getPreOrderSortDfs(g, e->destination, visited, order, index);
 }
@@ -6158,7 +6189,7 @@ static void getPreOrderSortDfs(const Graph *g, unsigned u, bool *visited, unsign
 
 static void getPostOrderSortDfs(const Graph *g, unsigned u, bool *visited, unsigned *order, unsigned *index) {
   visited[u] = true;
-  for (const Edge *e = g->edges[u]; e; e = e->next)
+  for (Edge *e = g->edges[u]; e; e = e->next)
     if (!visited[e->destination])
       getPostOrderSortDfs(g, e->destination, visited, order, index);
   order[(*index)++] = u;
@@ -6199,7 +6230,7 @@ static void getPostOrderSortDfs(const Graph *g, unsigned u, bool *visited, unsig
     visited[start] = true;
     result[tail++] = start;
     while (head < tail)
-      for (const Edge *e = g->edges[result[head++]]; e; e = e->next)
+      for (Edge *e = g->edges[result[head++]]; e; e = e->next)
         if (!visited[e->destination]) {
           visited[e->destination] = true;
           result[tail++] = e->destination;
@@ -6339,7 +6370,7 @@ static void getPostOrderSortDfs(const Graph *g, unsigned u, bool *visited, unsig
   int balance[g->size] = {};
   unsigned total_edges = 0, start_node = g->size;
   for (unsigned v = 0; v < g->size; v++)
-    for (const Edge *e = g->edges[v]; e; e = e->next)
+    for (Edge *e = g->edges[v]; e; e = e->next)
       if (e->destination < g->size) {
         balance[v]++;
         balance[e->destination]--;
@@ -6359,7 +6390,7 @@ static void getPostOrderSortDfs(const Graph *g, unsigned u, bool *visited, unsig
     }
   }
   if (positive_balances > 1 || positive_balances != negative_balances) return nullptr;
-  const Edge *current_edge[g->size];
+  Edge *current_edge[g->size];
   for (unsigned v = 0; v < g->size; v++) current_edge[v] = g->edges[v];
   unsigned stack[total_edges + 1], stack_size = 0, path_size = 0;
   unsigned *result = malloc((total_edges + 1) * sizeof(unsigned));
@@ -6367,7 +6398,7 @@ static void getPostOrderSortDfs(const Graph *g, unsigned u, bool *visited, unsig
   stack[stack_size++] = start_node;
   while (stack_size > 0) {
     unsigned v = stack[stack_size - 1];
-    const Edge *e = current_edge[v];
+    Edge *e = current_edge[v];
     while (e && e->destination >= g->size) e = e->next;
     if (e) {
       current_edge[v] = e->next;
@@ -6397,7 +6428,7 @@ static void getPostOrderSortDfs(const Graph *g, unsigned u, bool *visited, unsig
   while (current != u && count < g->size) {
     bool found = false;
     for (unsigned previous = 0; previous < g->size && !found; previous++)
-      for (const Edge *e = g->edges[previous]; e; e = e->next)
+      for (Edge *e = g->edges[previous]; e; e = e->next)
         if (e->destination == current && distances[previous] + e->weight == distances[current]) {
           current = previous;
           stack[count++] = current;
@@ -6513,7 +6544,7 @@ double getMinimumWeight(const Graph *g) {
   if (!g || !g->edges) return INFINITY;
   double minimum = INFINITY;
   for (unsigned v = 0; v < g->size; v++)
-    for (const Edge *e = g->edges[v]; e; e = e->next)
+    for (Edge *e = g->edges[v]; e; e = e->next)
       if (e->weight < minimum)
         minimum = e->weight;
   return minimum;
@@ -6523,7 +6554,7 @@ double getMaximumWeight(const Graph *g) {
   if (!g || !g->edges) return -INFINITY;
   double maximum = -INFINITY;
   for (unsigned v = 0; v < g->size; v++)
-    for (const Edge *e = g->edges[v]; e; e = e->next)
+    for (Edge *e = g->edges[v]; e; e = e->next)
       if (e->weight > maximum)
         maximum = e->weight;
   return maximum;
@@ -6534,7 +6565,7 @@ double sumWeights(const Graph *g) {
   double sum = 0;
   double low = 0;
   for (unsigned v = 0; v < g->size; v++)
-    for (const Edge *e = g->edges[v]; e; e = e->next) {
+    for (Edge *e = g->edges[v]; e; e = e->next) {
       double term = e->weight + low;
       double high = sum + term;
       low = term - (high - sum);
@@ -6630,7 +6661,7 @@ double calculateUndirectedWeightedGirth(const Graph *g) {
         }
       if (u == UINT_MAX) break;
       visited[u] = true;
-      for (const Edge *e = g->edges[u]; e; e = e->next)
+      for (Edge *e = g->edges[u]; e; e = e->next)
         if (e->destination < g->size && e->destination != parent[u]) {
           if (visited[e->destination]) {
             double cycle = distances[u] + distances[e->destination] + e->weight;
@@ -6834,12 +6865,12 @@ double calculateRandicIndex(const Graph *g) {
   if (!g || g->size == 0 || !g->edges) return 0;
   unsigned degrees[g->size] = {};
   for (unsigned v = 0; v < g->size; v++)
-    for (const Edge *e = g->edges[v]; e; e = e->next)
+    for (Edge *e = g->edges[v]; e; e = e->next)
       if (e->destination < g->size)
         degrees[v]++;
   double randic_index = 0;
   for (unsigned v = 0; v < g->size; v++)
-    for (const Edge *e = g->edges[v]; e; e = e->next)
+    for (Edge *e = g->edges[v]; e; e = e->next)
       if (e->destination < g->size && v < e->destination && degrees[v] > 0 && degrees[e->destination] > 0)
         randic_index += 1 / sqrt((double)degrees[v] * degrees[e->destination]);
   return randic_index;
@@ -6850,7 +6881,7 @@ double calculateZagrebIndex(const Graph *g) {
   double sum = 0;
   for (unsigned v = 0; v < g->size; v++) {
     unsigned degree = 0;
-    for (const Edge *e = g->edges[v]; e; e = e->next) degree++;
+    for (Edge *e = g->edges[v]; e; e = e->next) degree++;
     sum += (double)degree * degree;
   }
   return sum;
@@ -6860,12 +6891,12 @@ double calculateSecondZagrebIndex(const Graph *g) {
   if (!g || g->size == 0 || !g->edges) return 0;
   double sum = 0;
   for (unsigned u = 0; u < g->size; u++)
-    for (const Edge *e = g->edges[u]; e; e = e->next)
+    for (Edge *e = g->edges[u]; e; e = e->next)
       if (e->destination < g->size) {
         unsigned degree_u = 0;
-        for (const Edge *e_u = g->edges[u]; e_u; e_u = e_u->next) degree_u++;
+        for (Edge *e_u = g->edges[u]; e_u; e_u = e_u->next) degree_u++;
         unsigned degree_v = 0;
-        for (const Edge *e_v = g->edges[e->destination]; e_v; e_v = e_v->next) degree_v++;
+        for (Edge *e_v = g->edges[e->destination]; e_v; e_v = e_v->next) degree_v++;
         sum += (double)degree_u * degree_v;
       }
   return sum / 2;
@@ -7085,28 +7116,16 @@ double calculate_scattering_number(const Graph *g) {
 
 double calculate_estrada_index(const Graph *g) {
   if (!g || g->size == 0 || !g->edges) return 0;
-  double A[g->size][g->size] = {};
-  for (unsigned u = 0; u < g->size; u++)
+  unsigned n = g->size;
+  double complex A[n][n] = {}, evals[n];
+  for (unsigned u = 0; u < n; u++)
     for (Edge *e = g->edges[u]; e; e = e->next)
-      if (e->destination < g->size)
-        A[u][e->destination] += e->weight;
-  double T[g->size][g->size] = {};
-  for (unsigned u = 0; u < g->size; u++)
-    T[u][u] = 1;
-  double index = g->size;
-  for (int k = 1; k < 50; k++) {
-    double next[g->size][g->size] = {};
-    for (unsigned u = 0; u < g->size; u++)
-      for (unsigned v = 0; v < g->size; v++)
-        for (unsigned w = 0; w < g->size; w++)
-          next[u][v] += T[u][w] * A[w][v] / k;
-    for (unsigned u = 0; u < g->size; u++)
-      for (unsigned v = 0; v < g->size; v++)
-        T[u][v] = next[u][v];
-    for (unsigned u = 0; u < g->size; u++)
-      index += next[u][u];
-  }
-  return index;
+      if (e->destination < n)
+        A[u][e->destination] += 1;
+  qr_eigenvalues(n, A, evals);
+  double sum = 0;
+  for (unsigned i = 0; i < n; i++) sum += creal(cexp(evals[i]));
+  return sum;
 }
 
 double calculate_balaban_j_index(const Graph *g) {
@@ -7183,8 +7202,8 @@ double getNormalizedOutDegree(const Graph *g, unsigned v) {
 double calculateLocalClusteringCoefficient(const Graph *g, unsigned v) {
   if (!g || !g->edges || v >= g->size || get_out_degree(g, v) < 2) return 0;
   unsigned edges = 0;
-  for (const Edge *e1 = g->edges[v]; e1; e1 = e1->next)
-    for (const Edge *e2 = g->edges[v]; e2; e2 = e2->next)
+  for (Edge *e1 = g->edges[v]; e1; e1 = e1->next)
+    for (Edge *e2 = g->edges[v]; e2; e2 = e2->next)
       if (has_directed_edge(g, e1->destination, e2->destination))
         edges++;
   return (double)edges / get_out_degree(g, v) / (get_out_degree(g, v) - 1);
@@ -7434,7 +7453,7 @@ double calculateSubgraphDensity(const Graph *g, const bool *set) {
   for (unsigned v = 0; v < g->size; v++)
     if (set[v]) {
       vertices++;
-      for (const Edge *e = g->edges[v]; e; e = e->next)
+      for (Edge *e = g->edges[v]; e; e = e->next)
         if (e->destination < g->size && set[e->destination])
           edges++;
     }
@@ -7519,7 +7538,7 @@ double calculateModularity(const Graph *g, const unsigned *partition) {
   }
   double total = 0;
   for (unsigned v = 0; v < g->size; v++)
-    for (const Edge *e = g->edges[v]; e; e = e->next)
+    for (Edge *e = g->edges[v]; e; e = e->next)
       if (e->destination < g->size) {
         out[v] += e->weight;
         in[e->destination] += e->weight;
@@ -7533,7 +7552,7 @@ double calculateModularity(const Graph *g, const unsigned *partition) {
   double actual = 0;
   double expected = 0;
   for (unsigned u = 0; u < g->size; u++) {
-    for (const Edge *e = g->edges[u]; e; e = e->next)
+    for (Edge *e = g->edges[u]; e; e = e->next)
       if (e->destination < g->size && partition[e->destination] == partition[u])
         actual += e->weight;
     for (unsigned v = 0; v < g->size; v++)
@@ -7602,7 +7621,7 @@ double calculatePathWeight(const Graph *g, const unsigned *path, unsigned length
       p[u][v] = u == v;
     }
   for (unsigned u = 0; u < n; u++)
-    for (const Edge *e = g->edges[u]; e; e = e->next)
+    for (Edge *e = g->edges[u]; e; e = e->next)
       if (e->weight < d[u][e->destination]) {
         d[u][e->destination] = e->weight;
         p[u][e->destination] = 1;
@@ -7644,36 +7663,32 @@ double calculatePathWeight(const Graph *g, const unsigned *path, unsigned length
   return centrality;
 }
 
-[[nodiscard]] double *calculateSubgraphCentrality(const Graph *g) {
+[[nodiscard]] double *calculate_subgraph_centrality(const Graph *g) {
   if (!g || g->size == 0 || !g->edges) return nullptr;
-  double *result = calloc(g->size, sizeof(double));
-  if (!result) return nullptr;
-  double A[g->size][g->size] = {};
-  for (unsigned u = 0; u < g->size; u++)
+  unsigned n = g->size;
+  double M[n][n] = {};
+  double scale = 1.0 / (1 << 20);
+  for (unsigned u = 0; u < n; u++) {
+    M[u][u] = 1;
     for (Edge *e = g->edges[u]; e; e = e->next)
-      if (e->destination < g->size)
-        A[u][e->destination] += e->weight;
-  double Ak[g->size][g->size];
-  for (unsigned u = 0; u < g->size; u++)
-    for (unsigned v = 0; v < g->size; v++)
-      Ak[u][v] = u == v ? 1 : 0;
-  for (unsigned v = 0; v < g->size; v++) result[v] += Ak[v][v];
-  double factorial = 1;
-  double next_Ak[g->size][g->size];
-  for (unsigned k = 1; k <= 20; k++) {
-    factorial *= k;
-    for (unsigned u = 0; u < g->size; u++)
-      for (unsigned v = 0; v < g->size; v++) {
-        double sum = 0;
-        for (unsigned w = 0; w < g->size; w++) sum += Ak[u][w] * A[w][v];
-        next_Ak[u][v] = sum;
-      }
-    for (unsigned u = 0; u < g->size; u++) {
-      for (unsigned v = 0; v < g->size; v++) Ak[u][v] = next_Ak[u][v];
-      result[u] += Ak[u][u] / factorial;
-    }
+      if (e->destination < n)
+        M[u][e->destination] += scale;
   }
-  return result;
+  for (unsigned step = 0; step < 20; step++) {
+    double tmp[n][n] = {};
+    for (unsigned i = 0; i < n; i++)
+      for (unsigned k = 0; k < n; k++)
+        if (M[i][k] != 0)
+          for (unsigned j = 0; j < n; j++)
+            tmp[i][j] += M[i][k] * M[k][j];
+    for (unsigned i = 0; i < n; i++)
+      for (unsigned j = 0; j < n; j++)
+        M[i][j] = tmp[i][j];
+  }
+  double *sc = malloc(n * sizeof(double));
+  if (!sc) return nullptr;
+  for (unsigned u = 0; u < n; u++) sc[u] = M[u][u];
+  return sc;
 }
 
 [[nodiscard]] double *calculateLoadCentrality(const Graph *g) {
@@ -8057,12 +8072,12 @@ static void find_minimum_fractional_vertex_cover_recursive(
   distance[v] = 0;
   for (unsigned i = 1; i < g->size; i++)
     for (unsigned u = 0; u < g->size; u++)
-      for (const Edge *e = g->edges[u]; e; e = e->next)
+      for (Edge *e = g->edges[u]; e; e = e->next)
         if (e->destination < g->size && distance[u] + e->weight < distance[e->destination])
           distance[e->destination] = distance[u] + e->weight;
   for (unsigned i = 1; i < g->size; i++)
     for (unsigned u = 0; u < g->size; u++)
-      for (const Edge *e = g->edges[u]; e; e = e->next)
+      for (Edge *e = g->edges[u]; e; e = e->next)
         if (e->destination < g->size && distance[u] + e->weight < distance[e->destination])
           distance[e->destination] = -INFINITY;
   return distance;
@@ -8081,7 +8096,7 @@ static void find_minimum_fractional_vertex_cover_recursive(
   distances[v] = 0;
   while (true) {
     visited[v] = true;
-    for (const Edge *e = g->edges[v]; e; e = e->next)
+    for (Edge *e = g->edges[v]; e; e = e->next)
       if (!visited[e->destination] && distances[v] + e->weight < distances[e->destination])
         distances[e->destination] = distances[v] + e->weight;
     double minimum = INFINITY;
@@ -8140,7 +8155,7 @@ static void find_minimum_fractional_vertex_cover_recursive(
         displacement[v][1] -= dy * repulsion;
       }
     for (unsigned u = 0; u < g->size; u++)
-      for (const Edge *e = g->edges[u]; e; e = e->next) {
+      for (Edge *e = g->edges[u]; e; e = e->next) {
         const unsigned v = e->destination;
         if (u == v || e->destination >= g->size) continue;
         const double dx = position[u][0] - position[v][0];
@@ -8509,71 +8524,39 @@ static void solve(unsigned n, double A[n][n], double b[n], double x[n]) {
   return eigenvalues;
 }
 
-[[nodiscard]] double complex *calculate_ihara_zeta_function_poles(const Graph *g, unsigned *count) {
-  if (!g || g->size == 0 || !g->edges) return nullptr;
-  unsigned m = 0;
-  for (unsigned v = 0; v < g->size; v++)
-    for (Edge *e = g->edges[v]; e; e = e->next)
-      m++;
-  if (m == 0) {
-    *count = 0;
+[[nodiscard]] double complex *calculate_ihara_zeta_function_poles(const Graph *g, unsigned *num_poles) {
+  if (num_poles) *num_poles = 0;
+  if (!g || g->size == 0 || !g->edges || !num_poles) return nullptr;
+  unsigned num_arcs = 0;
+  for (unsigned u = 0; u < g->size; u++)
+    for (Edge *e = g->edges[u]; e; e = e->next)
+      if (e->destination < g->size && u < e->destination)
+        num_arcs += 2;
+  if (num_arcs == 0) return nullptr;
+  unsigned src[num_arcs], dst[num_arcs], k = 0;
+  for (unsigned u = 0; u < g->size; u++)
+    for (Edge *e = g->edges[u]; e; e = e->next)
+      if (e->destination < g->size && u < e->destination) {
+        src[k] = u;
+        dst[k++] = e->destination;
+        src[k] = e->destination;
+        dst[k++] = u;
+      }
+  double complex W[num_arcs][num_arcs] = {}, evals[num_arcs];
+  for (unsigned i = 0; i < num_arcs; i++)
+    for (unsigned j = 0; j < num_arcs; j++)
+      if (dst[i] == src[j] && src[i] != dst[j])
+        W[i][j] = 1;
+  qr_eigenvalues(num_arcs, W, evals);
+  double complex *poles = malloc(num_arcs * sizeof(double complex));
+  if (!poles) return nullptr;
+  for (unsigned i = 0; i < num_arcs; i++)
+    if (cabs(evals[i]) > 1e-12)
+      poles[(*num_poles)++] = 1 / evals[i];
+  if (*num_poles == 0) {
+    free(poles);
     return nullptr;
   }
-  double W[m][m] = {};
-  unsigned i = 0;
-  for (unsigned u = 0; u < g->size; u++)
-    for (Edge *e1 = g->edges[u]; e1; e1 = e1->next) {
-      unsigned j = 0;
-      for (unsigned v = 0; v < g->size; v++)
-        for (Edge *e2 = g->edges[v]; e2; e2 = e2->next) {
-          if (e1->destination == v)
-            if (e2->destination != u || (get_weighted_edge_occurrence(g, u, e1) ^ (u == v)) != get_weighted_edge_occurrence(g, v, e2))
-              W[i][j] = 1;
-          j++;
-        }
-      i++;
-    }
-  double complex c[m + 1] = {};
-  c[m] = 1;
-  double B[m][m];
-  for (unsigned i = 0; i < m; i++)
-    for (unsigned j = 0; j < m; j++)
-      B[i][j] = i == j ? 1 : 0;
-  for (unsigned step = 1; step <= m; step++) {
-    double A[m][m] = {};
-    for (unsigned i = 0; i < m; i++)
-      for (unsigned j = 0; j < m; j++)
-        for (unsigned k = 0; k < m; k++)
-          A[i][j] += W[i][k] * B[k][j];
-    double trace = 0;
-    for (unsigned i = 0; i < m; i++) trace += A[i][i];
-    c[m - step] = -trace / step;
-    for (unsigned i = 0; i < m; i++)
-      for (unsigned j = 0; j < m; j++)
-        B[i][j] = A[i][j] + (i == j ? creal(c[m - step]) : 0);
-  }
-  double complex roots[m];
-  for (unsigned i = 0; i < m; i++) roots[i] = cpow(0.4 + 0.9 * I, i);
-  for (int iter = 0; iter < 2000; iter++)
-    for (unsigned i = 0; i < m; i++) {
-      double complex num = 0;
-      for (int k = (int)m; k >= 0; k--) num = num * roots[i] + c[k];
-      double complex denom = 1;
-      for (unsigned j = 0; j < m; j++)
-        if (i != j)
-          denom *= roots[i] - roots[j];
-      roots[i] -= num / denom;
-    }
-  unsigned pole_count = 0;
-  for (unsigned i = 0; i < m; i++)
-    if (cabs(roots[i]) > 1e-5)
-      pole_count++;
-  double complex *poles = malloc(pole_count * sizeof(double complex));
-  unsigned p_idx = 0;
-  for (unsigned i = 0; i < m; i++)
-    if (cabs(roots[i]) > 1e-5)
-      poles[p_idx++] = 1 / roots[i];
-  *count = pole_count;
   return poles;
 }
 
