@@ -76,7 +76,7 @@ bool is_perfect(const Graph *g);
 bool isPlanar(const Graph *g);
 bool isOuterplanar(const Graph *g);
 bool is_self_centered(const Graph *g);
-bool isDistanceRegular(const Graph *g);
+bool is_distance_regular(const Graph *g);
 bool hasHamiltonianPathSufficientCondition(const Graph *g);
 bool is_permutation_graph(const Graph *g);
 bool is_interval_graph(const Graph *g);
@@ -156,7 +156,7 @@ bool *findApproximatedMaximumClique(const Graph *g);
 bool *getIsolatedVertices(const Graph *g);
 bool *getSources(const Graph *g);
 bool *getSinks(const Graph *g);
-bool *findMinimumVertexCover(const Graph *g);
+bool *find_minimum_vertex_cover(const Graph *g);
 bool *findApproximatedMinimumVertexCover(const Graph *g);
 bool *getSelfLoops(const Graph *g);
 bool *findMaximalIndependentSet(const Graph *g);
@@ -291,7 +291,7 @@ unsigned calculateDegeneracy(const Graph *g);
 unsigned calculate_vertex_connectivity(const Graph *g);
 unsigned calculate_edge_connectivity(const Graph *g);
 unsigned count_automorphisms(const Graph *g);
-unsigned calculateVertexFrustrationNumber(const Graph *g);
+unsigned calculate_vertex_frustration_number(const Graph *g);
 unsigned calculateEdgeFrustrationNumber(const Graph *g);
 unsigned calculate_independence_number(const Graph *g);
 unsigned calculate_dominating_number(const Graph *g);
@@ -389,7 +389,7 @@ double calculate_directed_weighted_girth(const Graph *g);
 double calculateUndirectedWeightedGirth(const Graph *g);
 double calculate_ford_fulkerson_min_cut(const Graph *g);
 double calculateStoerWagnerMinCut(const Graph *g);
-double calculateBruteForceMinCut(const Graph *g);
+double calculate_brute_force_min_cut(const Graph *g);
 double calculateMinCut(const Graph *g);
 double calculate_graph_energy(const Graph *g);
 double calculateAssortativityCoefficient(const Graph *g);
@@ -1110,20 +1110,17 @@ bool isChordal(const Graph *g) {
 }
 
 bool is_perfect(const Graph *g) {
-  if (!g) return false;
+  if (!is_valid(g)) return false;
   if (g->size == 0) return true;
   bool subset[g->size] = {};
-  while (true) {
-    unsigned v = 0;
-    while (v < g->size && subset[v]) subset[v++] = false;
-    if (v == g->size) return true;
-    subset[v] = true;
-    Graph *subgraph = createVertexSubgraph(g, subset);
+  while (next_subset(g->size, subset)) {
+    Graph *subgraph = create_induced_subgraph(g, subset);
     if (!subgraph) return false;
     bool equal = calculate_chromatic_number(subgraph) == calculate_clique_number(subgraph);
     destroy_graph(subgraph);
     if (!equal) return false;
   }
+  return true;
 }
 
 static bool holdsForbidden(unsigned n, bool adjacent[n][n], bool active[n]) {
@@ -1220,43 +1217,26 @@ bool is_self_centered(const Graph *g) {
   return radius < INFINITY && radius == calculateWeightedDiameter(g);
 }
 
-bool isDistanceRegular(const Graph *g) {
-  if (!g || g->size == 0 || !g->edges) return false;
-  for (unsigned v = 0; v < g->size; v++) {
-    bool visited[g->size] = {};
-    for (Edge *e = g->edges[v]; e; e = e->next) {
-      if (e->destination == v || e->destination >= g->size || visited[e->destination]) return false;
-      visited[e->destination] = true;
-    }
-  }
-  unsigned distance[g->size][g->size];
-  for (unsigned u = 0; u < g->size; u++)
-    for (unsigned v = 0; v < g->size; v++)
-      distance[u][v] = u == v ? 0 : UINT_MAX;
-  unsigned queue[g->size];
-  for (unsigned u = 0; u < g->size; u++) {
-    unsigned head = 0, tail = 0;
-    queue[tail++] = u;
-    while (head < tail) {
-      unsigned v = queue[head++];
-      for (Edge *e = g->edges[v]; e; e = e->next)
-        if (distance[u][e->destination] == UINT_MAX) {
-          distance[u][e->destination] = distance[u][v] + 1;
-          queue[tail++] = e->destination;
-        }
-    }
-  }
+bool is_distance_regular(const Graph *g) {
+  if (!g || g->size == 0 || !g->edges || hasSelfLoops(g) || has_parallel_edges(g)) return false;
+  unsigned **distance = getAllPairsUnweightedDistances(g);
+  if (!distance) return false;
   unsigned diameter = 0;
   for (unsigned u = 0; u < g->size; u++)
     for (unsigned v = 0; v < g->size; v++) {
-      if (distance[u][v] == UINT_MAX || distance[u][v] != distance[v][u]) return false;
+      if (distance[u][v] == UINT_MAX || distance[u][v] != distance[v][u]) {
+        for (unsigned w = 0; w < g->size; w++) free(distance[w]);
+        free(distance);
+        return false;
+      }
       if (distance[u][v] > diameter) diameter = distance[u][v];
     }
   unsigned b_parameter[diameter + 1];
   unsigned c_parameter[diameter + 1];
   bool seen[diameter + 1] = {};
-  for (unsigned u = 0; u < g->size; u++)
-    for (unsigned v = 0; v < g->size; v++) {
+  bool regular = true;
+  for (unsigned u = 0; u < g->size && regular; u++)
+    for (unsigned v = 0; v < g->size && regular; v++) {
       unsigned count_b = 0, count_c = 0;
       for (Edge *e = g->edges[v]; e; e = e->next) {
         if (distance[u][e->destination] == distance[u][v] + 1) count_b++;
@@ -1267,10 +1247,12 @@ bool isDistanceRegular(const Graph *g) {
         c_parameter[distance[u][v]] = count_c;
         seen[distance[u][v]] = true;
       } else if (b_parameter[distance[u][v]] != count_b || c_parameter[distance[u][v]] != count_c) {
-        return false;
+        regular = false;
       }
     }
-  return true;
+  for (unsigned u = 0; u < g->size; u++) free(distance[u]);
+  free(distance);
+  return regular;
 }
 
 bool hasHamiltonianPathSufficientCondition(const Graph *g) {
@@ -2157,30 +2139,19 @@ static void findArticulationPointsDfs(
   return articulations;
 }
 
-static void find_maximum_clique_recursive(
-  const Graph *g, unsigned v, bool *current, unsigned currentSize, bool *maximum, unsigned *maximumSize)
-{
-  if (v >= g->size) {
-    if (currentSize > *maximumSize) {
-      *maximumSize = currentSize;
-      for (unsigned u = 0; u < g->size; u++) maximum[u] = current[u];
-    }
-    return;
-  }
-  current[v] = true;
-  if (is_clique(g, current))
-    find_maximum_clique_recursive(g, v + 1, current, currentSize + 1, maximum, maximumSize);
-  current[v] = false;
-  find_maximum_clique_recursive(g, v + 1, current, currentSize, maximum, maximumSize);
-}
-
 [[nodiscard]] bool *find_maximum_clique(const Graph *g) {
-  if (!g || g->size == 0) return nullptr;
+  if (!g || g->size == 0 || !g->edges) return nullptr;
   bool *maximum = calloc(g->size, sizeof(bool));
   if (!maximum) return nullptr;
   bool current[g->size] = {};
-  unsigned size = 0;
-  find_maximum_clique_recursive(g, 0, current, 0, maximum, &size);
+  unsigned best_size = 0;
+  while (next_subset(g->size, current)) {
+    unsigned size = get_subset_size(g, current);
+    if (size > best_size && is_clique(g, current)) {
+      best_size = size;
+      for (unsigned v = 0; v < g->size; v++) maximum[v] = current[v];
+    }
+  }
   return maximum;
 }
 
@@ -2260,36 +2231,19 @@ static void find_maximum_clique_recursive(
   return sinks;
 }
 
-[[nodiscard]] bool *findMinimumVertexCover(const Graph *g) {
+[[nodiscard]] bool *find_minimum_vertex_cover(const Graph *g) {
   if (!is_valid(g) || g->size == 0) return nullptr;
   bool *best = malloc(g->size * sizeof(bool));
   if (!best) return nullptr;
   bool current[g->size] = {};
-  for (unsigned v = 0; v < g->size; v++) best[v] = true;
-  unsigned bestCount = g->size;
-  while (true) {
-    unsigned currentCount = 0;
-    for (unsigned v = 0; v < g->size; v++)
-      if (current[v])
-        currentCount++;
-    if (currentCount < bestCount) {
-      bool isCover = true;
-      for (unsigned u = 0; u < g->size && isCover; u++)
-        for (Edge *e = g->edges[u]; e && isCover; e = e->next)
-          if (!current[u] && !current[e->destination])
-            isCover = false;
-      if (isCover) {
-        bestCount = currentCount;
-        for (unsigned v = 0; v < g->size; v++) best[v] = current[v];
-      }
+  unsigned best_size = g->size + 1;
+  do {
+    unsigned size = get_subset_size(g, current);
+    if (size < best_size && isVertexCover(g, current)) {
+      best_size = size;
+      for (unsigned v = 0; v < g->size; v++) best[v] = current[v];
     }
-    unsigned v = 0;
-    while (v < g->size && current[v]) {
-      current[v] = false;
-      v++;
-    }
-    if (v < g->size) current[v] = true; else break;
-  }
+  } while (next_subset(g->size, current));
   return best;
 }
 
@@ -2361,72 +2315,27 @@ static void find_maximum_clique_recursive(
   return independent;
 }
 
-static void searchForMaximumIndependentSet(
-  const Graph *g, unsigned v, bool *current, unsigned currentCount, bool *maximum, unsigned *maximumCount)
-{
-  if (v >= g->size) {
-    if (currentCount > *maximumCount) {
-      *maximumCount = currentCount;
-      for (unsigned u = 0; u < g->size; u++) maximum[u] = current[u];
-    }
-    return;
-  }
-  bool includable = true;
-  for (Edge *e = g->edges[v]; e; e = e->next)
-    if ((e->destination < g->size && current[e->destination]) || e->destination == v)
-      includable = false;
-  for (unsigned u = 0; u < v; u++)
-    if (current[u])
-      for (Edge *e = g->edges[u]; e; e = e->next)
-        if (e->destination == v)
-          includable = false;
-  if (includable) {
-    current[v] = true;
-    searchForMaximumIndependentSet(g, v + 1, current, currentCount + 1, maximum, maximumCount);
-    current[v] = false;
-  }
-  searchForMaximumIndependentSet(g, v + 1, current, currentCount, maximum, maximumCount);
-}
-
 [[nodiscard]] bool *find_maximum_independent_set(const Graph *g) {
-  if (!g || !g->edges || g->size == 0) return nullptr;
-  bool *current = malloc(g->size * sizeof(bool));
-  bool *maximum = malloc(g->size * sizeof(bool));
-  if (!current || !maximum) {
-    free(current);
-    free(maximum);
-    return nullptr;
-  }
-  for (unsigned v = 0; v < g->size; v++) current[v] = maximum[v] = false;
-  unsigned maximumCount = 0;
-  searchForMaximumIndependentSet(g, 0, current, 0, maximum, &maximumCount);
-  free(current);
-  return maximum;
+  if (!g || g->size == 0 || !g->edges) return nullptr;
+  bool *set = find_minimum_vertex_cover(g);
+  if (!set) return nullptr;
+  for (unsigned v = 0; v < g->size; v++) set[v] = !set[v];
+  return set;
 }
 
-static void find_feedback_vertex_set_recursive(const Graph *g, unsigned v, bool *kept, unsigned size, bool *best, unsigned *bound)
-{
-  if (size >= *bound) return;
-  if (v >= g->size) {
-    if (!is_subgraph_cyclic(g, kept)) {
-      for (unsigned u = 0; u < g->size; u++) best[u] = !kept[u];
-      *bound = size;
-    }
-    return;
-  }
-  kept[v] = true;
-  find_feedback_vertex_set_recursive(g, v + 1, kept, size, best, bound);
-  kept[v] = false;
-  find_feedback_vertex_set_recursive(g, v + 1, kept, size + 1, best, bound);
-}
-
-bool *find_feedback_vertex_set(const Graph *g) {
-  if (!g || g->size == 0) return nullptr;
-  bool *best = calloc(g->size, sizeof(bool));
+[[nodiscard]] bool *find_feedback_vertex_set(const Graph *g) {
+  if (!g || g->size == 0 || !g->edges) return nullptr;
+  bool *best = malloc(g->size * sizeof(bool));
   if (!best) return nullptr;
   bool kept[g->size] = {};
-  unsigned bound = -1;
-  find_feedback_vertex_set_recursive(g, 0, kept, 0, best, &bound);
+  unsigned min_removed = g->size + 1;
+  do {
+    unsigned removed = g->size - get_subset_size(g, kept);
+    if (removed < min_removed && !is_subgraph_cyclic(g, kept)) {
+      min_removed = removed;
+      for (unsigned v = 0; v < g->size; v++) best[v] = !kept[v];
+    }
+  } while (next_subset(g->size, kept));
   return best;
 }
 
@@ -2443,97 +2352,56 @@ bool *find_feedback_vertex_set(const Graph *g) {
   return nullptr;
 }
 
-static void minimum_dominating_set_search(
-  const Graph *g, unsigned v, bool current[], unsigned current_count, bool best[], unsigned *best_count)
-{
-  if (current_count >= *best_count) return;
-  if (v == g->size) {
-    if (is_dominating_set(g, current)) {
-      *best_count = current_count;
-      for (unsigned u = 0; u < g->size; u++) best[u] = current[u];
-    }
-    return;
-  }
-  current[v] = true;
-  minimum_dominating_set_search(g, v + 1, current, current_count + 1, best, best_count);
-  current[v] = false;
-  minimum_dominating_set_search(g, v + 1, current, current_count, best, best_count);
-}
-
 [[nodiscard]] bool *find_minimum_dominating_set(const Graph *g) {
   if (!g || g->size == 0 || !g->edges) return nullptr;
   bool *best = malloc(g->size * sizeof(bool));
   if (!best) return nullptr;
-  bool current[g->size];
-  unsigned best_count = g->size + 1;
-  minimum_dominating_set_search(g, 0, current, 0, best, &best_count);
-  if (best_count > g->size) {
-    free(best);
-    return nullptr;
-  }
-  return best;
-}
-
-static void find_total_dominating_set_search(
-  const Graph *g, unsigned v, bool current[], unsigned current_count, bool best[], unsigned *best_count)
-{
-  if (current_count >= *best_count) return;
-  if (v == g->size) {
-    if (is_total_dominating_set(g, current)) {
-      *best_count = current_count;
-      for (unsigned u = 0; u < g->size; u++) best[u] = current[u];
+  bool current[g->size] = {};
+  unsigned min_size = g->size + 1;
+  do {
+    unsigned size = get_subset_size(g, current);
+    if (size < min_size && is_dominating_set(g, current)) {
+      min_size = size;
+      for (unsigned v = 0; v < g->size; v++) best[v] = current[v];
     }
-    return;
-  }
-  current[v] = true;
-  find_total_dominating_set_search(g, v + 1, current, current_count + 1, best, best_count);
-  current[v] = false;
-  find_total_dominating_set_search(g, v + 1, current, current_count, best, best_count);
+  } while (next_subset(g->size, current));
+  return best;
 }
 
 [[nodiscard]] bool *find_total_dominating_set(const Graph *g) {
   if (!g || g->size == 0 || !g->edges) return nullptr;
   bool *best = malloc(g->size * sizeof(bool));
   if (!best) return nullptr;
-  bool current[g->size];
-  unsigned best_count = g->size + 1;
-  find_total_dominating_set_search(g, 0, current, 0, best, &best_count);
-  if (best_count > g->size) {
-    free(best);
-    return nullptr;
-  }
-  return best;
-}
-
-static void find_connected_dominating_set_search(
-  const Graph *g, unsigned v, bool current[g->size], unsigned current_size, bool *best, unsigned *best_size)
-{
-  if (current_size >= *best_size) return;
-  if (v == g->size) {
-    if (is_dominating_set(g, current) && is_connected_subset(g, current)) {
-      *best_size = current_size;
+  bool current[g->size] = {};
+  unsigned best_size = g->size + 1;
+  while (next_subset(g->size, current)) {
+    unsigned size = get_subset_size(g, current);
+    if (size < best_size && is_total_dominating_set(g, current)) {
+      best_size = size;
       for (unsigned v = 0; v < g->size; v++) best[v] = current[v];
     }
-    return;
   }
-  current[v] = true;
-  find_connected_dominating_set_search(g, v + 1, current, current_size + 1, best, best_size);
-  current[v] = false;
-  find_connected_dominating_set_search(g, v + 1, current, current_size, best, best_size);
+  if (best_size <= g->size) return best;
+  free(best);
+  return nullptr;
 }
 
 [[nodiscard]] bool *find_connected_dominating_set(const Graph *g) {
-  if (!g || !g->edges) return nullptr;
+  if (!g || g->size == 0 || !g->edges) return nullptr;
   bool *best = malloc(g->size * sizeof(bool));
   if (!best) return nullptr;
-  bool current[g->size];
+  bool current[g->size] = {};
   unsigned best_size = g->size + 1;
-  find_connected_dominating_set_search(g, 0, current, 0, best, &best_size);
-  if (best_size > g->size) {
-    free(best);
-    return nullptr;
+  while (next_subset(g->size, current)) {
+    unsigned size = get_subset_size(g, current);
+    if (size < best_size && is_dominating_set(g, current) && is_connected_subset(g, current)) {
+      best_size = size;
+      for (unsigned v = 0; v < g->size; v++) best[v] = current[v];
+    }
   }
-  return best;
+  if (best_size <= g->size) return best;
+  free(best);
+  return nullptr;
 }
 
 [[nodiscard]] bool *findCriticalNodesAttack(const Graph *g, unsigned k) {
@@ -4570,48 +4438,20 @@ unsigned count_automorphisms(const Graph *g) {
   return count;
 }
 
-static bool isBipartiteWithRemovals(const Graph *g, bool removed[g->size]) {
-  int color[g->size] = {};
-  unsigned queue[g->size];
-  for (unsigned start = 0; start < g->size; start++) {
-    if (removed[start] || color[start] != 0) continue;
-    unsigned head = 0, tail = 0;
-    queue[tail++] = start;
-    color[start] = 1;
-    while (head < tail) {
-      unsigned u = queue[head++];
-      for (Edge *e = g->edges[u]; e; e = e->next) {
-        if (e->destination >= g->size || removed[e->destination]) continue;
-        if (color[e->destination] == 0) {
-          color[e->destination] = color[u] == 1 ? 2 : 1;
-          queue[tail++] = e->destination;
-        } else if (color[e->destination] == color[u]) {
-          return false;
-        }
-      }
-    }
-  }
-  return true;
-}
-
-static void findMinimumBipartiteRemovals(const Graph *g, unsigned v, unsigned count, unsigned *frustration, bool removed[g->size]) {
-  if (count >= *frustration) return;
-  if (v == g->size) {
-    if (isBipartiteWithRemovals(g, removed)) *frustration = count;
-    return;
-  }
-  findMinimumBipartiteRemovals(g, v + 1, count, frustration, removed);
-  removed[v] = true;
-  findMinimumBipartiteRemovals(g, v + 1, count + 1, frustration, removed);
-  removed[v] = false;
-}
-
-unsigned calculateVertexFrustrationNumber(const Graph *g) {
+unsigned calculate_vertex_frustration_number(const Graph *g) {
   if (!g || g->size == 0 || !g->edges) return 0;
-  bool removed[g->size] = {};
-  unsigned frustration = g->size;
-  findMinimumBipartiteRemovals(g, 0, 0, &frustration, removed);
-  return frustration;
+  bool kept[g->size] = {};
+  unsigned minimum = g->size;
+  do {
+    unsigned removed = g->size - get_subset_size(g, kept);
+    if (removed < minimum) {
+      Graph *sub = create_induced_subgraph(g, kept);
+      if (!sub) return g->size;
+      if (isBipartite(sub)) minimum = removed;
+      destroy_graph(sub);
+    }
+  } while (next_subset(g->size, kept));
+  return minimum;
 }
 
 static void calculateEdgeFrustrationNumberRecursively(const Graph *g, unsigned v, bool colors[], unsigned current, unsigned *frustration) {
@@ -4664,7 +4504,7 @@ unsigned calculate_dominating_number(const Graph *g) {
 
 unsigned calculate_vertex_cover_number(const Graph *g) {
   if (!g || g->size == 0) return 0;
-  bool *cover = findMinimumVertexCover(g);
+  bool *cover = find_minimum_vertex_cover(g);
   if (!cover) return 0;
   unsigned count = 0;
   for (unsigned u = 0; u < g->size; u++)
@@ -4862,20 +4702,17 @@ unsigned find_sink(const Graph *g) {
   return -1;
 }
 
-static unsigned calculate_graph_integrity_recursive(const Graph *g, bool *set, unsigned u, unsigned count) {
-  if (u >= g->size) return count + calculate_subgraph_maximum_component_size(g, set);
-  set[u] = false;
-  unsigned without = calculate_graph_integrity_recursive(g, set, u + 1, count + 1);
-  set[u] = true;
-  unsigned with = calculate_graph_integrity_recursive(g, set, u + 1, count);
-  return without < with ? without : with;
+unsigned calculate_graph_integrity(const Graph *g) {
+  if (!g || g->size == 0 || !g->edges) return 0;
+  bool kept[g->size] = {};
+  unsigned minimum = g->size;
+  do {
+    unsigned score = g->size - get_subset_size(g, kept) + calculate_subgraph_maximum_component_size(g, kept);
+    if (score < minimum) minimum = score;
+  } while (next_subset(g->size, kept));
+  return minimum;
 }
 
-unsigned calculate_graph_integrity(const Graph *g) {
-  if (!g || g->size == 0) return 0;
-  bool set[g->size];
-  return calculate_graph_integrity_recursive(g, set, 0, 0);
-}
 static void calculate_cycle_rank_dfs1(const Graph *g, unsigned v, bool visited[g->size], unsigned order[g->size], unsigned *count) {
   visited[v] = true;
   for (Edge *e = g->edges[v]; e; e = e->next)
@@ -6077,29 +5914,18 @@ static void find_max_clique(
 
 [[nodiscard]] unsigned *calculate_unweighted_eccentricity_distribution(const Graph *g) {
   if (!g || g->size == 0 || !g->edges) return nullptr;
+  unsigned **distance = getAllPairsUnweightedDistances(g);
+  if (!distance) return nullptr;
   unsigned *distribution = calloc(g->size + 1, sizeof(unsigned));
-  if (!distribution) return nullptr;
-  unsigned distance[g->size][g->size];
-  for (unsigned u = 0; u < g->size; u++)
-    for (unsigned v = 0; v < g->size; v++)
-      distance[u][v] = u == v ? 0 : g->size;
-  for (unsigned u = 0; u < g->size; u++)
-    for (Edge *e = g->edges[u]; e; e = e->next)
-      if (u != e->destination && e->destination < g->size)
-        distance[u][e->destination] = 1;
-  for (unsigned w = 0; w < g->size; w++)
-    for (unsigned u = 0; u < g->size; u++)
+  if (distribution)
+    for (unsigned u = 0; u < g->size; u++) {
+      unsigned eccentricity = 0;
       for (unsigned v = 0; v < g->size; v++)
-        if (distance[u][w] < g->size && distance[w][v] < g->size)
-          if (distance[u][w] + distance[w][v] < distance[u][v])
-            distance[u][v] = distance[u][w] + distance[w][v];
-  for (unsigned u = 0; u < g->size; u++) {
-    unsigned eccentricity = 0;
-    for (unsigned v = 0; v < g->size; v++)
-      if (distance[u][v] > eccentricity)
-        eccentricity = distance[u][v];
-    distribution[eccentricity]++;
-  }
+        eccentricity = unsignedMaximum(eccentricity, unsignedMinimum(distance[u][v], g->size));
+      distribution[eccentricity]++;
+    }
+  for (unsigned u = 0; u < g->size; u++) free(distance[u]);
+  free(distance);
   return distribution;
 }
 
@@ -6618,23 +6444,15 @@ double calculateAverageClusteringCoefficient(const Graph *g) {
 }
 
 double calculate_directed_weighted_girth(const Graph *g) {
-  if (!g || g->size == 0 || !g->edges) return INFINITY;
-  double m = INFINITY, d[g->size][g->size];
-  for (unsigned u = 0; u < g->size; u++)
-    for (unsigned v = 0; v < g->size; v++)
-      d[u][v] = INFINITY;
+  double **d = create_distance_matrix_by_floyd_warshall(g);
+  if (!d) return INFINITY;
+  double girth = INFINITY;
   for (unsigned u = 0; u < g->size; u++)
     for (Edge *e = g->edges[u]; e; e = e->next)
       if (e->destination < g->size)
-        d[u][e->destination] = e->weight;
-  for (unsigned w = 0; w < g->size; w++)
-    for (unsigned u = 0; u < g->size; u++)
-      for (unsigned v = 0; v < g->size; v++)
-        if (d[u][w] + d[w][v] < d[u][v]) d[u][v] = d[u][w] + d[w][v];
-  for (unsigned u = 0; u < g->size; u++)
-    if (d[u][u] < m)
-      m = d[u][u];
-  return m < 0 ? -INFINITY : m;
+        girth = fmin(girth, e->weight + d[e->destination][u]);
+  freeMatrix(d, g->size);
+  return girth < 0 ? -INFINITY : girth;
 }
 
 double calculateUndirectedWeightedGirth(const Graph *g) {
@@ -6747,20 +6565,12 @@ double calculateStoerWagnerMinCut(const Graph *g) {
   return minCut;
 }
 
-double calculateBruteForceMinCut(const Graph *g) {
+double calculate_brute_force_min_cut(const Graph *g) {
   if (!is_valid(g) || g->size < 2) return 0;
   double minimum = INFINITY;
   bool side[g->size] = {};
-  while (true) {
-    unsigned v = 0;
-    while (v < g->size && side[v]) side[v++] = false;
-    if (v == g->size) break;
-    side[v] = true;
-    bool has_b = false;
-    for (unsigned u = 0; u < g->size; u++)
-      if (!side[u])
-        has_b = true;
-    if (!has_b) continue;
+  while (next_subset(g->size, side)) {
+    if (get_subset_size(g, side) == g->size) break;
     double cut = 0;
     for (unsigned u = 0; u < g->size; u++)
       for (Edge *e = g->edges[u]; e; e = e->next)
@@ -7075,46 +6885,33 @@ double calculate_vulnerability_index(const Graph *g) {
   return maximum;
 }
 
-static void calculate_graph_tenacity_recursive(const Graph *graph, bool *set, unsigned vertex, unsigned removed, double *minimum) {
-  if (vertex >= graph->size) {
-    unsigned components = count_subgraph_components(graph, set);
-    if (components > 1) {
-      unsigned maximum = calculate_subgraph_maximum_component_size(graph, set);
-      double score = ((double)removed + maximum) / components;
-      if (score < *minimum) *minimum = score;
-    }
-    return;
-  }
-  set[vertex] = false;
-  calculate_graph_tenacity_recursive(graph, set, vertex + 1, removed + 1, minimum);
-  set[vertex] = true;
-  calculate_graph_tenacity_recursive(graph, set, vertex + 1, removed, minimum);
-}
-
 double calculate_graph_tenacity(const Graph *graph) {
-  if (!graph || graph->size == 0) return 0;
-  bool set[graph->size];
+  if (!graph || graph->size == 0 || !graph->edges) return 0;
+  bool kept[graph->size] = {};
   double minimum = INFINITY;
-  calculate_graph_tenacity_recursive(graph, set, 0, 0, &minimum);
+  while (next_subset(graph->size, kept)) {
+    unsigned components = count_subgraph_components(graph, kept);
+    if (components > 1) {
+      unsigned removed = graph->size - get_subset_size(graph, kept);
+      double score = ((double)removed + calculate_subgraph_maximum_component_size(graph, kept)) / components;
+      if (score < minimum) minimum = score;
+    }
+  }
   return minimum;
 }
 
-static double calculate_scattering_number_recursive(const Graph *g, bool *set, unsigned v, unsigned removed) {
-  if (v >= g->size) {
-    unsigned components = count_subgraph_components(g, set);
-    return (double)components - removed;
-  }
-  set[v] = false;
-  double without = calculate_scattering_number_recursive(g, set, v + 1, removed + 1);
-  set[v] = true;
-  double with = calculate_scattering_number_recursive(g, set, v + 1, removed);
-  return without > with ? without : with;
-}
-
 double calculate_scattering_number(const Graph *g) {
-  if (!g || g->size == 0) return 0;
-  bool set[g->size];
-  return calculate_scattering_number_recursive(g, set, 0, 0);
+  if (!g || g->size == 0 || !g->edges) return 0;
+  bool kept[g->size] = {};
+  double scattering = -INFINITY;
+  while (next_subset(g->size, kept)) {
+    unsigned components = count_subgraph_components(g, kept);
+    if (components > 1) {
+      double score = (double)components - (g->size - get_subset_size(g, kept));
+      if (score > scattering) scattering = score;
+    }
+  }
+  return scattering;
 }
 
 double calculate_estrada_index(const Graph *g) {
