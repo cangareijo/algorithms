@@ -374,7 +374,7 @@ unsigned *findEulerianPathOrCircuit(const Graph *g, unsigned *length);
 unsigned *get_shortest_path(const Graph *g, unsigned u, unsigned v);
 unsigned *find_isomorphic_mapping(const Graph *g1, const Graph *g2);
 
-unsigned **getAllPairsUnweightedDistances(const Graph *g);
+unsigned **calculate_all_pairs_unweighted_distances(const Graph *g);
 unsigned **getBridges(const Graph *g);
 unsigned **find_minimal_automorphism_generators(const Graph *g);
 
@@ -454,7 +454,7 @@ double *calculateWeightedDistances(const Graph *g, unsigned v);
 
 double (*calculateGraphLayout(const Graph *g, unsigned iterations))[2];
 
-double **create_distance_matrix_by_floyd_warshall(const Graph *g);
+double **calculate_all_pairs_weighted_distances(const Graph *g);
 double **calculateJaccardCoefficientMatrix(const Graph *g);
 double **calculateAdamicAdarIndex(const Graph *g);
 double **calculate_preferential_attachment(const Graph *g);
@@ -1219,7 +1219,7 @@ bool is_self_centered(const Graph *g) {
 
 bool is_distance_regular(const Graph *g) {
   if (!g || g->size == 0 || !g->edges || hasSelfLoops(g) || has_parallel_edges(g)) return false;
-  unsigned **distance = getAllPairsUnweightedDistances(g);
+  unsigned **distance = calculate_all_pairs_unweighted_distances(g);
   if (!distance) return false;
   unsigned diameter = 0;
   for (unsigned u = 0; u < g->size; u++)
@@ -1300,37 +1300,24 @@ bool is_permutation_graph(const Graph *g) {
   return true;
 }
 
-static bool is_interval_graph_recursive(const Graph *g, unsigned *list, unsigned depth) {
-  if (depth >= g->size) {
-    for (unsigned first = 0; first < depth; first++)
-      for (unsigned second = first + 1; second < depth; second++)
-        for (unsigned third = second + 1; third < depth; third++) {
-          bool left = false, right = false;
-          for (Edge *e = g->edges[list[first]]; e; e = e->next) {
-            if (e->destination == list[second]) left = true;
-            if (e->destination == list[third]) right = true;
-          }
-          for (Edge *e = g->edges[list[third]]; e; e = e->next)
-            if (e->destination == list[first]) right = true;
-          for (Edge *e = g->edges[list[second]]; e; e = e->next)
-            if (e->destination == list[first]) left = true;
-          if (right && !left) return false;
-        }
-    return true;
-  }
-  for (unsigned v = depth; v < g->size; v++) {
-    unsigned swap = list[depth]; list[depth] = list[v]; list[v] = swap;
-    if (is_interval_graph_recursive(g, list, depth + 1)) return true;
-    list[v] = list[depth]; list[depth] = swap;
-  }
-  return false;
-}
-
 bool is_interval_graph(const Graph *g) {
-  if (!g || g->size == 0 || !g->edges) return true;
-  unsigned list[g->size];
-  for (unsigned v = 0; v < g->size; v++) list[v] = v;
-  return is_interval_graph_recursive(g, list, 0);
+  if (!g) return false;
+  if (g->size == 0) return true;
+  if (!g->edges) return false;
+  unsigned p[g->size];
+  for (unsigned v = 0; v < g->size; v++) p[v] = v;
+  do {
+    bool valid = true;
+    for (unsigned i = 0; i < g->size && valid; i++)
+      for (unsigned j = i + 1; j < g->size && valid; j++)
+        for (unsigned k = j + 1; k < g->size && valid; k++)
+          if (
+            (has_directed_edge(g, p[i], p[k]) || has_directed_edge(g, p[k], p[i])) &&
+            !has_directed_edge(g, p[i], p[j]) && !has_directed_edge(g, p[j], p[i]))
+              valid = false;
+    if (valid) return true;
+  } while (next_permutation(g->size, p));
+  return false;
 }
 
 bool has_sources(const Graph *g) {
@@ -3090,30 +3077,21 @@ static void graph_to_canonical_string_recursive(const Graph *g, unsigned *permut
   if (!g || (g->size > 0 && !g->edges)) return nullptr;
   Graph *fas = create_graph(g->size);
   if (g->size == 0 || !fas) return fas;
-  unsigned n = g->size, p[n], c[n] = {}, best_p[n], min_arcs = UINT_MAX;
-  for (unsigned i = 0; i < n; i++) p[i] = best_p[i] = i;
-  for (unsigned i = 0; i <= n;) {
-    if (i == 0) {
-      unsigned pos[n], arcs = 0;
-      for (unsigned j = 0; j < n; j++) pos[p[j]] = j;
-      for (unsigned u = 0; u < n; u++)
-        for (Edge *e = g->edges[u]; e; e = e->next)
-          if (e->destination < n && pos[u] >= pos[e->destination])
-            arcs++;
-      if (arcs < min_arcs) {
-        min_arcs = arcs;
-        copy_unsigned_array(n, best_p, p);
-      }
+  unsigned n = g->size, p[n], best_p[n], pos[n], min_arcs = UINT_MAX;
+  for (unsigned i = 0; i < n; i++) p[i] = i;
+  do {
+    unsigned arcs = 0;
+    for (unsigned i = 0; i < n; i++) pos[p[i]] = i;
+    for (unsigned u = 0; u < n; u++)
+      for (Edge *e = g->edges[u]; e; e = e->next)
+        if (e->destination < n && pos[u] >= pos[e->destination])
+          arcs++;
+    if (arcs < min_arcs) {
+      min_arcs = arcs;
+      copy_unsigned_array(n, best_p, p);
     }
-    if (i == n) break;
-    if (c[i] < i) {
-      unsigned s = i % 2 == 0 ? 0 : c[i], t = p[s];
-      p[s] = p[i]; p[i] = t;
-      c[i]++; i = 0;
-    } else c[i++] = 0;
-  }
-  unsigned pos[n];
-  for (unsigned j = 0; j < n; j++) pos[best_p[j]] = j;
+  } while (next_permutation(n, p));
+  for (unsigned i = 0; i < n; i++) pos[best_p[i]] = i;
   for (unsigned u = 0; u < n; u++)
     for (Edge *e = g->edges[u]; e; e = e->next)
       if (e->destination < n && pos[u] >= pos[e->destination])
@@ -4091,7 +4069,7 @@ unsigned getFirstActiveVertex(const Graph *g) {
 
 unsigned calculate_wiener_index(const Graph *g) {
   if (!g || g->size == 0 || !g->edges) return 0;
-  unsigned **distances = getAllPairsUnweightedDistances(g);
+  unsigned **distances = calculate_all_pairs_unweighted_distances(g);
   if (!distances) return 0;
   for (unsigned u = 0; u < g->size; u++)
     for (unsigned v = 0; v < g->size; v++)
@@ -4111,7 +4089,7 @@ unsigned calculate_wiener_index(const Graph *g) {
 
 unsigned calculate_wiener_polarity_index(const Graph *g) {
   if (!g || g->size == 0 || !g->edges) return 0;
-  unsigned **distances = getAllPairsUnweightedDistances(g);
+  unsigned **distances = calculate_all_pairs_unweighted_distances(g);
   if (!distances) return 0;
   unsigned pairs = 0;
   for (unsigned u = 0; u < g->size; u++)
@@ -4417,24 +4395,13 @@ unsigned calculate_edge_connectivity(const Graph *g) {
 }
 
 unsigned count_automorphisms(const Graph *g) {
-  if (!g) return 0;
-  if (g->size == 0) return 1;
-  unsigned p[g->size], c[g->size] = {}, count = 0;
-  for (unsigned u = 0; u < g->size; u++) p[u] = u;
-  if (is_automorphism(g, p)) count++;
-  for (unsigned u = 0; u < g->size;) {
-    if (c[u] < u) {
-      unsigned v = u % 2 == 0 ? 0 : c[u];
-      unsigned w = p[v];
-      p[v] = p[u];
-      p[u] = w;
-      if (is_automorphism(g, p)) count++;
-      c[u]++;
-      u = 0;
-    } else {
-      c[u++] = 0;
-    }
-  }
+  if (!is_valid(g)) return 0;
+  if (g->size <= 1) return 1;
+  unsigned p[g->size], count = 0;
+  for (unsigned v = 0; v < g->size; v++) p[v] = v;
+  do {
+    if (is_automorphism(g, p)) count++;
+  } while (next_permutation(g->size, p));
   return count;
 }
 
@@ -5914,7 +5881,7 @@ static void find_max_clique(
 
 [[nodiscard]] unsigned *calculate_unweighted_eccentricity_distribution(const Graph *g) {
   if (!g || g->size == 0 || !g->edges) return nullptr;
-  unsigned **distance = getAllPairsUnweightedDistances(g);
+  unsigned **distance = calculate_all_pairs_unweighted_distances(g);
   if (!distance) return nullptr;
   unsigned *distribution = calloc(g->size + 1, sizeof(unsigned));
   if (distribution)
@@ -6277,27 +6244,21 @@ static void getPostOrderSortDfs(const Graph *g, unsigned u, bool *visited, unsig
   return path;
 }
 
-static bool find_isomorphic_mapping_recursive(const Graph *g1, const Graph *g2, unsigned *mapping, unsigned v) {
-  if (v >= g1->size) return is_isomorphism(g1, g2, mapping);
-  for (unsigned u = 0; u < g1->size; u++) {
-    mapping[v] = u;
-    if (find_isomorphic_mapping_recursive(g1, g2, mapping, v + 1)) return true;
-  }
-  return false;
-}
-
 [[nodiscard]] unsigned *find_isomorphic_mapping(const Graph *g1, const Graph *g2) {
-  if (!g1 || !g2 || g1->size != g2->size) return nullptr;
+  if (!is_valid(g1) || !is_valid(g2) || g1->size != g2->size) return nullptr;
   unsigned *mapping = malloc(g1->size * sizeof(unsigned));
   if (!mapping) return nullptr;
-  if (find_isomorphic_mapping_recursive(g1, g2, mapping, 0)) return mapping;
+  for (unsigned v = 0; v < g1->size; v++) mapping[v] = v;
+  do {
+    if (is_isomorphism(g1, g2, mapping)) return mapping;
+  } while (next_permutation(g1->size, mapping));
   free(mapping);
   return nullptr;
 }
 
 
 
-[[nodiscard]] unsigned **getAllPairsUnweightedDistances(const Graph *g) {
+[[nodiscard]] unsigned **calculate_all_pairs_unweighted_distances(const Graph *g) {
   if (!g) return nullptr;
   unsigned **distances = malloc(g->size * sizeof(unsigned *));
   if (!distances) return nullptr;
@@ -6312,58 +6273,29 @@ static bool find_isomorphic_mapping_recursive(const Graph *g1, const Graph *g2, 
 }
 
 [[nodiscard]] unsigned **find_minimal_automorphism_generators(const Graph *g) {
-  if (!g) return nullptr;
-  unsigned n = g->size, total = count_automorphisms(g);
+  unsigned n = getSize(g), total = count_automorphisms(g);
   if (n == 0 || total == 0) return nullptr;
   unsigned **gen = calloc(total + 1, sizeof(unsigned *));
   if (!gen) return nullptr;
-  if (total == 1) return gen;
-  unsigned all[total][n], sub[total][n], p[n], c[n] = {}, k = 0, sub_sz = 1, num_gen = 0;
+  unsigned sub[total][n], p[n], prod[n], sub_sz = 1, num_gen = 0;
   for (unsigned i = 0; i < n; i++) p[i] = sub[0][i] = i;
-  for (unsigned i = 0; i <= n;) {
-    if (i == 0 && is_automorphism(g, p)) {
-      for (unsigned j = 0; j < n; j++) all[k][j] = p[j];
-      k++;
-    }
-    if (i == n) break;
-    if (c[i] < i) {
-      unsigned s = i % 2 == 0 ? 0 : c[i], t = p[s];
-      p[s] = p[i];
-      p[i] = t;
-      c[i]++;
-      i = 0;
-    } else c[i++] = 0;
-  }
-  for (unsigned a = 0; a < k; a++) {
+  while (next_permutation(n, p)) {
+    if (!is_automorphism(g, p)) continue;
     bool in_sub = false;
-    for (unsigned s = 0; s < sub_sz && !in_sub; s++) {
-      bool eq = true;
-      for (unsigned j = 0; j < n && eq; j++) eq = all[a][j] == sub[s][j];
-      in_sub = eq;
-    }
+    for (unsigned s = 0; s < sub_sz && !in_sub; s++) in_sub = equal_unsigned_arrays(n, p, sub[s]);
     if (in_sub) continue;
-    gen[num_gen] = malloc(n * sizeof(unsigned));
-    if (!gen[num_gen]) {
+    if (!(gen[num_gen] = malloc(n * sizeof(unsigned)))) {
       for (unsigned j = 0; j < num_gen; j++) free(gen[j]);
       free(gen);
       return nullptr;
     }
-    for (unsigned j = 0; j < n; j++) gen[num_gen][j] = all[a][j];
-    num_gen++;
+    copy_unsigned_array(n, gen[num_gen++], p);
     for (unsigned s = 0; s < sub_sz; s++)
       for (unsigned r = 0; r < num_gen; r++) {
-        unsigned prod[n];
         for (unsigned i = 0; i < n; i++) prod[i] = sub[s][gen[r][i]];
         bool exists = false;
-        for (unsigned t = 0; t < sub_sz && !exists; t++) {
-          bool eq = true;
-          for (unsigned j = 0; j < n && eq; j++) eq = prod[j] == sub[t][j];
-          exists = eq;
-        }
-        if (!exists) {
-          for (unsigned j = 0; j < n; j++) sub[sub_sz][j] = prod[j];
-          sub_sz++;
-        }
+        for (unsigned t = 0; t < sub_sz && !exists; t++) exists = equal_unsigned_arrays(n, prod, sub[t]);
+        if (!exists) copy_unsigned_array(n, sub[sub_sz++], prod);
       }
   }
   return gen;
@@ -6444,7 +6376,7 @@ double calculateAverageClusteringCoefficient(const Graph *g) {
 }
 
 double calculate_directed_weighted_girth(const Graph *g) {
-  double **d = create_distance_matrix_by_floyd_warshall(g);
+  double **d = calculate_all_pairs_weighted_distances(g);
   if (!d) return INFINITY;
   double girth = INFINITY;
   for (unsigned u = 0; u < g->size; u++)
@@ -6633,7 +6565,7 @@ double calculate_algebraic_connectivity(const Graph *g) {
 
 double calculate_global_efficiency(const Graph *g) {
   if (!g || g->size < 2) return 0;
-  double **distance = create_distance_matrix_by_floyd_warshall(g);
+  double **distance = calculate_all_pairs_weighted_distances(g);
   if (!distance) return 0;
   double sum = 0;
   for (unsigned u = 0; u < g->size; u++)
@@ -6930,7 +6862,7 @@ double calculate_estrada_index(const Graph *g) {
 
 double calculate_balaban_j_index(const Graph *g) {
   if (!g || g->size == 0 || !g->edges) return 0;
-  double **d = create_distance_matrix_by_floyd_warshall(g);
+  double **d = calculate_all_pairs_weighted_distances(g);
   if (!d) return 0;
   double D[g->size] = {}, M = 0, sum = 0;
   for (unsigned u = 0; u < g->size; u++)
@@ -7334,7 +7266,7 @@ double calculatePathWeight(const Graph *g, const unsigned *path, unsigned length
 
 [[nodiscard]] double *calculateClosenessCentrality(const Graph *g) {
   if (!g) return nullptr;
-  double **distance = create_distance_matrix_by_floyd_warshall(g);
+  double **distance = calculate_all_pairs_weighted_distances(g);
   double *centrality = calloc(g->size, sizeof(double));
   if (!distance || !centrality) {
     freeMatrix(distance, g->size);
@@ -7397,7 +7329,7 @@ double calculatePathWeight(const Graph *g, const unsigned *path, unsigned length
 
 [[nodiscard]] double *calculate_harmonic_centrality(const Graph *g) {
   if (!g || g->size == 0) return nullptr;
-  double **distance = create_distance_matrix_by_floyd_warshall(g);
+  double **distance = calculate_all_pairs_weighted_distances(g);
   double *centrality = calloc(g->size, sizeof(double));
   if (!distance || !centrality) {
     freeMatrix(distance, g->size);
@@ -7702,7 +7634,7 @@ double calculatePathWeight(const Graph *g, const unsigned *path, unsigned length
   if (!g || (g->size > 0 && !g->edges)) return nullptr;
   double *spectrum = malloc(g->size * sizeof(double));
   if (g->size == 0 || !spectrum) return spectrum;
-  double **D = create_distance_matrix_by_floyd_warshall(g);
+  double **D = calculate_all_pairs_weighted_distances(g);
   if (!D) {
     free(spectrum);
     return nullptr;
@@ -7937,7 +7869,7 @@ static void find_minimum_fractional_vertex_cover_recursive(
 
 
 
-[[nodiscard]] double **create_distance_matrix_by_floyd_warshall(const Graph *g) {
+[[nodiscard]] double **calculate_all_pairs_weighted_distances(const Graph *g) {
   if (!g || g->size == 0 || !g->edges) return nullptr;
   const unsigned n = g->size;
   double **distance = malloc(n * sizeof(double *));
@@ -8059,7 +7991,7 @@ static void find_minimum_fractional_vertex_cover_recursive(
 [[nodiscard]] double **calculate_ollivier_ricci_curvature(const Graph *g) {
   if (!g || g->size == 0 || !g->edges) return nullptr;
   double **curvature = allocate_zero_matrix(g->size, g->size);
-  double **distances = create_distance_matrix_by_floyd_warshall(g);
+  double **distances = calculate_all_pairs_weighted_distances(g);
   if (!curvature || !distances) {
     freeMatrix(curvature, g->size);
     freeMatrix(distances, g->size);
