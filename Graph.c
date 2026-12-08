@@ -45,7 +45,7 @@ bool is_trivial(const Graph *g);
 bool is_edgeless(const Graph *g);
 bool is_regular(const Graph *g);
 bool isComplete(const Graph *g);
-bool hasSelfLoops(const Graph *g);
+bool has_self_loops(const Graph *g);
 bool isBalanced(const Graph *g);
 bool is_eulerian_directed(const Graph *g);
 bool is_eulerian_undirected(const Graph *g);
@@ -696,13 +696,8 @@ bool isComplete(const Graph *g) {
   return true;
 }
 
-bool hasSelfLoops(const Graph *g) {
-  if (!g || !g->edges) return false;
-  for (unsigned v = 0; v < g->size; v++)
-    for (Edge *e = g->edges[v]; e; e = e->next)
-      if (e->destination == v)
-        return true;
-  return false;
+bool has_self_loops(const Graph *g) {
+  return countSelfLoops(g) > 0;
 }
 
 bool isBalanced(const Graph *g) {
@@ -933,7 +928,7 @@ bool is_undirected_path_graph(const Graph *g) {
 }
 
 bool isCycleGraph(const Graph *g) {
-  return getSize(g) >= 3 && !hasSelfLoops(g) && !has_parallel_edges(g) && isUndirected(g) && is_weakly_connected(g) && isKRegular(g, 2);
+  return getSize(g) >= 3 && !has_self_loops(g) && !has_parallel_edges(g) && isUndirected(g) && is_weakly_connected(g) && isKRegular(g, 2);
 }
 
 bool isStarGraph(const Graph *g) {
@@ -1218,7 +1213,7 @@ bool is_self_centered(const Graph *g) {
 }
 
 bool is_distance_regular(const Graph *g) {
-  if (!g || g->size == 0 || !g->edges || hasSelfLoops(g) || has_parallel_edges(g)) return false;
+  if (!g || g->size == 0 || !g->edges || has_self_loops(g) || has_parallel_edges(g)) return false;
   unsigned **distance = calculate_all_pairs_unweighted_distances(g);
   if (!distance) return false;
   unsigned diameter = 0;
