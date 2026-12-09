@@ -8046,23 +8046,23 @@ static void find_minimum_fractional_vertex_cover_recursive(
     for (Edge *e = g->edges[u]; e; e = e->next)
       if (e->destination < n)
         w[u][e->destination] = 1;
-  for (unsigned iter = 0; iter < 100; iter++) {
-    Graph *cur = create_graph(n);
+  for (unsigned i = 0; i < 100; i++) {
+    Graph *current = create_graph(n);
     for (unsigned u = 0; u < n; u++)
       for (Edge *e = g->edges[u]; e; e = e->next)
         if (u < e->destination && e->destination < n && e->weight > 0)
-          add_weighted_undirected_edge(cur, u, e->destination, e->weight * e->weight / w[u][e->destination]);
-    double r_tot = calculateEffectiveGraphResistance(cur);
+          add_weighted_undirected_edge(current, u, e->destination, e->weight * e->weight / w[u][e->destination]);
+    double r_tot = calculateEffectiveGraphResistance(current);
     for (unsigned u = 0; u < n; u++)
       for (Edge *e = g->edges[u]; e; e = e->next)
         if (u < e->destination && e->destination < n && e->weight > 0) {
-          Graph *merged = copy_graph(cur);
+          Graph *merged = copy_graph(current);
           contract_vertices(merged, u, e->destination);
           double r_eff = fmax(0, (r_tot - calculateEffectiveGraphResistance(merged)) / n);
           destroy_graph(merged);
           w[u][e->destination] = w[e->destination][u] = e->weight * sqrt(r_eff);
         }
-    destroy_graph(cur);
+    destroy_graph(current);
   }
   return w;
 }
