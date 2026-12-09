@@ -154,8 +154,8 @@ bool *findArticulationPoints(const Graph *g);
 bool *find_maximum_clique(const Graph *g);
 bool *findApproximatedMaximumClique(const Graph *g);
 bool *getIsolatedVertices(const Graph *g);
-bool *getSources(const Graph *g);
-bool *getSinks(const Graph *g);
+bool *get_sources(const Graph *g);
+bool *get_sinks(const Graph *g);
 bool *find_minimum_vertex_cover(const Graph *g);
 bool *findApproximatedMinimumVertexCover(const Graph *g);
 bool *getSelfLoops(const Graph *g);
@@ -267,7 +267,7 @@ unsigned countSourceLeaves(const Graph *g);
 unsigned countSinkLeaves(const Graph *g);
 unsigned countUndirectedLeaves(const Graph *g);
 unsigned countParallelEdges(const Graph *g);
-unsigned countIsolatedVertices(const Graph *g);
+unsigned count_isolated_vertices(const Graph *g);
 unsigned count_weakly_connected_components(const Graph *g);
 unsigned countStronglyConnectedComponents(const Graph *g);
 unsigned count_components(const Graph *g);
@@ -339,11 +339,11 @@ unsigned calculate_subgraph_maximum_component_size(const Graph *g, const bool *s
 unsigned calculateBandwidth(const Graph *g, const unsigned *ordering);
 unsigned calculate_layout_pathwidth(const Graph *g, const unsigned *ordering);
 
-unsigned *getInDegrees(const Graph *g);
-unsigned *getOutDegrees(const Graph *g);
-unsigned *getDegrees(const Graph *g);
-unsigned *getInDegreeDistribution(const Graph *g);
-unsigned *getOutDegreeDistribution(const Graph *g);
+unsigned *get_in_degrees(const Graph *g);
+unsigned *get_out_degrees(const Graph *g);
+unsigned *get_degrees(const Graph *g);
+unsigned *get_in_degree_distribution(const Graph *g);
+unsigned *get_out_degree_distribution(const Graph *g);
 unsigned *findGreedyVertexColoring(const Graph *g);
 unsigned *find_optimal_vertex_coloring(const Graph *g);
 unsigned *findWelchPowellGraphColoring(const Graph *g);
@@ -2153,7 +2153,7 @@ static void findArticulationPointsDfs(
 
 [[nodiscard]] bool *getIsolatedVertices(const Graph *g) {
   if (!g) return nullptr;
-  unsigned *in = getInDegrees(g);
+  unsigned *in = get_in_degrees(g);
   bool *isolated = calloc(g->size, sizeof(bool));
   if (!in || !isolated) {
     free(in);
@@ -2165,31 +2165,21 @@ static void findArticulationPointsDfs(
   return isolated;
 }
 
-[[nodiscard]] bool *getSources(const Graph *g) {
+[[nodiscard]] bool *get_sources(const Graph *g) {
   if (!g) return nullptr;
-  unsigned *in = getInDegrees(g);
   bool *sources = calloc(g->size, sizeof(bool));
-  if (!in || !sources) {
-    free(in);
-    free(sources);
-    return nullptr;
-  }
-  for (unsigned v = 0; v < g->size; v++) sources[v] = in[v] == 0 && get_out_degree(g, v) > 0;
-  free(in);
+  if (g->size == 0 || !sources) return sources;
+  for (unsigned v = 0; v < g->size; v++)
+    sources[v] = is_source(g, v);
   return sources;
 }
 
-[[nodiscard]] bool *getSinks(const Graph *g) {
+[[nodiscard]] bool *get_sinks(const Graph *g) {
   if (!g) return nullptr;
-  unsigned *in = getInDegrees(g);
   bool *sinks = calloc(g->size, sizeof(bool));
-  if (!in || !sinks) {
-    free(in);
-    free(sinks);
-    return nullptr;
-  }
-  for (unsigned v = 0; v < g->size; v++) sinks[v] = in[v] > 0 && get_out_degree(g, v) == 0;
-  free(in);
+  if (g->size == 0 || !sinks) return sinks;
+  for (unsigned v = 0; v < g->size; v++)
+    sinks[v] = is_sink(g, v);
   return sinks;
 }
 
@@ -3913,7 +3903,7 @@ unsigned count_sinks(const Graph *g) {
 
 unsigned countSourceLeaves(const Graph *g) {
   if (!g) return 0;
-  unsigned *in = getInDegrees(g);
+  unsigned *in = get_in_degrees(g);
   if (!in) return 0;
   unsigned n = 0;
   for (unsigned v = 0; v < g->size; v++)
@@ -3925,7 +3915,7 @@ unsigned countSourceLeaves(const Graph *g) {
 
 unsigned countSinkLeaves(const Graph *g) {
   if (!g) return 0;
-  unsigned *in = getInDegrees(g);
+  unsigned *in = get_in_degrees(g);
   if (!in) return 0;
   unsigned n = 0;
   for (unsigned v = 0; v < g->size; v++)
@@ -3962,16 +3952,13 @@ unsigned countParallelEdges(const Graph *g) {
   return count;
 }
 
-unsigned countIsolatedVertices(const Graph *g) {
+unsigned count_isolated_vertices(const Graph *g) {
   if (!g) return 0;
-  bool *isolated = getIsolatedVertices(g);
-  if (!isolated) return 0;
-  unsigned n = 0;
+  unsigned count = 0;
   for (unsigned v = 0; v < g->size; v++)
-    if (isolated[v])
-      n++;
-  free(isolated);
-  return n;
+    if (isIsolated(g, v))
+      count++;
+  return count;
 }
 
 unsigned count_weakly_connected_components(const Graph *g) {
@@ -5187,18 +5174,15 @@ unsigned calculate_layout_pathwidth(const Graph *g, const unsigned *ordering) {
 
 
 
-[[nodiscard]] unsigned *getInDegrees(const Graph *g) {
-  if (!g || !g->edges) return nullptr;
-  unsigned *degrees = calloc(g->size, sizeof(unsigned));
+[[nodiscard]] unsigned *get_in_degrees(const Graph *g) {
+  if (!g) return nullptr;
+  unsigned *degrees = malloc(g->size * sizeof(unsigned));
   if (!degrees) return nullptr;
-  for (unsigned v = 0; v < g->size; v++)
-    for (Edge *e = g->edges[v]; e; e = e->next)
-      if (e->destination < g->size)
-        degrees[e->destination]++;
+  for (unsigned v = 0; v < g->size; v++) degrees[v] = getInDegree(g, v);
   return degrees;
 }
 
-[[nodiscard]] unsigned *getOutDegrees(const Graph *g) {
+[[nodiscard]] unsigned *get_out_degrees(const Graph *g) {
   if (!g) return nullptr;
   unsigned *degrees = calloc(g->size, sizeof(unsigned));
   if (!degrees) return nullptr;
@@ -5206,42 +5190,33 @@ unsigned calculate_layout_pathwidth(const Graph *g, const unsigned *ordering) {
   return degrees;
 }
 
-[[nodiscard]] unsigned *getDegrees(const Graph *g) {
-  if (!g || !g->edges) return nullptr;
-  unsigned *degrees = calloc(g->size, sizeof(unsigned));
+[[nodiscard]] unsigned *get_degrees(const Graph *g) {
+  if (!g) return nullptr;
+  unsigned *degrees = malloc(g->size * sizeof(unsigned));
   if (!degrees) return nullptr;
-  for (unsigned v = 0; v < g->size; v++)
-    for (Edge *e = g->edges[v]; e; e = e->next)
-      if (e->destination < g->size) {
-        degrees[v]++;
-        degrees[e->destination]++;
-      }
+  for (unsigned v = 0; v < g->size; v++) degrees[v] = getDegree(g, v);
   return degrees;
 }
 
-[[nodiscard]] unsigned *getInDegreeDistribution(const Graph *g) {
+[[nodiscard]] unsigned *get_in_degree_distribution(const Graph *g) {
   if (!g) return nullptr;
-  unsigned *degree = getInDegrees(g);
   unsigned *distribution = calloc(g->size, sizeof(unsigned));
-  if (!degree || !distribution) {
-    free(degree);
-    free(distribution);
-    return nullptr;
+  if (g->size == 0 || !distribution) return distribution;
+  for (unsigned v = 0; v < g->size; v++) {
+    unsigned degree = getInDegree(g, v);
+    if (degree < g->size) distribution[degree]++;
   }
-  for (unsigned v = 0; v < g->size; v++)
-    if (degree[v] < g->size)
-      distribution[degree[v]]++;
-  free(degree);
   return distribution;
 }
 
-[[nodiscard]] unsigned *getOutDegreeDistribution(const Graph *g) {
+[[nodiscard]] unsigned *get_out_degree_distribution(const Graph *g) {
   if (!g) return nullptr;
   unsigned *distribution = calloc(g->size, sizeof(unsigned));
-  if (!distribution) return nullptr;
-  for (unsigned v = 0; v < g->size; v++)
-    if (get_out_degree(g, v) < g->size)
-      distribution[get_out_degree(g, v)]++;
+  if (g->size == 0 || !distribution) return distribution;
+  for (unsigned v = 0; v < g->size; v++) {
+    unsigned degree = get_out_degree(g, v);
+    if (degree < g->size) distribution[degree]++;
+  }
   return distribution;
 }
 
@@ -6009,33 +5984,36 @@ static void getPostOrderSortDfs(const Graph *g, unsigned u, bool *visited, unsig
 
 [[nodiscard]] unsigned *calculate_graphlet_degree_vector(const Graph *g, unsigned v) {
   if (!g || !g->edges || v >= g->size) return nullptr;
-  unsigned *gdv = calloc(4, sizeof(unsigned));
+  unsigned *gdv = calloc(15, sizeof(unsigned));
   if (!gdv) return nullptr;
-  bool adjacent[g->size][g->size] = {};
-  for (unsigned u = 0; u < g->size; u++)
-    for (Edge *e = g->edges[u]; e; e = e->next)
-      if (e->destination < g->size) {
-        adjacent[u][e->destination] = true;
-        adjacent[e->destination][u] = true;
+  unsigned n = g->size;
+  for (unsigned a = 0; a < n; a++) {
+    if (a == v) continue;
+    bool va = has_undirected_edge(g, v, a);
+    if (va) gdv[0]++;
+    for (unsigned b = a + 1; b < n; b++) {
+      if (b == v) continue;
+      bool vb = has_undirected_edge(g, v, b), ab = has_undirected_edge(g, a, b);
+      if (va && vb && ab) gdv[2]++;
+      else if (va && vb) gdv[1]++;
+      else if ((va || vb) && ab) gdv[1]++;
+      for (unsigned c = b + 1; c < n; c++) {
+        if (c == v) continue;
+        bool vc = has_undirected_edge(g, v, c), ac = has_undirected_edge(g, a, c), bc = has_undirected_edge(g, b, c);
+        unsigned dv = va + vb + vc, da = va + ab + ac, db = vb + ab + bc, dc = vc + ac + bc;
+        unsigned m = (dv + da + db + dc) / 2;
+        if (m == 6) gdv[14]++;
+        else if (m == 5) gdv[dv == 3 ? 13 : 12]++;
+        else if (m == 4 && dv == 2 && da == 2 && db == 2 && dc == 2) gdv[8]++;
+        else if (m == 4 && (dv == 3 || da == 3 || db == 3 || dc == 3))
+          gdv[dv == 3 ? 11 : dv == 1 ? 9 : 10]++;
+        else if (m == 3 && (dv == 3 || da == 3 || db == 3 || dc == 3))
+          gdv[dv == 3 ? 7 : 6]++;
+        else if (m == 3 && dv <= 2 && da <= 2 && db <= 2 && dc <= 2)
+          gdv[dv == 2 ? 5 : 4]++;
       }
-  for (unsigned u = 0; u < g->size; u++)
-    if (u != v && adjacent[u][v])
-      gdv[0]++;
-  for (unsigned u = 0; u < g->size; u++)
-    if (u != v)
-      for (unsigned w = u + 1; w < g->size; w++)
-        if (w != v) {
-          int edge_count = adjacent[u][v] + adjacent[v][w] + adjacent[u][w];
-          if (edge_count == 2) {
-            if (adjacent[u][v] && adjacent[v][w]) {
-              gdv[2]++;
-            } else {
-              gdv[1]++;
-            }
-          } else if (edge_count == 3) {
-            gdv[3]++;
-          }
-        }
+    }
+  }
   return gdv;
 }
 
