@@ -291,7 +291,7 @@ unsigned calculate_vertex_connectivity(const Graph *g);
 unsigned calculate_edge_connectivity(const Graph *g);
 unsigned count_automorphisms(const Graph *g);
 unsigned calculate_vertex_frustration_number(const Graph *g);
-unsigned calculateEdgeFrustrationNumber(const Graph *g);
+unsigned calculate_edge_frustration_number(const Graph *g);
 unsigned calculate_independence_number(const Graph *g);
 unsigned calculate_dominating_number(const Graph *g);
 unsigned calculate_vertex_cover_number(const Graph *g);
@@ -352,9 +352,9 @@ unsigned *find_optimal_edge_coloring(const Graph *g);
 unsigned *getStronglyConnectedComponents(const Graph *g);
 unsigned *get_topological_sort(const Graph *g);
 unsigned *findMaximumBipartiteMatching(const Graph *g);
-unsigned *findMaximumUnweightedMatching(const Graph *g);
-unsigned *findMaximumWeightedMatching(const Graph *g);
-unsigned *findMinimumEdgeCover(const Graph *g);
+unsigned *find_maximum_unweighted_matching(const Graph *g);
+unsigned *find_maximum_weighted_matching(const Graph *g);
+unsigned *find_minimum_edge_cover(const Graph *g);
 unsigned *findApproximatedMinimumEdgeCover(const Graph *g);
 unsigned *calculateCoreDecomposition(const Graph *g);
 unsigned *findCommunities(const Graph *g);
@@ -364,8 +364,8 @@ unsigned *calculate_clique_peeling(const Graph *g);
 unsigned *calculate_unweighted_eccentricity_distribution(const Graph *g);
 unsigned *find_k_cores_distribution(const Graph *g);
 unsigned *calculateUnweightedDistances(const Graph *g, unsigned v);
-unsigned *getPreOrderSort(const Graph *g, unsigned v);
-unsigned *getPostOrderSort(const Graph *g, unsigned v);
+unsigned *get_pre_order_sort(const Graph *g, unsigned v);
+unsigned *get_post_order_sort(const Graph *g, unsigned v);
 unsigned *getBreadthFirstSort(const Graph *g, unsigned v);
 unsigned *calculate_graphlet_degree_vector(const Graph *g, unsigned v);
 unsigned *findChinesePostmanTour(const Graph *g, unsigned *length);
@@ -4274,32 +4274,21 @@ unsigned calculate_vertex_frustration_number(const Graph *g) {
   return minimum;
 }
 
-static void calculateEdgeFrustrationNumberRecursively(const Graph *g, unsigned v, bool colors[], unsigned current, unsigned *frustration) {
-  if (current >= *frustration) return;
-  if (v >= g->size) {
-    *frustration = current;
-    return;
-  }
-  colors[v] = false;
-  unsigned conflicts_false = 0;
-  for (Edge *e = g->edges[v]; e; e = e->next)
-    if (e->destination < v && colors[e->destination] == false)
-      conflicts_false++;
-  calculateEdgeFrustrationNumberRecursively(g, v + 1, colors, current + conflicts_false, frustration);
-  colors[v] = true;
-  unsigned conflicts_true = 0;
-  for (Edge *e = g->edges[v]; e; e = e->next)
-    if (e->destination < v && colors[e->destination] == true)
-      conflicts_true++;
-  calculateEdgeFrustrationNumberRecursively(g, v + 1, colors, current + conflicts_true, frustration);
-}
-
-unsigned calculateEdgeFrustrationNumber(const Graph *g) {
+unsigned calculate_edge_frustration_number(const Graph *g) {
   if (!g || g->size == 0 || !g->edges) return 0;
-  bool colors[g->size];
-  unsigned frustration = UINT_MAX;
-  calculateEdgeFrustrationNumberRecursively(g, 0, colors, 0, &frustration);
-  return frustration;
+  bool set[g->size] = {};
+  unsigned min_frustrated = UINT_MAX;
+  do {
+    unsigned frustrated = 0;
+    for (unsigned u = 0; u < g->size; u++)
+      for (Edge *e = g->edges[u]; e; e = e->next)
+        if (u <= e->destination && e->destination < g->size) {
+          bool same = (set[u] == set[e->destination]);
+          if ((e->weight < 0 && !same) || (e->weight >= 0 && same)) frustrated++;
+        }
+    if (frustrated < min_frustrated) min_frustrated = frustrated;
+  } while (next_subset(g->size, set));
+  return min_frustrated;
 }
 
 unsigned calculate_independence_number(const Graph *g) {
@@ -5291,119 +5280,120 @@ static bool searchForMaximumBipartiteMatching(const Graph *g, unsigned u, bool *
   return match;
 }
 
-static void searchMaximumUnweightedMatching(const Graph *g, unsigned u, Edge *e, unsigned *c, unsigned cc, unsigned *b, unsigned *bc) {
-  if (!e) {
-    if (u + 1 >= g->size) {
-      if (cc > *bc) {
-        *bc = cc;
-        for (unsigned v = 0; v < g->size; v++) b[v] = c[v];
+[[nodiscard]] unsigned *find_maximum_unweighted_matching(const Graph *g) {
+  if (!g || (g->size > 0 && !g->edges)) return nullptr;
+  unsigned *match = malloc(g->size * sizeof(unsigned));
+  if (!match) return nullptr;
+  for (unsigned i = 0; i < g->size; i++) match[i] = UINT_MAX;
+  unsigned m = 0;
+  for (unsigned u = 0; u < g->size; u++)
+    for (Edge *e = g->edges[u]; e; e = e->next)
+      if (u < e->destination && e->destination < g->size) m++;
+  if (m == 0) return match;
+  unsigned eu[m], ev[m], idx = 0, best_size = 0;
+  for (unsigned u = 0; u < g->size; u++)
+    for (Edge *e = g->edges[u]; e; e = e->next)
+      if (u < e->destination && e->destination < g->size) {
+        eu[idx] = u;
+        ev[idx++] = e->destination;
       }
-      return;
-    }
-    searchMaximumUnweightedMatching(g, u + 1, g->edges[u + 1], c, cc, b, bc);
-    return;
-  }
-  searchMaximumUnweightedMatching(g, u, e->next, c, cc, b, bc);
-  unsigned v = e->destination;
-  if (c[u] == UINT_MAX && c[v] == UINT_MAX && u != v) {
-    c[u] = v;
-    c[v] = u;
-    searchMaximumUnweightedMatching(g, u, e->next, c, cc + 1, b, bc);
-    c[u] = UINT_MAX;
-    c[v] = UINT_MAX;
-  }
-}
-
-[[nodiscard]] unsigned *findMaximumUnweightedMatching(const Graph *g) {
-  if (!is_valid(g) || g->size == 0) return nullptr;
-  unsigned *best = malloc(g->size * sizeof(unsigned));
-  if (!best) return nullptr;
-  unsigned current[g->size];
-  for (unsigned i = 0; i < g->size; i++) best[i] = current[i] = UINT_MAX;
-  unsigned bestCount = 0;
-  searchMaximumUnweightedMatching(g, 0, g->edges[0], current, 0, best, &bestCount);
-  return best;
-}
-
-static void searchMaximumWeightedMatching(const Graph *g, unsigned u, Edge *e, unsigned *c, double cw, unsigned *b, double *bw) {
-  if (!e) {
-    if (u + 1 >= g->size) {
-      if (cw > *bw) {
-        *bw = cw;
-        for (unsigned i = 0; i < g->size; i++) b[i] = c[i];
+  bool set[m] = {};
+  while (next_subset(m, set)) {
+    bool used[g->size] = {}, valid = true;
+    unsigned count = 0;
+    for (unsigned i = 0; i < m && valid; i++)
+      if (set[i]) {
+        if (used[eu[i]] || used[ev[i]]) valid = false;
+        else { used[eu[i]] = used[ev[i]] = true; count++; }
       }
-      return;
+    if (valid && count > best_size) {
+      for (unsigned i = 0; i < g->size; i++) match[i] = UINT_MAX;
+      for (unsigned i = 0; i < m; i++)
+        if (set[i]) { match[eu[i]] = ev[i]; match[ev[i]] = eu[i]; }
+      best_size = count;
     }
-    searchMaximumWeightedMatching(g, u + 1, g->edges[u + 1], c, cw, b, bw);
-    return;
   }
-  searchMaximumWeightedMatching(g, u, e->next, c, cw, b, bw);
-  unsigned v = e->destination;
-  if (c[u] == UINT_MAX && c[v] == UINT_MAX && u != v) {
-    c[u] = v;
-    c[v] = u;
-    searchMaximumWeightedMatching(g, u, e->next, c, cw + e->weight, b, bw);
-    c[u] = UINT_MAX;
-    c[v] = UINT_MAX;
-  }
+  return match;
 }
 
-[[nodiscard]] unsigned *findMaximumWeightedMatching(const Graph *g) {
-  if (!is_valid(g) || g->size == 0) return nullptr;
-  unsigned *best = malloc(g->size * sizeof(unsigned));
-  if (!best) return nullptr;
-  unsigned current[g->size];
-  for (unsigned i = 0; i < g->size; i++) best[i] = current[i] = UINT_MAX;
-  double bestWeight = -INFINITY;
-  searchMaximumWeightedMatching(g, 0, g->edges[0], current, 0, best, &bestWeight);
-  return best;
+[[nodiscard]] unsigned *find_maximum_weighted_matching(const Graph *g) {
+  if (!g || (g->size > 0 && !g->edges)) return nullptr;
+  unsigned *match = malloc(g->size * sizeof(unsigned));
+  if (!match) return nullptr;
+  for (unsigned i = 0; i < g->size; i++) match[i] = UINT_MAX;
+  unsigned m = 0;
+  for (unsigned u = 0; u < g->size; u++)
+    for (Edge *e = g->edges[u]; e; e = e->next)
+      if (u < e->destination && e->destination < g->size) m++;
+  if (m == 0) return match;
+  unsigned eu[m], ev[m], idx = 0;
+  double ew[m], best_weight = 0.0;
+  for (unsigned u = 0; u < g->size; u++)
+    for (Edge *e = g->edges[u]; e; e = e->next)
+      if (u < e->destination && e->destination < g->size) {
+        eu[idx] = u;
+        ev[idx] = e->destination;
+        ew[idx++] = e->weight;
+      }
+  bool set[m] = {};
+  while (next_subset(m, set)) {
+    bool used[g->size] = {}, valid = true;
+    double weight = 0.0;
+    for (unsigned i = 0; i < m && valid; i++)
+      if (set[i]) {
+        if (used[eu[i]] || used[ev[i]]) valid = false;
+        else { used[eu[i]] = used[ev[i]] = true; weight += ew[i]; }
+      }
+    if (valid && weight > best_weight) {
+      for (unsigned i = 0; i < g->size; i++) match[i] = UINT_MAX;
+      for (unsigned i = 0; i < m; i++)
+        if (set[i]) { match[eu[i]] = ev[i]; match[ev[i]] = eu[i]; }
+      best_weight = weight;
+    }
+  }
+  return match;
 }
 
-static void searchForMinimumEdgeCover(
-  const Graph *g, unsigned v, const Edge *e, unsigned *current, unsigned currentCount, unsigned *minimum, unsigned *minimumCount)
-{
-  if (currentCount >= *minimumCount) return;
-  if (!e) {
-    if (v + 1 < g->size) {
-      searchForMinimumEdgeCover(g, v + 1, g->edges[v + 1], current, currentCount, minimum, minimumCount);
-      return;
+[[nodiscard]] unsigned *find_minimum_edge_cover(const Graph *g) {
+  if (!g || (g->size > 0 && !g->edges)) return nullptr;
+  if (g->size == 0) return malloc(sizeof(unsigned));
+  unsigned m = 0;
+  for (unsigned u = 0; u < g->size; u++)
+    for (Edge *e = g->edges[u]; e; e = e->next)
+      if (u <= e->destination && e->destination < g->size) m++;
+  if (m == 0) return nullptr;
+  unsigned eu[m], ev[m], idx = 0, best_size = UINT_MAX;
+  for (unsigned u = 0; u < g->size; u++)
+    for (Edge *e = g->edges[u]; e; e = e->next)
+      if (u <= e->destination && e->destination < g->size) {
+        eu[idx] = u;
+        ev[idx++] = e->destination;
+      }
+  bool set[m] = {}, best_set[m] = {};
+  while (next_subset(m, set)) {
+    bool covered[g->size] = {};
+    unsigned count = 0, cov_count = 0;
+    for (unsigned i = 0; i < m; i++)
+      if (set[i]) {
+        count++;
+        if (!covered[eu[i]]) { covered[eu[i]] = true; cov_count++; }
+        if (!covered[ev[i]]) { covered[ev[i]] = true; cov_count++; }
+      }
+    if (cov_count == g->size && count < best_size) {
+      best_size = count;
+      for (unsigned i = 0; i < m; i++) best_set[i] = set[i];
     }
-    bool covered = true;
-    for (unsigned v = 0; v < g->size; v++)
-      if (current[v] == UINT_MAX)
-        covered = false;
-    if (covered && currentCount < *minimumCount) {
-      for (unsigned v = 0; v < g->size; v++) minimum[v] = current[v];
-      *minimumCount = currentCount;
+  }
+  if (best_size == UINT_MAX) return nullptr;
+  unsigned *cover = malloc(g->size * sizeof(unsigned));
+  if (!cover) return nullptr;
+  for (unsigned i = 0; i < g->size; i++) cover[i] = UINT_MAX;
+  for (unsigned i = 0; i < m; i++)
+    if (best_set[i]) {
+      if (cover[eu[i]] == UINT_MAX) cover[eu[i]] = ev[i];
+      if (cover[ev[i]] == UINT_MAX) cover[ev[i]] = eu[i];
     }
-    return;
-  }
-  searchForMinimumEdgeCover(g, v, e->next, current, currentCount, minimum, minimumCount);
-  if (e->destination < g->size) {
-    unsigned source = current[v];
-    unsigned target = current[e->destination];
-    current[v] = e->destination;
-    current[e->destination] = v;
-    searchForMinimumEdgeCover(g, v, e->next, current, currentCount + 1, minimum, minimumCount);
-    current[v] = source;
-    current[e->destination] = target;
-  }
-}
-
-[[nodiscard]] unsigned *findMinimumEdgeCover(const Graph *g) {
-  if (!g || !g->edges || g->size == 0) return nullptr;
-  unsigned *current = malloc(g->size * sizeof(unsigned));
-  unsigned *minimum = malloc(g->size * sizeof(unsigned));
-  if (!minimum || !current) {
-    free(current);
-    free(minimum);
-    return nullptr;
-  }
-  for (unsigned v = 0; v < g->size; v++) current[v] = minimum[v] = UINT_MAX;
-  unsigned minimumCount = UINT_MAX;
-  searchForMinimumEdgeCover(g, 0, g->edges[0], current, 0, minimum, &minimumCount);
-  free(current);
-  return minimum;
+  return cover;
 }
 
 [[nodiscard]] unsigned *findApproximatedMinimumEdgeCover(const Graph *g) {
@@ -5720,55 +5710,56 @@ static void find_max_clique(
   return distances;
 }
 
-static void getPreOrderSortDfs(const Graph *g, unsigned u, bool *visited, unsigned *order, unsigned *index) {
-  visited[u] = true;
-  order[(*index)++] = u;
-  for (Edge *e = g->edges[u]; e; e = e->next)
-    if (!visited[e->destination])
-      getPreOrderSortDfs(g, e->destination, visited, order, index);
-}
-
-[[nodiscard]] unsigned *getPreOrderSort(const Graph *g, unsigned v) {
-  if (!is_valid(g) || v >= g->size) return nullptr;
-  unsigned *order = malloc(g->size * sizeof(unsigned));
-  bool *visited = calloc(g->size, sizeof(bool));
-  if (!order || !visited) {
-    free(order);
-    free(visited);
-    return nullptr;
+[[nodiscard]] unsigned *get_pre_order_sort(const Graph *g, unsigned v) {
+  if (!g || !g->edges || v >= g->size) return nullptr;
+  unsigned *order = calloc(g->size, sizeof(unsigned));
+  if (!order) return nullptr;
+  bool visited[g->size] = {};
+  unsigned stack[g->size * g->size + 1], top = 0, idx = 0;
+  stack[top++] = v;
+  while (top > 0) {
+    unsigned cur = stack[--top];
+    if (visited[cur]) continue;
+    visited[cur] = true;
+    order[idx++] = cur;
+    unsigned start = top;
+    for (Edge *e = g->edges[cur]; e; e = e->next)
+      if (e->destination < g->size && !visited[e->destination])
+        stack[top++] = e->destination;
+    for (unsigned l = start, r = top - 1; top > start && l < r; l++, r--) {
+      unsigned tmp = stack[l];
+      stack[l] = stack[r];
+      stack[r] = tmp;
+    }
   }
-  unsigned index = 0;
-  getPreOrderSortDfs(g, v, visited, order, &index);
-  for (unsigned u = 0; u < g->size; u++)
-    if (!visited[u])
-      getPreOrderSortDfs(g, u, visited, order, &index);
-  free(visited);
   return order;
 }
 
-static void getPostOrderSortDfs(const Graph *g, unsigned u, bool *visited, unsigned *order, unsigned *index) {
-  visited[u] = true;
-  for (Edge *e = g->edges[u]; e; e = e->next)
-    if (!visited[e->destination])
-      getPostOrderSortDfs(g, e->destination, visited, order, index);
-  order[(*index)++] = u;
-}
-
-[[nodiscard]] unsigned *getPostOrderSort(const Graph *g, unsigned v) {
-  if (!is_valid(g) || v >= g->size) return nullptr;
-  unsigned *order = malloc(g->size * sizeof(unsigned));
-  bool *visited = calloc(g->size, sizeof(bool));
-  if (!order || !visited) {
-    free(order);
-    free(visited);
-    return nullptr;
+[[nodiscard]] unsigned *get_post_order_sort(const Graph *g, unsigned v) {
+  if (!g || !g->edges || v >= g->size) return nullptr;
+  unsigned *order = calloc(g->size, sizeof(unsigned));
+  if (!order) return nullptr;
+  bool visited[g->size] = {}, done[g->size] = {};
+  unsigned stack[g->size * g->size + g->size + 1], top = 0, idx = 0;
+  stack[top++] = v;
+  while (top > 0) {
+    unsigned cur = stack[--top];
+    if (visited[cur]) {
+      if (!done[cur]) { done[cur] = true; order[idx++] = cur; }
+      continue;
+    }
+    visited[cur] = true;
+    stack[top++] = cur;
+    unsigned start = top;
+    for (Edge *e = g->edges[cur]; e; e = e->next)
+      if (e->destination < g->size && !visited[e->destination])
+        stack[top++] = e->destination;
+    for (unsigned l = start, r = top - 1; top > start && l < r; l++, r--) {
+      unsigned tmp = stack[l];
+      stack[l] = stack[r];
+      stack[r] = tmp;
+    }
   }
-  unsigned index = 0;
-  getPostOrderSortDfs(g, v, visited, order, &index);
-  for (unsigned u = 0; u < g->size; u++)
-    if (!visited[u])
-      getPostOrderSortDfs(g, u, visited, order, &index);
-  free(visited);
   return order;
 }
 
@@ -7438,32 +7429,28 @@ double calculatePathWeight(const Graph *g, const unsigned *path, unsigned length
   return spectrum;
 }
 
-static void find_minimum_fractional_vertex_cover_recursive(
-  const Graph *g, unsigned u, double *current, double sum, double *best, double *limit)
-{
-  if (sum >= *limit) return;
-  if (u >= g->size) {
-    if (is_fractional_vertex_cover(g, current)) {
-      *limit = sum;
-      for (unsigned v = 0; v < g->size; v++) best[v] = current[v];
-    }
-    return;
-  }
-  double choices[] = {0.0, 0.5, 1.0};
-  for (int v = 0; v < 3; v++) {
-    current[u] = choices[v];
-    find_minimum_fractional_vertex_cover_recursive(g, u + 1, current, sum + choices[v], best, limit);
-  }
-}
-
 [[nodiscard]] double *find_minimum_fractional_vertex_cover_by_backtracking(const Graph *g) {
-  if (!g || g->size == 0) return nullptr;
-  double *result = calloc(g->size, sizeof(double));
-  if (!result) return nullptr;
-  double local[g->size];
-  double bound = g->size + 1;
-  find_minimum_fractional_vertex_cover_recursive(g, 0, local, 0, result, &bound);
-  return result;
+  if (!g || (g->size > 0 && !g->edges)) return nullptr;
+  double *best = calloc(g->size, sizeof(double));
+  if (!best) return nullptr;
+  if (g->size == 0) return best;
+  unsigned digits[g->size] = {};
+  double cur[g->size], best_sum = INFINITY, vals[3] = {0.0, 0.5, 1.0};
+  while (true) {
+    double sum = 0;
+    for (unsigned i = 0; i < g->size; i++) {
+      cur[i] = vals[digits[i]];
+      sum += cur[i];
+    }
+    if (sum < best_sum && is_fractional_vertex_cover(g, cur)) {
+      best_sum = sum;
+      for (unsigned i = 0; i < g->size; i++) best[i] = cur[i];
+    }
+    unsigned pos = 0;
+    while (pos < g->size && ++digits[pos] == 3) digits[pos++] = 0;
+    if (pos == g->size) break;
+  }
+  return best;
 }
 
 [[nodiscard]] double *find_minimum_fractional_vertex_cover_by_bipartite_matching(const Graph *g) {
