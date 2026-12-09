@@ -57,7 +57,7 @@ bool has_parallel_edges(const Graph *g);
 bool is_directed_forest(const Graph *g);
 bool is_undirected_forest(const Graph *g);
 bool is_directed_tree(const Graph *g);
-bool isUndirectedTree(const Graph *g);
+bool is_undirected_tree(const Graph *g);
 bool is_directed_path_graph(const Graph *g);
 bool is_undirected_path_graph(const Graph *g);
 bool isCycleGraph(const Graph *g);
@@ -143,8 +143,9 @@ bool isDirectedCircuit(const Graph *g, const unsigned *sequence, unsigned length
 bool isUndirectedCircuit(const Graph *g, const unsigned *sequence, unsigned length);
 bool is_fractional_vertex_cover(const Graph *g, double *cover);
 bool isSubGraph(const Graph *g1, const Graph *g2);
-bool isSpanningDirectedTree(const Graph *g1, const Graph *g2);
-bool is_spanning_undirected_tree(const Graph *g1, const Graph *g2);
+bool is_spanning_subgraph(const Graph *subgraph, const Graph *g);
+bool is_spanning_directed_tree(const Graph *tree, const Graph *g2);
+bool is_spanning_undirected_tree(const Graph *tree, const Graph *g);
 bool is_isomorphic(const Graph *g1, const Graph *g2);
 bool is_isomorphism(const Graph *g1, const Graph *g2, const unsigned *mapping);
 
@@ -509,7 +510,7 @@ bool next_permutation(unsigned n, unsigned *p) {
 
 
 
-// To be deleted
+// Delete me
 void copy_unsigned_array(unsigned n, unsigned *destination, const unsigned *source) {
   if (!destination || !source) return;
   for (unsigned i = 0; i < n; i++) destination[i] = source[i];
@@ -827,39 +828,12 @@ bool is_undirected_forest(const Graph *g) {
   return isUndirected(g) && !hasUndirectedCycle(g);
 }
 
-static void is_directed_tree_helper(const Graph *graph, unsigned vertex, bool *visited) {
-  visited[vertex] = true;
-  for (Edge *edge = graph->edges[vertex]; edge; edge = edge->next)
-    if (!visited[edge->destination])
-      is_directed_tree_helper(graph, edge->destination, visited);
+bool is_directed_tree(const Graph *g) {
+  return is_valid(g) && g->size > 0 && count_directed_edges(g) == g->size - 1 && can_reach_all(g, find_source(g));
 }
 
-bool is_directed_tree(const Graph *graph) {
-  if (!graph || graph->size == 0 || !graph->edges) return false;
-  unsigned degrees[graph->size] = {};
-  unsigned total = 0, root = 0, count = 0;
-  for (unsigned vertex = 0; vertex < graph->size; vertex++)
-    for (Edge *edge = graph->edges[vertex]; edge; edge = edge->next) {
-      if (edge->destination >= graph->size) return false;
-      degrees[edge->destination]++;
-      total++;
-    }
-  if (total != graph->size - 1) return false;
-  for (unsigned vertex = 0; vertex < graph->size; vertex++)
-    if (degrees[vertex] == 0) {
-      root = vertex;
-      count++;
-    }
-  if (count != 1) return false;
-  bool visited[graph->size] = {};
-  is_directed_tree_helper(graph, root, visited);
-  for (unsigned vertex = 0; vertex < graph->size; vertex++)
-    if (!visited[vertex]) return false;
-  return true;
-}
-
-bool isUndirectedTree(const Graph *g) {
-  return isUndirected(g) && !hasUndirectedCycle(g) && is_weakly_connected(g);
+bool is_undirected_tree(const Graph *g) {
+  return is_valid(g) && g->size > 0 && isUndirected(g) && !hasUndirectedCycle(g) && is_weakly_connected(g);
 }
 
 bool is_directed_path_graph(const Graph *g) {
@@ -1619,23 +1593,12 @@ bool is_total_dominating_set(const Graph *g, const bool *set) {
   return true;
 }
 
-static void is_connected_subset_dfs(const Graph *g, const bool *set, unsigned v, bool visited[g->size], unsigned *count) {
-  visited[v] = true;
-  (*count)++;
-  for (Edge *e = g->edges[v]; e; e = e->next)
-    if (e->destination < g->size && set[e->destination] && !visited[e->destination])
-      is_connected_subset_dfs(g, set, e->destination, visited, count);
-}
-
+// Delete me
 bool is_connected_subset(const Graph *g, const bool *set) {
-  if (!g || (g->size > 0 && (!g->edges || !set))) return false;
-  unsigned subset_size = get_subset_size(g, set);
-  if (subset_size == 0) return true;
-  unsigned start = get_first_vertex_in_subset(g, set);
-  bool visited[g->size] = {};
-  unsigned count = 0;
-  is_connected_subset_dfs(g, set, start, visited, &count);
-  return count == subset_size;
+  Graph *sub = create_induced_subgraph(g, set);
+  bool connected = sub && is_weakly_connected(sub);
+  destroy_graph(sub);
+  return connected;
 }
 
 static bool is_subgraph_cyclic_recursive(const Graph *g, const bool *set, unsigned v, char *state) {
@@ -1946,46 +1909,22 @@ bool isSubGraph(const Graph *g1, const Graph *g2) {
   return true;
 }
 
-bool isSpanningDirectedTree(const Graph *g1, const Graph *g2) {
-  return g1 && g2 && g1->size == g2->size && g1->size > 0 && count_directed_edges(g1) == g1->size - 1 &&
-    is_weakly_connected(g1) && isSubGraph(g1, g2);
-}
-
-static bool is_spanning_undirected_tree_check(const Graph *g, unsigned u, unsigned parent, bool *visited, unsigned *count) {
-  visited[u] = true;
-  (*count)++;
-  for (Edge *e = g->edges[u]; e; e = e->next) {
-    unsigned v = e->destination;
-    if (!visited[v]) {
-      if (!is_spanning_undirected_tree_check(g, v, u, visited, count)) return false;
-    } else if (v != parent) {
-      return false;
-    }
-  }
+bool is_spanning_subgraph(const Graph *subgraph, const Graph *g) {
+  if (!is_valid(subgraph) || !is_valid(g) || subgraph->size != g->size) return false;
+  for (unsigned u = 0; u < subgraph->size; u++)
+    for (unsigned v = 0; v < subgraph->size; v++)
+      if (count_matching_edges(subgraph, u, v) > count_matching_edges(g, u, v))
+        return false;
   return true;
 }
 
-bool is_spanning_undirected_tree(const Graph *g1, const Graph *g2) {
-  if (!g1 || !g2 || !g1->edges || !g2->edges || g1->size != g2->size) return false;
-  unsigned vertices = g1->size;
-  if (vertices == 0) return false;
-  unsigned edges = 0;
-  for (unsigned u = 0; u < vertices; u++)
-    for (Edge *e = g1->edges[u]; e; e = e->next) {
-      unsigned v = e->destination;
-      if (v >= vertices) return false;
-      if (!has_directed_edge(g2, u, v)) return false;
-      if (!has_directed_edge(g1, v, u)) return false;
-      edges++;
-    }
-  if (edges != 2 * (vertices - 1)) return false;
-  bool *visited = calloc(vertices, sizeof(bool));
-  if (!visited) return false;
-  unsigned count = 0;
-  bool is_tree = is_spanning_undirected_tree_check(g1, 0, vertices, visited, &count);
-  bool result = is_tree && count == vertices;
-  free(visited);
-  return result;
+bool is_spanning_directed_tree(const Graph *tree, const Graph *g) {
+  return tree && g && tree->size == g->size && tree->size > 0 && count_directed_edges(tree) == tree->size - 1 &&
+    is_weakly_connected(tree) && isSubGraph(tree, g);
+}
+
+bool is_spanning_undirected_tree(const Graph *tree, const Graph *g) {
+  return is_undirected_tree(tree) && is_spanning_subgraph(g, tree);
 }
 
 bool is_isomorphic(const Graph *g1, const Graph *g2) {
@@ -3980,45 +3919,51 @@ unsigned countStronglyConnectedComponents(const Graph *g) {
   return count;
 }
 
-static void count_components_recursive(const Graph *graph, unsigned vertex, bool *visited) {
-  visited[vertex] = true;
-  for (Edge *edge = graph->edges[vertex]; edge; edge = edge->next)
-    if (edge->destination < graph->size && !visited[edge->destination])
-      count_components_recursive(graph, edge->destination, visited);
-}
-
-unsigned count_components(const Graph *graph) {
-  if (!graph || graph->size == 0 || !graph->edges) return 0;
-  bool visited[graph->size] = {};
-  unsigned components = 0;
-  for (unsigned vertex = 0; vertex < graph->size; vertex++)
-    if (!visited[vertex]) {
-      count_components_recursive(graph, vertex, visited);
-      components++;
+unsigned count_components(const Graph *g) {
+  if (!g || g->size == 0 || !g->edges) return 0;
+  Graph *ug = createUndirected(g);
+  if (!ug) return 0;
+  bool visited[g->size] = {};
+  unsigned count = 0;
+  for (unsigned v = 0; v < g->size; v++)
+    if (!visited[v]) {
+      bool *component = getVerticesReachableFrom(ug, v);
+      if (!component) {
+        destroy_graph(ug);
+        return 0;
+      }
+      for (unsigned u = 0; u < g->size; u++) visited[u] |= component[u];
+      free(component);
+      count++;
     }
-  return components;
+  destroy_graph(ug);
+  return count;
 }
 
-static void calculate_maximum_component_size_recursive(const Graph *graph, unsigned vertex, bool *visited, unsigned *count)
-{
-  visited[vertex] = true;
-  (*count)++;
-  for (Edge *edge = graph->edges[vertex]; edge; edge = edge->next)
-    if (edge->destination < graph->size && !visited[edge->destination])
-      calculate_maximum_component_size_recursive(graph, edge->destination, visited, count);
-}
-
-unsigned calculate_maximum_component_size(const Graph *graph) {
-  if (!graph || graph->size == 0 || !graph->edges) return 0;
-  bool visited[graph->size] = {};
-  unsigned maximum = 0;
-  for (unsigned vertex = 0; vertex < graph->size; vertex++)
-    if (!visited[vertex]) {
-      unsigned count = 0;
-      calculate_maximum_component_size_recursive(graph, vertex, visited, &count);
-      if (count > maximum) maximum = count;
+unsigned calculate_maximum_component_size(const Graph *g) {
+  if (!g || g->size == 0 || !g->edges) return 0;
+  Graph *ug = createUndirected(g);
+  if (!ug) return 0;
+  bool visited[g->size] = {};
+  unsigned max_size = 0;
+  for (unsigned v = 0; v < g->size; v++)
+    if (!visited[v]) {
+      bool *component = getVerticesReachableFrom(ug, v);
+      if (!component) {
+        destroy_graph(ug);
+        return 0;
+      }
+      unsigned size = 0;
+      for (unsigned u = 0; u < g->size; u++)
+        if (component[u]) {
+          visited[u] = true;
+          size++;
+        }
+      free(component);
+      if (size > max_size) max_size = size;
     }
-  return maximum;
+  destroy_graph(ug);
+  return max_size;
 }
 
 unsigned getFirstActiveVertex(const Graph *g) {
@@ -5091,45 +5036,24 @@ unsigned calculate_cut_size(const Graph *g, const bool *set) {
   return n;
 }
 
-static void count_subgraph_components_recursive(const Graph *g, const bool *set, unsigned v, bool *visited) {
-  visited[v] = true;
-  for (Edge *edge = g->edges[v]; edge; edge = edge->next)
-    if (edge->destination < g->size && set[edge->destination] && !visited[edge->destination])
-      count_subgraph_components_recursive(g, set, edge->destination, visited);
-}
-
+// Delete me
 unsigned count_subgraph_components(const Graph *g, const bool *set) {
   if (!g || g->size == 0 || !g->edges || !set) return 0;
-  bool visited[g->size] = {};
-  unsigned components = 0;
-  for (unsigned v = 0; v < g->size; v++)
-    if (set[v] && !visited[v]) {
-      count_subgraph_components_recursive(g, set, v, visited);
-      components++;
-    }
-  return components;
-}
-
-static unsigned calculate_subgraph_maximum_component_size_recursive(const Graph *graph, const bool *set, unsigned v, bool *visited)
-{
-  visited[v] = true;
-  unsigned count = 1;
-  for (Edge *edge = graph->edges[v]; edge; edge = edge->next)
-    if (edge->destination < graph->size && set[edge->destination] && !visited[edge->destination])
-      count += calculate_subgraph_maximum_component_size_recursive(graph, set, edge->destination, visited);
+  Graph *sub = create_induced_subgraph(g, set);
+  if (!sub) return 0;
+  unsigned count = count_components(sub);
+  destroy_graph(sub);
   return count;
 }
 
-unsigned calculate_subgraph_maximum_component_size(const Graph *graph, const bool *set) {
-  if (!graph || graph->size == 0 || !graph->edges || !set) return 0;
-  bool visited[graph->size] = {};
-  unsigned maximum = 0;
-  for (unsigned v = 0; v < graph->size; v++)
-    if (set[v] && !visited[v]) {
-      unsigned count = calculate_subgraph_maximum_component_size_recursive(graph, set, v, visited);
-      if (count > maximum) maximum = count;
-    }
-  return maximum;
+// Delete me
+unsigned calculate_subgraph_maximum_component_size(const Graph *g, const bool *set) {
+  if (!g || g->size == 0 || !g->edges || !set) return 0;
+  Graph *sub = create_induced_subgraph(g, set);
+  if (!sub) return 0;
+  unsigned max_size = calculate_maximum_component_size(sub);
+  destroy_graph(sub);
+  return max_size;
 }
 
 unsigned calculateBandwidth(const Graph *g, const unsigned *ordering) {
@@ -7149,6 +7073,7 @@ double calculateNormalizedCut(const Graph *g, const bool *set) {
   return term_a + term_b;
 }
 
+// Delete me
 double calculate_subgraph_efficiency(const Graph *g, const bool *set) {
   Graph *sub = create_induced_subgraph(g, set);
   if (!sub) return 0;
