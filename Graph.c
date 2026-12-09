@@ -71,7 +71,7 @@ bool hasDirectedCycle(const Graph *g);
 bool hasUndirectedCycle(const Graph *g);
 bool hasNegativeCycle(const Graph *g);
 bool is_self_complementary(const Graph *g);
-bool isChordal(const Graph *g);
+bool is_chordal(const Graph *g);
 bool is_perfect(const Graph *g);
 bool isPlanar(const Graph *g);
 bool isOuterplanar(const Graph *g);
@@ -99,7 +99,7 @@ bool isDirectedLeaf(const Graph *g, unsigned v);
 bool is_undirected_leaf(const Graph *g, unsigned v);
 bool can_reach_all(const Graph *g, unsigned v);
 bool isArticulationVertex(const Graph *g, unsigned v);
-bool isSimplicial(const Graph *g, unsigned v);
+bool is_simplicial(const Graph *g, unsigned v);
 bool has_directed_edge(const Graph *g, unsigned u, unsigned v);
 bool has_undirected_edge(const Graph *g, unsigned u, unsigned v);
 bool has_path(const Graph *g, unsigned u, unsigned v);
@@ -454,8 +454,8 @@ double *calculateWeightedDistances(const Graph *g, unsigned v);
 double (*calculateGraphLayout(const Graph *g, unsigned iterations))[2];
 
 double **calculate_all_pairs_weighted_distances(const Graph *g);
-double **calculateJaccardCoefficientMatrix(const Graph *g);
-double **calculateAdamicAdarIndex(const Graph *g);
+double **calculate_jaccard_coefficient_matrix(const Graph *g);
+double **calculate_adamic_adar_index(const Graph *g);
 double **calculate_preferential_attachment(const Graph *g);
 double **calculate_ollivier_ricci_curvature(const Graph *g);
 double **calculate_forman_ricci_curvature(const Graph *g);
@@ -1073,28 +1073,20 @@ bool is_self_complementary(const Graph *g) {
   return result;
 }
 
-bool isChordal(const Graph *g) {
+bool is_chordal(const Graph *g) {
   if (!g) return false;
-  bool removed[g->size] = {};
-  for (unsigned step = 0; step < g->size; step++) {
-    unsigned simplicial = UINT_MAX;
-    for (unsigned u = 0; u < g->size && simplicial == UINT_MAX; u++) {
-      if (removed[u]) continue;
-      bool connected = true;
-      for (Edge *e1 = g->edges[u]; e1 && connected; e1 = e1->next) {
-        unsigned v = e1->destination;
-        if (u == v || removed[v]) continue;
-        for (Edge *e2 = e1->next; e2 && connected; e2 = e2->next) {
-          unsigned w = e2->destination;
-          if (u == w || v == w || removed[w]) continue;
-          if (!has_directed_edge(g, v, w) && !has_directed_edge(g, w, v)) connected = false;
-        }
-      }
-      if (connected) simplicial = u;
+  Graph *copy = copy_graph(g);
+  if (!copy) return false;
+  while (copy->size > 0) {
+    unsigned v = 0;
+    while (v < copy->size && !is_simplicial(copy, v)) v++;
+    if (v == copy->size) {
+      destroy_graph(copy);
+      return false;
     }
-    if (simplicial == UINT_MAX) return false;
-    removed[simplicial] = true;
+    deleteVertex(copy, v);
   }
+  destroy_graph(copy);
   return true;
 }
 
@@ -1491,14 +1483,14 @@ bool isArticulationVertex(const Graph *g, unsigned v) {
   return n > count_components(g);
 }
 
-bool isSimplicial(const Graph *g, unsigned v) {
+bool is_simplicial(const Graph *g, unsigned v) {
   if (!g || !g->edges || v >= g->size) return false;
-  for (Edge *e1 = g->edges[v]; e1; e1 = e1->next)
-    for (Edge *e2 = e1->next; e2; e2 = e2->next) {
-      unsigned v2 = e1->destination, v3 = e2->destination;
-      if (v != v2 && v != v3 && v2 != v3 && !has_directed_edge(g, v2, v3) && !has_directed_edge(g, v3, v2)) return false;
-    }
-  return true;
+  bool *neighbors = getOutNeighbors(g, v);
+  if (!neighbors) return false;
+  neighbors[v] = false;
+  bool simplicial = is_clique(g, neighbors);
+  free(neighbors);
+  return simplicial;
 }
 
 bool has_directed_edge(const Graph *g, unsigned u, unsigned v) {
@@ -1580,16 +1572,10 @@ bool is_clique(const Graph *g, const bool *set) {
 bool is_maximal_clique(const Graph *g, const bool *set) {
   if (!g) return false;
   if (g->size == 0) return true;
-  if (!set) return false;
   if (!is_clique(g, set)) return false;
-  bool copy[g->size];
-  for (unsigned v = 0; v < g->size; v++) copy[v] = set[v];
   for (unsigned v = 0; v < g->size; v++)
-    if (!copy[v]) {
-      copy[v] = true;
-      if (is_clique(g, copy)) return false;
-      copy[v] = false;
-    }
+    if (!set[v] && is_clique_extension(g, set, v))
+      return false;
   return true;
 }
 
@@ -1700,7 +1686,7 @@ bool is_roman_dominating_set(const Graph *g, const char *set) {
 bool is_clique_extension(const Graph *g, const bool *set, unsigned v) {
   if (!g || !g->edges || !set || v >= g->size) return false;
   for (unsigned u = 0; u < g->size; u++)
-    if (set[u] && (!has_directed_edge(g, u, v) || !has_directed_edge(g, v, u)))
+    if (set[u] && !has_undirected_edge(g, u, v))
       return false;
   return true;
 }
@@ -7856,120 +7842,56 @@ static void find_minimum_fractional_vertex_cover_recursive(
 
 [[nodiscard]] double **calculate_all_pairs_weighted_distances(const Graph *g) {
   if (!g || g->size == 0 || !g->edges) return nullptr;
-  const unsigned n = g->size;
-  double **distance = malloc(n * sizeof(double *));
-  if (!distance) return nullptr;
-  for (unsigned u = 0; u < n; u++) {
-    distance[u] = malloc(n * sizeof(double));
-    if (!distance[u]) {
-      for (unsigned v = 0; v < u; v++) free(distance[v]);
-      free(distance);
+  double **distances = malloc(g->size * sizeof(double *));
+  if (!distances) return nullptr;
+  for (unsigned v = 0; v < g->size; v++) {
+    distances[v] = calculateBellmanFord(g, v);
+    if (!distances[v]) {
+      freeMatrix(distances, v);
       return nullptr;
     }
   }
-  for (unsigned u = 0; u < n; u++)
-    for (unsigned v = 0; v < n; v++)
-      distance[u][v] = u == v ? 0 : INFINITY;
-  for (unsigned v = 0; v < n; v++)
-    for (Edge *e = g->edges[v]; e; e = e->next)
-      if (e->destination < n && e->weight < distance[v][e->destination])
-        distance[v][e->destination] = e->weight;
-  for (unsigned w = 0; w < n; w++)
-    for (unsigned u = 0; u < n; u++)
-      if (distance[u][w] != INFINITY)
-        for (unsigned v = 0; v < n; v++)
-          if (distance[w][v] != INFINITY && distance[u][w] + distance[w][v] < distance[u][v])
-            distance[u][v] = distance[u][w] + distance[w][v];
-  for (unsigned w = 0; w < n; w++)
-    if (distance[w][w] < 0)
-      for (unsigned u = 0; u < n; u++)
-        for (unsigned v = 0; v < n; v++)
-          if (distance[u][w] != INFINITY && distance[w][v] != INFINITY)
-            distance[u][v] = -INFINITY;
-  return distance;
+  return distances;
 }
 
-[[nodiscard]] double **calculateJaccardCoefficientMatrix(const Graph *g) {
+[[nodiscard]] double **calculate_jaccard_coefficient_matrix(const Graph *g) {
   if (!g || g->size == 0 || !g->edges) return nullptr;
-  double **matrix = malloc(g->size * sizeof(double *));
+  double **matrix = allocate_zero_matrix(g->size, g->size);
   if (!matrix) return nullptr;
-  for (unsigned u = 0; u < g->size; u++) {
-    matrix[u] = malloc(g->size * sizeof(double));
-    if (!matrix[u]) {
-      for (unsigned v = 0; v < u; v++) free(matrix[v]);
-      free(matrix);
-      return nullptr;
-    }
-  }
-  bool adjacent[g->size][g->size] = {};
-  for (unsigned v = 0; v < g->size; v++)
-    for (Edge *e = g->edges[v]; e; e = e->next)
-      if (e->destination < g->size)
-        adjacent[v][e->destination] = true;
   for (unsigned u = 0; u < g->size; u++)
     for (unsigned v = 0; v < g->size; v++) {
       unsigned intersection_count = 0, union_count = 0;
       for (unsigned w = 0; w < g->size; w++) {
-        if (adjacent[u][w] && adjacent[v][w]) intersection_count++;
-        if (adjacent[u][w] || adjacent[v][w]) union_count++;
+        bool has_u = has_directed_edge(g, u, w);
+        bool has_v = has_directed_edge(g, v, w);
+        if (has_u && has_v) intersection_count++;
+        if (has_u || has_v) union_count++;
       }
-      if (union_count == 0)
-        matrix[u][v] = 1;
-      else
-        matrix[u][v] = (double)intersection_count / union_count;
+      matrix[u][v] = union_count == 0 ? 1 : (double)intersection_count / union_count;
     }
   return matrix;
 }
 
-[[nodiscard]] double **calculateAdamicAdarIndex(const Graph *g) {
+[[nodiscard]] double **calculate_adamic_adar_index(const Graph *g) {
   if (!g || g->size == 0 || !g->edges) return nullptr;
-  double **scores = malloc(g->size * sizeof(double *));
+  double **scores = allocate_zero_matrix(g->size, g->size);
   if (!scores) return nullptr;
-  for (unsigned u = 0; u < g->size; u++) {
-    scores[u] = calloc(g->size, sizeof(double));
-    if (!scores[u]) {
-      for (unsigned v = 0; v < u; v++) free(scores[v]);
-      free(scores);
-      return nullptr;
-    }
-  }
-  unsigned degrees[g->size] = {};
-  for (unsigned v = 0; v < g->size; v++)
-    for (Edge *e = g->edges[v]; e; e = e->next)
-      degrees[v]++;
-  bool adjacent[g->size][g->size] = {};
-  for (unsigned v = 0; v < g->size; v++)
-    for (Edge *e = g->edges[v]; e; e = e->next)
-      if (e->destination < g->size)
-        adjacent[v][e->destination] = true;
   for (unsigned u = 0; u < g->size; u++)
     for (unsigned v = 0; v < g->size; v++)
       if (u != v)
         for (unsigned w = 0; w < g->size; w++)
-          if (adjacent[u][w] && adjacent[v][w] && degrees[w] > 1)
-            scores[u][v] += 1 / log(degrees[w]);
+          if (has_directed_edge(g, u, w) && has_directed_edge(g, v, w) && get_out_degree(g, w) > 1)
+            scores[u][v] += 1 / log(get_out_degree(g, w));
   return scores;
 }
 
 [[nodiscard]] double **calculate_preferential_attachment(const Graph *g) {
   if (!g || g->size == 0 || !g->edges) return nullptr;
-  double **matrix = malloc(g->size * sizeof(double *));
+  double **matrix = allocate_zero_matrix(g->size, g->size);
   if (!matrix) return nullptr;
-  for (unsigned u = 0; u < g->size; u++) {
-    matrix[u] = malloc(g->size * sizeof(double));
-    if (!matrix[u]) {
-      for (unsigned v = 0; v < u; v++) free(matrix[v]);
-      free(matrix);
-      return nullptr;
-    }
-  }
-  unsigned degrees[g->size] = {};
-  for (unsigned v = 0; v < g->size; v++)
-    for (Edge *e = g->edges[v]; e; e = e->next)
-      degrees[v]++;
   for (unsigned u = 0; u < g->size; u++)
     for (unsigned v = 0; v < g->size; v++)
-      matrix[u][v] = (double)degrees[u] * degrees[v];
+      matrix[u][v] = (double)get_out_degree(g, u) * get_out_degree(g, v);
   return matrix;
 }
 
@@ -8115,61 +8037,33 @@ static void find_minimum_fractional_vertex_cover_recursive(
   return sim;
 }
 
-static void solve(unsigned n, double A[n][n], double b[n], double x[n]) {
-  for (unsigned i = 0; i < n; i++)
-    for (unsigned r = i + 1; r < n; r++) {
-      double f = A[r][i] / A[i][i];
-      for (unsigned c = i; c < n; c++) A[r][c] -= f * A[i][c];
-      b[r] -= f * b[i];
-    }
-  for (int i = (int)n - 1; i >= 0; i--) {
-    double sum = b[i];
-    for (unsigned c = i + 1; c < n; c++) sum -= A[i][c] * x[c];
-    x[i] = sum / A[i][i];
-  }
-}
-
 [[nodiscard]] double **calculate_lewis_weights(const Graph *g) {
-  if (!g) return nullptr;
+  if (!g || (g->size > 0 && !g->edges)) return nullptr;
   unsigned n = g->size;
-  if (n > 0 && !g->edges) return nullptr;
-  double **w = malloc(n * sizeof(double *));
-  for (unsigned u = 0; u < n; u++) {
-    w[u] = calloc(n, sizeof(double));
+  double **w = allocate_zero_matrix(n, n);
+  if (!w) return nullptr;
+  for (unsigned u = 0; u < n; u++)
     for (Edge *e = g->edges[u]; e; e = e->next)
       if (e->destination < n)
         w[u][e->destination] = 1;
-  }
   for (unsigned iter = 0; iter < 100; iter++) {
-    double L[n][n] = {};
-    for (unsigned u = 0; u < n; u++) L[u][u] = 1e-12;
+    Graph *cur = create_graph(n);
     for (unsigned u = 0; u < n; u++)
-      for (Edge *e = g->edges[u]; e; e = e->next) {
-        unsigned v = e->destination;
-        if (u < v && e->weight > 0) {
-          double c = (e->weight * e->weight) / w[u][v];
-          L[u][u] += c;
-          L[v][v] += c;
-          L[u][v] -= c;
-          L[v][u] -= c;
-        }
-      }
+      for (Edge *e = g->edges[u]; e; e = e->next)
+        if (u < e->destination && e->destination < n && e->weight > 0)
+          add_weighted_undirected_edge(cur, u, e->destination, e->weight * e->weight / w[u][e->destination]);
+    double r_tot = calculateEffectiveGraphResistance(cur);
     for (unsigned u = 0; u < n; u++)
-      for (Edge *e = g->edges[u]; e; e = e->next) {
-        unsigned v = e->destination;
-        if (u < v && e->weight > 0) {
-          double A[n][n], b[n] = {}, x[n] = {};
-          for (unsigned r = 0; r < n; r++)
-            for (unsigned c = 0; c < n; c++)
-              A[r][c] = L[r][c];
-          b[u] = 1;
-          b[v] = -1;
-          solve(n, A, b, x);
-          double r_eff = fmax(0.0, x[u] - x[v]);
-          w[u][v] = w[v][u] = e->weight * sqrt(r_eff);
+      for (Edge *e = g->edges[u]; e; e = e->next)
+        if (u < e->destination && e->destination < n && e->weight > 0) {
+          Graph *merged = copy_graph(cur);
+          contract_vertices(merged, u, e->destination);
+          double r_eff = fmax(0, (r_tot - calculateEffectiveGraphResistance(merged)) / n);
+          destroy_graph(merged);
+          w[u][e->destination] = w[e->destination][u] = e->weight * sqrt(r_eff);
         }
-      }
-    }
+    destroy_graph(cur);
+  }
   return w;
 }
 
