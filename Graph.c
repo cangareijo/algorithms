@@ -211,7 +211,7 @@ Graph *find_undirected_unweighted_feedback_edge_set(const Graph *g);
 Graph *createCactusGraph(const Graph *g);
 Graph *createDualGraph(const Graph *g);
 Graph *createBipartiteDoubleCover(const Graph *g);
-Graph *createStronglyConnectedComponentsQuotient(const Graph *g);
+Graph *create_strongly_connected_components_quotient(const Graph *g);
 Graph *createDualHypergraphProjection(const Graph *g);
 Graph *create_clique_graph(const Graph *g);
 Graph *create_gomory_hu_tree(const Graph *g);
@@ -350,7 +350,7 @@ unsigned *findWelchPowellGraphColoring(const Graph *g);
 unsigned *find_greedy_edge_coloring(const Graph *g);
 unsigned *find_optimal_edge_coloring(const Graph *g);
 unsigned *getStronglyConnectedComponents(const Graph *g);
-unsigned *getTopologicalSort(const Graph *g);
+unsigned *get_topological_sort(const Graph *g);
 unsigned *findMaximumBipartiteMatching(const Graph *g);
 unsigned *findMaximumUnweightedMatching(const Graph *g);
 unsigned *findMaximumWeightedMatching(const Graph *g);
@@ -1600,25 +1600,14 @@ bool is_connected_subset(const Graph *g, const bool *set) {
   return connected;
 }
 
-static bool is_subgraph_cyclic_recursive(const Graph *g, const bool *set, unsigned v, char *state) {
-  if (v >= g->size || !set[v] || state[v] == 2) return false;
-  if (state[v] == 1) return true;
-  state[v] = 1;
-  for (Edge *e = g->edges[v]; e; e = e->next)
-    if (is_subgraph_cyclic_recursive(g, set, e->destination, state))
-      return true;
-  state[v] = 2;
-  return false;
-}
-
 // Delete me
 bool is_subgraph_cyclic(const Graph *g, const bool *set) {
   if (!g || g->size == 0 || !g->edges || !set) return false;
-  char state[g->size] = {};
-  for (unsigned v = 0; v < g->size; v++)
-    if (is_subgraph_cyclic_recursive(g, set, v, state))
-      return true;
-  return false;
+  Graph *subgraph = create_induced_subgraph(g, set);
+  if (!subgraph) return false;
+  bool cyclic = hasDirectedCycle(subgraph);
+  destroy_graph(subgraph);
+  return cyclic;
 }
 
 bool is_dominated_vertex(const Graph *g, const bool *set, unsigned v) {
@@ -3188,53 +3177,21 @@ static void createCactusGraphDfs(
   return g2;
 }
 
-static void createStronglyConnectedComponentsQuotientForward(
-  const Graph *g, unsigned v, bool visited[g->size], unsigned stack[g->size], unsigned *top)
-{
-  visited[v] = true;
-  for (Edge *e = g->edges[v]; e; e = e->next)
-    if (e->destination < g->size && !visited[e->destination])
-      createStronglyConnectedComponentsQuotientForward(g, e->destination, visited, stack, top);
-  stack[(*top)++] = v;
-}
-
-static void createStronglyConnectedComponentsQuotientBackward(
-  const Graph *t, unsigned v, bool visited[t->size], unsigned scc, unsigned sccs[t->size])
-{
-  visited[v] = true;
-  sccs[v] = scc;
-  for (Edge *e = t->edges[v]; e; e = e->next)
-    if (e->destination < t->size && !visited[e->destination])
-      createStronglyConnectedComponentsQuotientBackward(t, e->destination, visited, scc, sccs);
-}
-
-[[nodiscard]] Graph *createStronglyConnectedComponentsQuotient(const Graph *g) {
-  if (!g) return nullptr;
-  unsigned n = g->size;
-  if (n == 0) return create_graph(0);
-  if (!g->edges) return nullptr;
-  bool visited[n] = {};
-  unsigned stack[n], top = 0;
-  for (unsigned v = 0; v < n; v++)
-    if (!visited[v])
-      createStronglyConnectedComponentsQuotientForward(g, v, visited, stack, &top);
-  Graph *transpose = createTranspose(g);
-  if (!transpose) return nullptr;
-  for (unsigned v = 0; v < n; v++)
-    visited[v] = false;
-  unsigned count = 0, sccs[n];
-  for (unsigned i = n; i > 0; i--)
-    if (!visited[stack[i - 1]]) {
-      createStronglyConnectedComponentsQuotientBackward(transpose, stack[i - 1], visited, count, sccs);
-      count++;
-    }
-  destroy_graph(transpose);
-  Graph *q = create_graph(count);
-  if (!q) return nullptr;
-  for (unsigned v = 0; v < n; v++)
-    for (Edge *e = g->edges[v]; e; e = e->next)
-      if (e->destination < n && sccs[v] != sccs[e->destination])
-        add_weighted_directed_edge(q, sccs[v], sccs[e->destination], e->weight);
+[[nodiscard]] Graph *create_strongly_connected_components_quotient(const Graph *g) {
+  if (!g || (g->size > 0 && !g->edges)) return nullptr;
+  if (g->size == 0) return create_graph(0);
+  unsigned *scc = getStronglyConnectedComponents(g);
+  Graph *q = create_graph(countStronglyConnectedComponents(g));
+  if (!scc || !q) {
+    free(scc);
+    destroy_graph(q);
+    return nullptr;
+  }
+  for (unsigned u = 0; u < g->size; u++)
+    for (Edge *e = g->edges[u]; e; e = e->next)
+      if (e->destination < g->size && scc[u] != scc[e->destination] && !has_directed_edge(q, scc[u], scc[e->destination]))
+        add_directed_edge(q, scc[u], scc[e->destination]);
+  free(scc);
   return q;
 }
 
@@ -4500,40 +4457,31 @@ unsigned calculate_carving_width(const Graph *g) {
   return calculate_carving_width_recursive(g, 0, s1, s2, s3, g->size, 0, 0);
 }
 
-static unsigned calculate_cutwidth_recursive(const Graph *g, bool *placed, unsigned count) {
-  if (count >= g->size) return 0;
-  unsigned minimum = UINT_MAX;
-  for (unsigned v = 0; v < g->size; v++)
-    if (!placed[v]) {
-      placed[v] = true;
-      unsigned current = calculate_cut_size(g, placed);
-      unsigned remaining = calculate_cutwidth_recursive(g, placed, count + 1);
-      unsigned peak = current > remaining ? current : remaining;
-      if (peak < minimum) minimum = peak;
-      placed[v] = false;
-    }
-  return minimum;
-}
-
 unsigned calculate_cutwidth(const Graph *g) {
-  if (!g || g->size < 2 || !g->edges) return 0;
-  bool placed[g->size] = {};
-  return calculate_cutwidth_recursive(g, placed, 0);
-}
-
-static unsigned calculate_feedback_vertex_set_number_recursive(const Graph *g, unsigned v, bool *kept, unsigned retained) {
-  if (v >= g->size) return is_subgraph_cyclic(g, kept) ? g->size : g->size - retained;
-  kept[v] = true;
-  unsigned inclusion = calculate_feedback_vertex_set_number_recursive(g, v + 1, kept, retained + 1);
-  kept[v] = false;
-  unsigned exclusion = calculate_feedback_vertex_set_number_recursive(g, v + 1, kept, retained);
-  return inclusion < exclusion ? inclusion : exclusion;
+  if (!g || g->size <= 1) return 0;
+  unsigned n = g->size, cutwidth = UINT_MAX;
+  unsigned order[n];
+  for (unsigned v = 0; v < n; v++) order[v] = v;
+  do {
+    bool prefix[n] = {};
+    unsigned max_cut = 0;
+    for (unsigned v = 0; v < n - 1; v++) {
+      prefix[order[v]] = true;
+      unsigned cut = calculate_cut_size(g, prefix);
+      if (cut > max_cut) max_cut = cut;
+    }
+    if (max_cut < cutwidth) cutwidth = max_cut;
+  } while (next_permutation(n, order));
+  return cutwidth;
 }
 
 unsigned calculate_feedback_vertex_set_number(const Graph *g) {
-  if (!g) return 0;
-  bool kept[g->size] = {};
-  return calculate_feedback_vertex_set_number_recursive(g, 0, kept, 0);
+  if (!g || g->size == 0) return 0;
+  bool *fvs = find_feedback_vertex_set(g);
+  if (!fvs) return 0;
+  unsigned count = get_subset_size(g, fvs);
+  free(fvs);
+  return count;
 }
 
 unsigned calculate_feedback_arc_set_number(const Graph *g) {
@@ -4576,46 +4524,11 @@ unsigned calculate_graph_integrity(const Graph *g) {
   return minimum;
 }
 
-static void calculate_cycle_rank_dfs1(const Graph *g, unsigned v, bool visited[g->size], unsigned order[g->size], unsigned *count) {
-  visited[v] = true;
-  for (Edge *e = g->edges[v]; e; e = e->next)
-    if (!visited[e->destination])
-      calculate_cycle_rank_dfs1(g, e->destination, visited, order, count);
-  order[(*count)++] = v;
-}
-
-static void calculate_cycle_rank_dfs2(const Graph *g, unsigned u, bool visited[g->size]) {
-  visited[u] = true;
-  for (unsigned v = 0; v < g->size; v++)
-    for (Edge *e = g->edges[v]; e; e = e->next)
-      if (u == e->destination && !visited[v])
-        calculate_cycle_rank_dfs2(g, v, visited);
-}
-
 unsigned calculate_cycle_rank(const Graph *g) {
   if (!g || g->size == 0 || !g->edges) return 0;
-  unsigned total_edges = 0;
-  for (unsigned v = 0; v < g->size; v++)
-    for (Edge *e = g->edges[v]; e; e = e->next)
-      if (e->destination < g->size)
-        total_edges++;
-  bool visited[g->size] = {};
-  unsigned order[g->size];
-  unsigned count = 0;
-  for (unsigned v = 0; v < g->size; v++)
-    if (!visited[v])
-      calculate_cycle_rank_dfs1(g, v, visited, order, &count);
-  for (unsigned v = 0; v < g->size; v++) visited[v] = false;
-  unsigned scc_count = 0;
-  for (unsigned i = g->size; i > 0; i--) {
-    unsigned v = order[i - 1];
-    if (!visited[v]) {
-      scc_count++;
-      calculate_cycle_rank_dfs2(g, v, visited);
-    }
-  }
-  return total_edges + scc_count - g->size;
+  return count_directed_edges(g) + countStronglyConnectedComponents(g) - g->size;
 }
+
 
 unsigned countSelfLoopsAtVertex(const Graph *g, unsigned v) {
   return count_matching_edges(g, v, v);
@@ -5336,29 +5249,16 @@ static bool find_optimal_edge_coloring_recursive(const Graph *g, unsigned *color
   return components;
 }
 
-static void getTopologicalSortDfs(const Graph *g, unsigned v, unsigned *ordering, unsigned *i, bool *visited) {
-  visited[v] = true;
-  for (Edge *e = g->edges[v]; e; e = e->next)
-    if (!visited[e->destination])
-      getTopologicalSortDfs(g, e->destination, ordering, i, visited);
-  ordering[--(*i)] = v;
-}
-
-[[nodiscard]] unsigned *getTopologicalSort(const Graph *g) {
-  if (!is_valid(g) || hasDirectedCycle(g)) return nullptr;
-  unsigned *ordering = malloc(g->size * sizeof(unsigned));
-  bool *visited = calloc(g->size, sizeof(bool));
-  if (!ordering || !visited) {
-    free(ordering);
-    free(visited);
-    return nullptr;
-  }
-  unsigned i = g->size;
-  for (unsigned v = 0; v < g->size; v++)
-    if (!visited[v])
-      getTopologicalSortDfs(g, v, ordering, &i, visited);
-  free(visited);
-  return ordering;
+[[nodiscard]] unsigned *get_topological_sort(const Graph *g) {
+  if (!g || (g->size > 0 && !g->edges)) return nullptr;
+  unsigned *order = malloc(g->size * sizeof(unsigned));
+  if (g->size == 0 || !order) return order;
+  for (unsigned v = 0; v < g->size; v++) order[v] = v;
+  do {
+    if (isTopologicalSort(g, order)) return order;
+  } while (next_permutation(g->size, order));
+  free(order);
+  return nullptr;
 }
 
 static bool searchForMaximumBipartiteMatching(const Graph *g, unsigned u, bool *visited, unsigned *match) {
