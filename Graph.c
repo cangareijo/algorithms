@@ -142,7 +142,6 @@ bool isHamiltonianCycle(const Graph *g, const unsigned *sequence, unsigned lengt
 bool isDirectedCircuit(const Graph *g, const unsigned *sequence, unsigned length);
 bool isUndirectedCircuit(const Graph *g, const unsigned *sequence, unsigned length);
 bool is_fractional_vertex_cover(const Graph *g, double *cover);
-bool isSubGraph(const Graph *g1, const Graph *g2);
 bool is_spanning_subgraph(const Graph *subgraph, const Graph *g);
 bool is_spanning_directed_tree(const Graph *tree, const Graph *g2);
 bool is_spanning_undirected_tree(const Graph *tree, const Graph *g);
@@ -1612,6 +1611,7 @@ static bool is_subgraph_cyclic_recursive(const Graph *g, const bool *set, unsign
   return false;
 }
 
+// Delete me
 bool is_subgraph_cyclic(const Graph *g, const bool *set) {
   if (!g || g->size == 0 || !g->edges || !set) return false;
   char state[g->size] = {};
@@ -1900,27 +1900,20 @@ bool is_fractional_vertex_cover(const Graph *g, double *cover) {
   return true;
 }
 
-bool isSubGraph(const Graph *g1, const Graph *g2) {
-  if (!is_valid(g1) || !is_valid(g2) || g1->size > g2->size) return false;
-  for (unsigned v = 0; v < g1->size; v++)
-    for (Edge *e = g1->edges[v]; e; e = e->next)
-      if (count_matching_weighted_edges(g1, v, e->destination, e->weight) > count_matching_weighted_edges(g2, v, e->destination, e->weight))
-        return false;
-  return true;
-}
-
 bool is_spanning_subgraph(const Graph *subgraph, const Graph *g) {
   if (!is_valid(subgraph) || !is_valid(g) || subgraph->size != g->size) return false;
-  for (unsigned u = 0; u < subgraph->size; u++)
-    for (unsigned v = 0; v < subgraph->size; v++)
-      if (count_matching_edges(subgraph, u, v) > count_matching_edges(g, u, v))
-        return false;
+  for (unsigned v = 0; v < subgraph->size; v++)
+    for (Edge *e = subgraph->edges[v]; e; e = e->next) {
+      unsigned m = count_matching_weighted_edges(subgraph, v, e->destination, e->weight);
+      unsigned n = count_matching_weighted_edges(g, v, e->destination, e->weight);
+      if (m > n) return false;
+    }
   return true;
 }
 
 bool is_spanning_directed_tree(const Graph *tree, const Graph *g) {
   return tree && g && tree->size == g->size && tree->size > 0 && count_directed_edges(tree) == tree->size - 1 &&
-    is_weakly_connected(tree) && isSubGraph(tree, g);
+    is_weakly_connected(tree) && is_spanning_subgraph(tree, g);
 }
 
 bool is_spanning_undirected_tree(const Graph *tree, const Graph *g) {
