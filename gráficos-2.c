@@ -182,6 +182,54 @@ typedef struct {
     int altura;
 } Textura;
 
+typedef struct {
+    Vetor3 posição;
+    Vetor3 normal;
+    Vetor2 uv;
+    uint32_t cor;
+} VérticeEntrada;
+
+typedef struct {
+    Vetor3 direção;         /* Vetor normalizado a apontar PARA a fonte de luz */
+    uint32_t cor_luz;       /* Cor da luz (0xRRGGBBAA) */
+    float intensidade_ambiente;
+    float força_especular;
+    float brilho_especular; /* Expoente de Phong (ex: 16.0f, 32.0f) */
+} LuzDirecional;
+
+/* --- Gestão e Amostragem de Texturas --- */
+Textura criar_textura_vazia(int largura, int altura);
+void destruir_textura(Textura *textura);
+uint32_t amostrar_textura_vizinho_próximo(const Textura *textura, float u, float v);
+uint32_t amostrar_textura_bilinear(const Textura *textura, float u, float v);
+
+/* --- Shaders Programáveis por Software --- */
+VérticeProjetado executar_shader_vértice(
+    VérticeEntrada entrada,
+    Matriz4 matriz_modelo,
+    Matriz4 matriz_mvp
+);
+
+uint32_t executar_shader_fragmento_phong(
+    uint32_t cor_base,
+    Vetor3 normal_interpolada,
+    Vetor3 direção_vista,
+    LuzDirecional luz
+);
+
+
+
+/* --- Rasterizador Completo (Textura + Iluminação por Píxel) --- */
+void rasterizar_triângulo_texturizado(
+    Tela *tela,
+    VérticeEcrã v0,
+    VérticeEcrã v1,
+    VérticeEcrã v2,
+    const Textura *textura,
+    LuzDirecional luz,
+    bool usar_filtro_bilinear
+);
+
 /* =========================================================================
  * FUNÇÕES ESCALARES BÁSICAS
  * ========================================================================= */
@@ -1238,6 +1286,251 @@ void rasterizar_triângulo_interpolado(Tela *tela, VérticeEcrã v0, VérticeEcr
 
                     tela->profundidade[índice] = z;
                     tela->píxeis[índice] = empacotar_cor_rgba(r, g, b, a);
+                }
+            }
+        }
+    }
+}
+
+/* =========================================================================
+ * GESTÃO E AMOSTRAGEM DE TEXTURAS
+ * ========================================================================= */
+
+Textura criar_textura_vazia(int largura, int altura) {
+    Textura tex = { .píxeis = nullptr, .largura = 0, .altura = 0 };
+    if (largura <= 0 || altura <= 0) return tex;
+
+    tex.píxeis = malloc((size_t)largura * (size_t)altura * sizeof(uint32_t));
+    if (!tex.píxeis) return tex;
+
+    tex.largura = largura;
+    tex.altura = altura;
+    return tex;
+}
+
+void destruir_textura(Textura *textura) {
+    if (!textura) return;
+    free(textura->píxeis);
+    textura->píxeis = nullptr;
+    textura->largura = 0;
+    textura->altura = 0;
+}
+
+static inline float repetir_coordenada_uv(float coord) {
+    /* Mantém UVs no intervalo [0.0f, 1.0f) permitindo repetição (tiling) sem fmodf() */
+    const int inteiro = (int)coord - (coord < 0.0f ? 1 : 0);
+    return coord - (float)inteiro;
+}
+
+uint32_t amostrar_textura_vizinho_próximo(const Textura *textura, float u, float v) {
+    if (!textura || !textura->píxeis) return COR_MAGENTA;
+
+    const float u_rep = repetir_coordenada_uv(u);
+    const float v_rep = repetir_coordenada_uv(v);
+
+    int x = (int)(u_rep * (float)textura->largura);
+    int y = (int)(v_rep * (float)textura->altura);
+
+    if (x >= textura->largura) x = textura->largura - 1;
+    if (y >= textura->altura)  y = textura->altura - 1;
+
+    return textura->píxeis[(size_t)y * (size_t)textura->largura + (size_t)x];
+}
+
+uint32_t amostrar_textura_bilinear(const Textura *textura, float u, float v) {
+    if (!textura || !textura->píxeis) return COR_MAGENTA;
+
+    const float u_rep = repetir_coordenada_uv(u);
+    const float v_rep = repetir_coordenada_uv(v);
+
+    const float tex_x = u_rep * (float)textura->largura - 0.5f;
+    const float tex_y = v_rep * (float)textura->altura - 0.5f;
+
+    int x0 = (int)tex_x - (tex_x < 0.0f ? 1 : 0);
+    int y0 = (int)tex_y - (tex_y < 0.0f ? 1 : 0);
+
+    const float frac_x = tex_x - (float)x0;
+    const float frac_y = tex_y - (float)y0;
+
+    /* Envolve as coordenadas nos limites da textura (wrap) */
+    const int x0_wrap = ((x0 % textura->largura) + textura->largura) % textura->largura;
+    const int y0_wrap = ((y0 % textura->altura) + textura->altura) % textura->altura;
+    const int x1_wrap = (x0_wrap + 1) % textura->largura;
+    const int y1_wrap = (y0_wrap + 1) % textura->altura;
+
+    const uint32_t c00 = textura->píxeis[(size_t)y0_wrap * (size_t)textura->largura + (size_t)x0_wrap];
+    const uint32_t c10 = textura->píxeis[(size_t)y0_wrap * (size_t)textura->largura + (size_t)x1_wrap];
+    const uint32_t c01 = textura->píxeis[(size_t)y1_wrap * (size_t)textura->largura + (size_t)x0_wrap];
+    const uint32_t c11 = textura->píxeis[(size_t)y1_wrap * (size_t)textura->largura + (size_t)x1_wrap];
+
+    const uint32_t topo = interpolar_cores_rgba(c00, c10, frac_x);
+    const uint32_t base = interpolar_cores_rgba(c01, c11, frac_x);
+
+    return interpolar_cores_rgba(topo, base, frac_y);
+}
+
+/* =========================================================================
+ * SHADERS PROGRAMÁVEIS POR SOFTWARE
+ * ========================================================================= */
+
+VérticeProjetado executar_shader_vértice(
+    VérticeEntrada entrada,
+    Matriz4 matriz_modelo,
+    Matriz4 matriz_mvp
+) {
+    const Vetor4 pos_homogénea = converter_vetor3_para_vetor4(entrada.posição, 1.0f);
+
+    return (VérticeProjetado){
+        .posição_clip = multiplicar_vetor_por_matriz(pos_homogénea, matriz_mvp),
+        .normal       = normalizar_vetor3(transformar_direção_por_matriz(entrada.normal, matriz_modelo)),
+        .uv           = entrada.uv,
+        .cor          = entrada.cor
+    };
+}
+
+static float calcular_potência_inteira(float base, int expoente) {
+    /* Exponenciação rápida sem powf() para o brilho especular */
+    float resultado = 1.0f;
+    while (expoente > 0) {
+        if (expoente & 1) resultado *= base;
+        base *= base;
+        expoente >>= 1;
+    }
+    return resultado;
+}
+
+uint32_t executar_shader_fragmento_phong(
+    uint32_t cor_base,
+    Vetor3 normal_interpolada,
+    Vetor3 direção_vista,
+    LuzDirecional luz
+) {
+    const Vetor3 n = normalizar_vetor3(normal_interpolada);
+    const float cos_difuso = obter_máximo(calcular_produto_escalar3(n, luz.direção), 0.0f);
+
+    /* Soma luz ambiente + difusa */
+    const float fator_difuso = limitar_valor(luz.intensidade_ambiente + cos_difuso, 0.0f, 1.0f);
+    const uint32_t cor_iluminada = multiplicar_cor_por_intensidade(
+        modular_cores_rgba(cor_base, luz.cor_luz),
+        fator_difuso
+    );
+
+    /* Cálculo especular (Blinn-Phong) apenas se a superfície estiver virada para a luz */
+    if (cos_difuso > 0.0f && luz.força_especular > 0.0f) {
+        const Vetor3 meio_vetor = normalizar_vetor3(somar_vetores3(luz.direção, direção_vista));
+        const float cos_especular = obter_máximo(calcular_produto_escalar3(n, meio_vetor), 0.0f);
+
+        if (cos_especular > 0.0f) {
+            const float fator_brilho = calcular_potência_inteira(cos_especular, (int)luz.brilho_especular);
+            const float intensidade_esp = limitar_valor(fator_brilho * luz.força_especular, 0.0f, 1.0f);
+            const uint32_t cor_especular = multiplicar_cor_por_intensidade(luz.cor_luz, intensidade_esp);
+
+            return somar_cores_saturadas(cor_iluminada, cor_especular);
+        }
+    }
+
+    return cor_iluminada;
+}
+
+/* =========================================================================
+ * RASTERIZADOR COMPLETO (TEXTURA + ILUMINAÇÃO POR PÍXEL)
+ * ========================================================================= */
+
+static inline float calcular_aresta_tex(float ax, float ay, float bx, float by, float px, float py) {
+    return (px - ax) * (by - ay) - (py - ay) * (bx - ax);
+}
+
+void rasterizar_triângulo_texturizado(
+    Tela *tela,
+    VérticeEcrã v0,
+    VérticeEcrã v1,
+    VérticeEcrã v2,
+    const Textura *textura,
+    LuzDirecional luz,
+    bool usar_filtro_bilinear
+) {
+    const Vetor3 p0 = v0.posição_ecrã;
+    const Vetor3 p1 = v1.posição_ecrã;
+    const Vetor3 p2 = v2.posição_ecrã;
+
+    const float área_dupla = calcular_aresta_tex(p0.x, p0.y, p1.x, p1.y, p2.x, p2.y);
+    if (calcular_valor_absoluto(área_dupla) < ÉPSILON) return;
+
+    const float inv_área = 1.0f / área_dupla;
+
+    int min_x = (int)obter_mínimo(p0.x, obter_mínimo(p1.x, p2.x));
+    int min_y = (int)obter_mínimo(p0.y, obter_mínimo(p1.y, p2.y));
+    int max_x = (int)obter_máximo(p0.x, obter_máximo(p1.x, p2.x)) + 1;
+    int max_y = (int)obter_máximo(p0.y, obter_máximo(p1.y, p2.y)) + 1;
+
+    if (min_x < 0) min_x = 0;
+    if (min_y < 0) min_y = 0;
+    if (max_x > tela->largura) max_x = tela->largura;
+    if (max_y > tela->altura) max_y = tela->altura;
+
+    /* Direção aproximada da vista para o cálculo especular rápido */
+    const Vetor3 direção_vista = { 0.0f, 0.0f, 1.0f };
+
+    for (int y = min_y; y < max_y; ++y) {
+        const float py = (float)y + 0.5f;
+        const size_t deslocamento_linha = (size_t)y * (size_t)tela->largura;
+
+        for (int x = min_x; x < max_x; ++x) {
+            const float px = (float)x + 0.5f;
+
+            const float w0 = calcular_aresta_tex(p1.x, p1.y, p2.x, p2.y, px, py);
+            const float w1 = calcular_aresta_tex(p2.x, p2.y, p0.x, p0.y, px, py);
+            const float w2 = calcular_aresta_tex(p0.x, p0.y, p1.x, p1.y, px, py);
+
+            if ((w0 >= 0.0f && w1 >= 0.0f && w2 >= 0.0f && área_dupla > 0.0f) ||
+                (w0 <= 0.0f && w1 <= 0.0f && w2 <= 0.0f && área_dupla < 0.0f)) {
+
+                const float bar0 = w0 * inv_área;
+                const float bar1 = w1 * inv_área;
+                const float bar2 = w2 * inv_área;
+
+                const float z = bar0 * p0.z + bar1 * p1.z + bar2 * p2.z;
+                const size_t índice = deslocamento_linha + (size_t)x;
+
+                if (z < tela->profundidade[índice]) {
+                    /* Correção de perspetiva: recupera w real a partir de 1/w */
+                    const float inv_w_interp = bar0 * v0.inverso_w + bar1 * v1.inverso_w + bar2 * v2.inverso_w;
+                    const float w_real = 1.0f / inv_w_interp;
+
+                    /* Coordenadas UV corrigidas em perspetiva (lembrar que v.uv já está dividido por w) */
+                    const float u = (bar0 * v0.uv.x + bar1 * v1.uv.x + bar2 * v2.uv.x) * w_real;
+                    const float v = (bar0 * v0.uv.y + bar1 * v1.uv.y + bar2 * v2.uv.y) * w_real;
+
+                    uint32_t cor_texel = COR_BRANCO;
+                    if (textura && textura->píxeis) {
+                        cor_texel = usar_filtro_bilinear
+                                    ? amostrar_textura_bilinear(textura, u, v)
+                                    : amostrar_textura_vizinho_próximo(textura, u, v);
+                    }
+
+                    /* Recorte de transparência binária (Alpha Test) */
+                    if ((cor_texel & 0xFFu) == 0u) continue;
+
+                    /* Interpolação da normal com correção de perspetiva */
+                    const float p_bar0 = (bar0 * v0.inverso_w) * w_real;
+                    const float p_bar1 = (bar1 * v1.inverso_w) * w_real;
+                    const float p_bar2 = (bar2 * v2.inverso_w) * w_real;
+
+                    const Vetor3 normal_interp = {
+                        .x = p_bar0 * v0.normal.x + p_bar1 * v1.normal.x + p_bar2 * v2.normal.x,
+                        .y = p_bar0 * v0.normal.y + p_bar1 * v1.normal.y + p_bar2 * v2.normal.y,
+                        .z = p_bar0 * v0.normal.z + p_bar1 * v1.normal.z + p_bar2 * v2.normal.z
+                    };
+
+                    const uint32_t cor_final = executar_shader_fragmento_phong(
+                        cor_texel,
+                        normal_interp,
+                        direção_vista,
+                        luz
+                    );
+
+                    tela->profundidade[índice] = z;
+                    tela->píxeis[índice] = cor_final;
                 }
             }
         }
