@@ -100,6 +100,30 @@ Matriz4 criar_matriz_câmara(Vetor3 posição, Vetor3 alvo, Vetor3 cima);
 Matriz4 criar_matriz_projeção_perspetiva(float campo_visão_rad, float aspeto, float plano_próximo, float plano_distante);
 Matriz4 criar_matriz_projeção_ortográfica(float esquerda, float direita, float baixo, float cima, float plano_próximo, float plano_distante);
 
+/* Constantes de cores pré-definidas (0xRRGGBBAA) */
+#define COR_PRETO        0x000000FFu
+#define COR_BRANCO       0xFFFFFFFFu
+#define COR_VERMELHO     0xFF0000FFu
+#define COR_VERDE        0x00FF00FFu
+#define COR_AZUL         0x0000FFFFu
+#define COR_AMARELO      0xFFFF00FFu
+#define COR_CIANO        0x00FFFFFFu
+#define COR_MAGENTA      0xFF00FFFFu
+#define COR_TRANSPARENTE 0x00000000u
+
+/* --- Empacotamento e Desempacotamento --- */
+uint32_t empacotar_cor_rgba(uint8_t r, uint8_t g, uint8_t b, uint8_t a);
+uint32_t empacotar_cor_normalizada(float r, float g, float b, float a);
+void desempacotar_cor_rgba(uint32_t cor, uint8_t *r, uint8_t *g, uint8_t *b, uint8_t *a);
+Vetor4 desempacotar_cor_normalizada(uint32_t cor);
+
+/* --- Operações Rápidas por Píxel (Aritmética Inteira) --- */
+uint32_t multiplicar_cor_por_intensidade(uint32_t cor, float intensidade);
+uint32_t modular_cores_rgba(uint32_t cor_base, uint32_t cor_luz);
+uint32_t somar_cores_saturadas(uint32_t cor_a, uint32_t cor_b);
+uint32_t misturar_cores_alfa(uint32_t cor_fundo, uint32_t cor_frente);
+uint32_t interpolar_cores_rgba(uint32_t início, uint32_t fim, float fator);
+
 typedef struct {
     uint32_t *píxeis;
     float *profundidade; /* Z-buffer no intervalo [0.0f, 1.0f] */
@@ -124,11 +148,33 @@ bool desenhar_píxel_com_profundidade(Tela *tela, int x, int y, float z, uint32_
 uint32_t obter_cor_píxel(const Tela *tela, int x, int y);
 
 typedef struct {
-    Vetor3 posição;
+    Vetor4 posição_clip; /* Coordenadas homogéneas antes da divisão por w */
     Vetor3 normal;
     Vetor2 uv;
     uint32_t cor;
-} Vértice;
+} VérticeProjetado;
+
+typedef struct {
+    Vetor3 posição_ecrã; /* x, y em píxeis; z no intervalo [0.0, 1.0] */
+    float inverso_w;     /* 1.0f / w para interpolação com correção de perspetiva */
+    Vetor3 normal;
+    Vetor2 uv;           /* Já dividido por w (u/w, v/w) */
+    uint32_t cor;
+} VérticeEcrã;
+
+/* --- Primitivas 2D (HUD, Debug e Wireframe) --- */
+void desenhar_linha_2d(Tela *tela, int x0, int y0, int x1, int y1, uint32_t cor_rgba);
+void desenhar_retângulo_preenchido(Tela *tela, int x, int y, int largura, int altura, uint32_t cor_rgba);
+void desenhar_triângulo_contorno(Tela *tela, int x0, int y0, int x1, int y1, int x2, int y2, uint32_t cor_rgba);
+
+/* --- Geometria e Recorte (Clip Space) --- */
+int recortar_triângulo_plano_próximo(const VérticeProjetado entrada[3], VérticeProjetado saída[4]);
+VérticeEcrã mapear_para_ecrã(VérticeProjetado v, int largura_tela, int altura_tela);
+bool verificar_face_traseira(Vetor3 v0, Vetor3 v1, Vetor3 v2);
+
+/* --- Rasterização 3D (Triângulos Preenchidos) --- */
+void rasterizar_triângulo_plano(Tela *tela, VérticeEcrã v0, VérticeEcrã v1, VérticeEcrã v2, uint32_t cor_rgba);
+void rasterizar_triângulo_interpolado(Tela *tela, VérticeEcrã v0, VérticeEcrã v1, VérticeEcrã v2);
 
 typedef struct {
     uint32_t *píxeis;
@@ -678,6 +724,130 @@ Matriz4 criar_matriz_projeção_ortográfica(float esquerda, float direita, floa
 }
 
 /* =========================================================================
+ * EMPACOTAMENTO E DESEMPACOTAMENTO (Layout 0xRRGGBBAA)
+ * ========================================================================= */
+
+uint32_t empacotar_cor_rgba(uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+    return ((uint32_t)r << 24) |
+           ((uint32_t)g << 16) |
+           ((uint32_t)b << 8)  |
+           (uint32_t)a;
+}
+
+uint32_t empacotar_cor_normalizada(float r, float g, float b, float a) {
+    const uint8_t rb = (uint8_t)(limitar_valor(r, 0.0f, 1.0f) * 255.0f + 0.5f);
+    const uint8_t gb = (uint8_t)(limitar_valor(g, 0.0f, 1.0f) * 255.0f + 0.5f);
+    const uint8_t bb = (uint8_t)(limitar_valor(b, 0.0f, 1.0f) * 255.0f + 0.5f);
+    const uint8_t ab = (uint8_t)(limitar_valor(a, 0.0f, 1.0f) * 255.0f + 0.5f);
+
+    return empacotar_cor_rgba(rb, gb, bb, ab);
+}
+
+void desempacotar_cor_rgba(uint32_t cor, uint8_t *r, uint8_t *g, uint8_t *b, uint8_t *a) {
+    *r = (uint8_t)((cor >> 24) & 0xFFu);
+    *g = (uint8_t)((cor >> 16) & 0xFFu);
+    *b = (uint8_t)((cor >> 8)  & 0xFFu);
+    *a = (uint8_t)(cor & 0xFFu);
+}
+
+Vetor4 desempacotar_cor_normalizada(uint32_t cor) {
+    const float inv_255 = 1.0f / 255.0f;
+    return (Vetor4){
+        .x = (float)((cor >> 24) & 0xFFu) * inv_255,
+        .y = (float)((cor >> 16) & 0xFFu) * inv_255,
+        .z = (float)((cor >> 8)  & 0xFFu) * inv_255,
+        .w = (float)(cor & 0xFFu) * inv_255
+    };
+}
+
+/* =========================================================================
+ * OPERAÇÕES RÁPIDAS POR PÍXEL
+ * ========================================================================= */
+
+uint32_t multiplicar_cor_por_intensidade(uint32_t cor, float intensidade) {
+    /* Converte intensidade [0.0, 1.0] para ponto fixo [0, 256] evitando floats por canal */
+    const float clamped = limitar_valor(intensidade, 0.0f, 1.0f);
+    const uint32_t fator = (uint32_t)(clamped * 256.0f + 0.5f);
+
+    const uint32_t r = (((cor >> 24) & 0xFFu) * fator) >> 8;
+    const uint32_t g = (((cor >> 16) & 0xFFu) * fator) >> 8;
+    const uint32_t b = (((cor >> 8)  & 0xFFu) * fator) >> 8;
+    const uint32_t a = cor & 0xFFu;
+
+    /* Garante saturação a 255 caso fator == 256 */
+    const uint32_t r_final = (r > 255u) ? 255u : r;
+    const uint32_t g_final = (g > 255u) ? 255u : g;
+    const uint32_t b_final = (b > 255u) ? 255u : b;
+
+    return (r_final << 24) | (g_final << 16) | (b_final << 8) | a;
+}
+
+uint32_t modular_cores_rgba(uint32_t cor_base, uint32_t cor_luz) {
+    /* Multiplica duas cores entre si (útil para texturas * cor do vértice) */
+    const uint32_t r = (((cor_base >> 24) & 0xFFu) * ((cor_luz >> 24) & 0xFFu) + 128u) >> 8;
+    const uint32_t g = (((cor_base >> 16) & 0xFFu) * ((cor_luz >> 16) & 0xFFu) + 128u) >> 8;
+    const uint32_t b = (((cor_base >> 8)  & 0xFFu) * ((cor_luz >> 8)  & 0xFFu) + 128u) >> 8;
+    const uint32_t a = ((cor_base & 0xFFu) * (cor_luz & 0xFFu) + 128u) >> 8;
+
+    return (r << 24) | (g << 16) | (b << 8) | a;
+}
+
+uint32_t somar_cores_saturadas(uint32_t cor_a, uint32_t cor_b) {
+    /* Soma aditiva com saturação (útil para brilho especular ou partículas) */
+    uint32_t r = ((cor_a >> 24) & 0xFFu) + ((cor_b >> 24) & 0xFFu);
+    uint32_t g = ((cor_a >> 16) & 0xFFu) + ((cor_b >> 16) & 0xFFu);
+    uint32_t b = ((cor_a >> 8)  & 0xFFu) + ((cor_b >> 8)  & 0xFFu);
+    uint32_t a = (cor_a & 0xFFu) + (cor_b & 0xFFu);
+
+    if (r > 255u) r = 255u;
+    if (g > 255u) g = 255u;
+    if (b > 255u) b = 255u;
+    if (a > 255u) a = 255u;
+
+    return (r << 24) | (g << 16) | (b << 8) | a;
+}
+
+uint32_t misturar_cores_alfa(uint32_t cor_fundo, uint32_t cor_frente) {
+    const uint32_t alfa = cor_frente & 0xFFu;
+
+    /* Atalhos rápidos para opacidade total ou transparência total */
+    if (alfa == 255u) return cor_frente;
+    if (alfa == 0u)   return cor_fundo;
+
+    const uint32_t inv_alfa = 255u - alfa;
+
+    /* Fórmula: (frente * alfa + fundo * (255 - alfa)) / 255
+     * Aproximação rápida sem divisão: (x + 1 + (x >> 8)) >> 8 é exata para 0..255 */
+    const uint32_t r_mistura = ((cor_frente >> 24) & 0xFFu) * alfa + ((cor_fundo >> 24) & 0xFFu) * inv_alfa;
+    const uint32_t g_mistura = ((cor_frente >> 16) & 0xFFu) * alfa + ((cor_fundo >> 16) & 0xFFu) * inv_alfa;
+    const uint32_t b_mistura = ((cor_frente >> 8)  & 0xFFu) * alfa + ((cor_fundo >> 8)  & 0xFFu) * inv_alfa;
+
+    const uint32_t r = (r_mistura + 1u + (r_mistura >> 8)) >> 8;
+    const uint32_t g = (g_mistura + 1u + (g_mistura >> 8)) >> 8;
+    const uint32_t b = (b_mistura + 1u + (b_mistura >> 8)) >> 8;
+
+    /* Canal alfa resultante (compositing Porter-Duff "Over") */
+    const uint32_t a_fundo = cor_fundo & 0xFFu;
+    const uint32_t a_mistura = alfa * 255u + a_fundo * inv_alfa;
+    const uint32_t a = (a_mistura + 1u + (a_mistura >> 8)) >> 8;
+
+    return (r << 24) | (g << 16) | (b << 8) | a;
+}
+
+uint32_t interpolar_cores_rgba(uint32_t início, uint32_t fim, float fator) {
+    const float clamped = limitar_valor(fator, 0.0f, 1.0f);
+    const uint32_t t = (uint32_t)(clamped * 256.0f + 0.5f);
+    const uint32_t inv_t = 256u - t;
+
+    const uint32_t r = (((início >> 24) & 0xFFu) * inv_t + ((fim >> 24) & 0xFFu) * t) >> 8;
+    const uint32_t g = (((início >> 16) & 0xFFu) * inv_t + ((fim >> 16) & 0xFFu) * t) >> 8;
+    const uint32_t b = (((início >> 8)  & 0xFFu) * inv_t + ((fim >> 8)  & 0xFFu) * t) >> 8;
+    const uint32_t a = ((início & 0xFFu) * inv_t + (fim & 0xFFu) * t) >> 8;
+
+    return (r << 24) | (g << 16) | (b << 8) | a;
+}
+
+/* =========================================================================
  * CICLO DE VIDA E MEMÓRIA
  * ========================================================================= */
 
@@ -813,6 +983,265 @@ uint32_t obter_cor_píxel(const Tela *tela, int x, int y) {
         return 0x00000000u;
     }
     return tela->píxeis[(size_t)y * (size_t)tela->largura + (size_t)x];
+}
+
+/* =========================================================================
+ * PRIMITIVAS 2D
+ * ========================================================================= */
+
+void desenhar_linha_2d(Tela *tela, int x0, int y0, int x1, int y1, uint32_t cor_rgba) {
+    /* Algoritmo inteiro de Bresenham */
+    const int dx = (x1 > x0) ? (x1 - x0) : (x0 - x1);
+    const int dy = (y1 > y0) ? (y1 - y0) : (y0 - y1);
+    const int passo_x = (x0 < x1) ? 1 : -1;
+    const int passo_y = (y0 < y1) ? 1 : -1;
+    int erro = dx - dy;
+
+    while (true) {
+        desenhar_píxel_seguro(tela, x0, y0, cor_rgba);
+        if (x0 == x1 && y0 == y1) break;
+
+        const int erro2 = 2 * erro;
+        if (erro2 > -dy) {
+            erro -= dy;
+            x0 += passo_x;
+        }
+        if (erro2 < dx) {
+            erro += dx;
+            y0 += passo_y;
+        }
+    }
+}
+
+void desenhar_retângulo_preenchido(Tela *tela, int x, int y, int largura, int altura, uint32_t cor_rgba) {
+    if (!tela || !tela->píxeis || largura <= 0 || altura <= 0) return;
+
+    const int x_início = (x < 0) ? 0 : x;
+    const int y_início = (y < 0) ? 0 : y;
+    const int x_fim = (x + largura > tela->largura) ? tela->largura : (x + largura);
+    const int y_fim = (y + altura > tela->altura) ? tela->altura : (y + altura);
+
+    for (int py = y_início; py < y_fim; ++py) {
+        uint32_t *restrict linha = &tela->píxeis[(size_t)py * (size_t)tela->largura];
+        for (int px = x_início; px < x_fim; ++px) {
+            linha[px] = cor_rgba;
+        }
+    }
+}
+
+void desenhar_triângulo_contorno(Tela *tela, int x0, int y0, int x1, int y1, int x2, int y2, uint32_t cor_rgba) {
+    desenhar_linha_2d(tela, x0, y0, x1, y1, cor_rgba);
+    desenhar_linha_2d(tela, x1, y1, x2, y2, cor_rgba);
+    desenhar_linha_2d(tela, x2, y2, x0, y0, cor_rgba);
+}
+
+/* =========================================================================
+ * GEOMETRIA E RECORTE (CLIPPING)
+ * ========================================================================= */
+
+static VérticeProjetado interpolar_vértice_projetado(VérticeProjetado a, VérticeProjetado b, float t) {
+    return (VérticeProjetado){
+        .posição_clip = interpolar_vetores4(a.posição_clip, b.posição_clip, t),
+        .normal       = normalizar_vetor3(interpolar_vetores3(a.normal, b.normal, t)),
+        .uv           = interpolar_vetores2(a.uv, b.uv, t),
+        .cor          = interpolar_cores_rgba(a.cor, b.cor, t)
+    };
+}
+
+int recortar_triângulo_plano_próximo(const VérticeProjetado entrada[3], VérticeProjetado saída[4]) {
+    /* Recorte de Sutherland-Hodgman contra o plano z >= 0 (padrão Vulkan/DirectX)
+     * Retorna o número de vértices resultantes: 0 (fora), 3 (1 triângulo) ou 4 (2 triângulos) */
+    int contagem = 0;
+
+    for (int i = 0; i < 3; ++i) {
+        const VérticeProjetado atual = entrada[i];
+        const VérticeProjetado anterior = entrada[(i + 2) % 3];
+
+        const bool atual_dentro = (atual.posição_clip.z >= 0.0f);
+        const bool anterior_dentro = (anterior.posição_clip.z >= 0.0f);
+
+        if (atual_dentro != anterior_dentro) {
+            const float denom = anterior.posição_clip.z - atual.posição_clip.z;
+            const float t = (calcular_valor_absoluto(denom) > ÉPSILON)
+                            ? (anterior.posição_clip.z / denom)
+                            : 0.0f;
+            saída[contagem++] = interpolar_vértice_projetado(anterior, atual, t);
+        }
+
+        if (atual_dentro) {
+            saída[contagem++] = atual;
+        }
+    }
+
+    return contagem;
+}
+
+VérticeEcrã mapear_para_ecrã(VérticeProjetado v, int largura_tela, int altura_tela) {
+    const float inv_w = (calcular_valor_absoluto(v.posição_clip.w) > ÉPSILON)
+                        ? (1.0f / v.posição_clip.w)
+                        : 1.0f;
+
+    /* Divisão perspetiva para NDC [-1, 1] em X/Y e [0, 1] em Z */
+    const float ndc_x = v.posição_clip.x * inv_w;
+    const float ndc_y = v.posição_clip.y * inv_w;
+    const float ndc_z = v.posição_clip.z * inv_w;
+
+    /* Transformação de Viewport (inverte Y porque no ecrã Y cresce para baixo) */
+    const float ecrã_x = (ndc_x + 1.0f) * 0.5f * (float)largura_tela;
+    const float ecrã_y = (1.0f - ndc_y) * 0.5f * (float)altura_tela;
+
+    return (VérticeEcrã){
+        .posição_ecrã = { .x = ecrã_x, .y = ecrã_y, .z = ndc_z },
+        .inverso_w    = inv_w,
+        .normal       = v.normal,
+        .uv           = { .x = v.uv.x * inv_w, .y = v.uv.y * inv_w },
+        .cor          = v.cor
+    };
+}
+
+bool verificar_face_traseira(Vetor3 v0, Vetor3 v1, Vetor3 v2) {
+    /* Em coordenadas de ecrã (Y para baixo), triângulos no sentido anti-horário (CCW)
+     * têm área com sinal negativa. Descartamos faces viradas para trás (CW). */
+    const float aresta_x1 = v1.x - v0.x;
+    const float aresta_y1 = v1.y - v0.y;
+    const float aresta_x2 = v2.x - v0.x;
+    const float aresta_y2 = v2.y - v0.y;
+
+    const float área_dupla = aresta_x1 * aresta_y2 - aresta_y1 * aresta_x2;
+    return área_dupla >= 0.0f;
+}
+
+/* =========================================================================
+ * RASTERIZAÇÃO 3D (EQUAÇÕES DE ARESTA E BARICÊNTRICAS)
+ * ========================================================================= */
+
+static inline float calcular_função_aresta(float ax, float ay, float bx, float by, float px, float py) {
+    return (px - ax) * (by - ay) - (py - ay) * (bx - ax);
+}
+
+void rasterizar_triângulo_plano(Tela *tela, VérticeEcrã v0, VérticeEcrã v1, VérticeEcrã v2, uint32_t cor_rgba) {
+    const Vetor3 p0 = v0.posição_ecrã;
+    const Vetor3 p1 = v1.posição_ecrã;
+    const Vetor3 p2 = v2.posição_ecrã;
+
+    const float área_dupla = calcular_função_aresta(p0.x, p0.y, p1.x, p1.y, p2.x, p2.y);
+    if (calcular_valor_absoluto(área_dupla) < ÉPSILON) return;
+
+    const float inv_área = 1.0f / área_dupla;
+
+    /* Caixa envolvente (Bounding Box) recortada aos limites da tela */
+    int min_x = (int)obter_mínimo(p0.x, obter_mínimo(p1.x, p2.x));
+    int min_y = (int)obter_mínimo(p0.y, obter_mínimo(p1.y, p2.y));
+    int max_x = (int)obter_máximo(p0.x, obter_máximo(p1.x, p2.x)) + 1;
+    int max_y = (int)obter_máximo(p0.y, obter_máximo(p1.y, p2.y)) + 1;
+
+    if (min_x < 0) min_x = 0;
+    if (min_y < 0) min_y = 0;
+    if (max_x > tela->largura) max_x = tela->largura;
+    if (max_y > tela->altura) max_y = tela->altura;
+
+    for (int y = min_y; y < max_y; ++y) {
+        const float py = (float)y + 0.5f;
+        const size_t deslocamento_linha = (size_t)y * (size_t)tela->largura;
+
+        for (int x = min_x; x < max_x; ++x) {
+            const float px = (float)x + 0.5f;
+
+            /* Pesos baricêntricos não normalizados */
+            const float w0 = calcular_função_aresta(p1.x, p1.y, p2.x, p2.y, px, py);
+            const float w1 = calcular_função_aresta(p2.x, p2.y, p0.x, p0.y, px, py);
+            const float w2 = calcular_função_aresta(p0.x, p0.y, p1.x, p1.y, px, py);
+
+            /* Aceita se todos os pesos tiverem o mesmo sinal da área */
+            if ((w0 >= 0.0f && w1 >= 0.0f && w2 >= 0.0f && área_dupla > 0.0f) ||
+                (w0 <= 0.0f && w1 <= 0.0f && w2 <= 0.0f && área_dupla < 0.0f)) {
+
+                const float b0 = w0 * inv_área;
+                const float b1 = w1 * inv_área;
+                const float b2 = w2 * inv_área;
+
+                /* Interpolação linear da profundidade NDC [0.0, 1.0] */
+                const float z = b0 * p0.z + b1 * p1.z + b2 * p2.z;
+                const size_t índice = deslocamento_linha + (size_t)x;
+
+                if (z < tela->profundidade[índice]) {
+                    tela->profundidade[índice] = z;
+                    tela->píxeis[índice] = cor_rgba;
+                }
+            }
+        }
+    }
+}
+
+void rasterizar_triângulo_interpolado(Tela *tela, VérticeEcrã v0, VérticeEcrã v1, VérticeEcrã v2) {
+    const Vetor3 p0 = v0.posição_ecrã;
+    const Vetor3 p1 = v1.posição_ecrã;
+    const Vetor3 p2 = v2.posição_ecrã;
+
+    const float área_dupla = calcular_função_aresta(p0.x, p0.y, p1.x, p1.y, p2.x, p2.y);
+    if (calcular_valor_absoluto(área_dupla) < ÉPSILON) return;
+
+    const float inv_área = 1.0f / área_dupla;
+
+    /* Desempacota as cores dos 3 vértices fora dos ciclos para máxima velocidade */
+    uint8_t r0, g0, b0_cor, a0;
+    uint8_t r1, g1, b1_cor, a1;
+    uint8_t r2, g2, b2_cor, a2;
+    desempacotar_cor_rgba(v0.cor, &r0, &g0, &b0_cor, &a0);
+    desempacotar_cor_rgba(v1.cor, &r1, &g1, &b1_cor, &a1);
+    desempacotar_cor_rgba(v2.cor, &r2, &g2, &b2_cor, &a2);
+
+    int min_x = (int)obter_mínimo(p0.x, obter_mínimo(p1.x, p2.x));
+    int min_y = (int)obter_mínimo(p0.y, obter_mínimo(p1.y, p2.y));
+    int max_x = (int)obter_máximo(p0.x, obter_máximo(p1.x, p2.x)) + 1;
+    int max_y = (int)obter_máximo(p0.y, obter_máximo(p1.y, p2.y)) + 1;
+
+    if (min_x < 0) min_x = 0;
+    if (min_y < 0) min_y = 0;
+    if (max_x > tela->largura) max_x = tela->largura;
+    if (max_y > tela->altura) max_y = tela->altura;
+
+    for (int y = min_y; y < max_y; ++y) {
+        const float py = (float)y + 0.5f;
+        const size_t deslocamento_linha = (size_t)y * (size_t)tela->largura;
+
+        for (int x = min_x; x < max_x; ++x) {
+            const float px = (float)x + 0.5f;
+
+            const float w0 = calcular_função_aresta(p1.x, p1.y, p2.x, p2.y, px, py);
+            const float w1 = calcular_função_aresta(p2.x, p2.y, p0.x, p0.y, px, py);
+            const float w2 = calcular_função_aresta(p0.x, p0.y, p1.x, p1.y, px, py);
+
+            if ((w0 >= 0.0f && w1 >= 0.0f && w2 >= 0.0f && área_dupla > 0.0f) ||
+                (w0 <= 0.0f && w1 <= 0.0f && w2 <= 0.0f && área_dupla < 0.0f)) {
+
+                const float bar0 = w0 * inv_área;
+                const float bar1 = w1 * inv_área;
+                const float bar2 = w2 * inv_área;
+
+                const float z = bar0 * p0.z + bar1 * p1.z + bar2 * p2.z;
+                const size_t índice = deslocamento_linha + (size_t)x;
+
+                if (z < tela->profundidade[índice]) {
+                    /* Correção de perspetiva: interpola 1/w e recupera w real */
+                    const float inv_w_interp = bar0 * v0.inverso_w + bar1 * v1.inverso_w + bar2 * v2.inverso_w;
+                    const float w_real = 1.0f / inv_w_interp;
+
+                    const float p_bar0 = (bar0 * v0.inverso_w) * w_real;
+                    const float p_bar1 = (bar1 * v1.inverso_w) * w_real;
+                    const float p_bar2 = (bar2 * v2.inverso_w) * w_real;
+
+                    const uint8_t r = (uint8_t)(p_bar0 * (float)r0 + p_bar1 * (float)r1 + p_bar2 * (float)r2);
+                    const uint8_t g = (uint8_t)(p_bar0 * (float)g0 + p_bar1 * (float)g1 + p_bar2 * (float)g2);
+                    const uint8_t b = (uint8_t)(p_bar0 * (float)b0_cor + p_bar1 * (float)b1_cor + p_bar2 * (float)b2_cor);
+                    const uint8_t a = (uint8_t)(p_bar0 * (float)a0 + p_bar1 * (float)a1 + p_bar2 * (float)a2);
+
+                    tela->profundidade[índice] = z;
+                    tela->píxeis[índice] = empacotar_cor_rgba(r, g, b, a);
+                }
+            }
+        }
+    }
 }
 
 int main() {
