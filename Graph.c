@@ -66,8 +66,8 @@ bool has_isolated_vertices(const Graph *g);
 bool is_tournament(const Graph *g);
 bool hasNegativeWeights(const Graph *g);
 bool isCubic(const Graph *g);
-bool hasDirectedCycle(const Graph *g);
-bool hasUndirectedCycle(const Graph *g);
+bool has_directed_cycle(const Graph *g);
+bool has_undirected_cycle(const Graph *g);
 bool hasNegativeCycle(const Graph *g);
 bool is_self_complementary(const Graph *g);
 bool is_chordal(const Graph *g);
@@ -333,6 +333,7 @@ unsigned get_first_vertex_in_subset(const Graph *g, const bool *set);
 unsigned calculate_cut_size(const Graph *g, const bool *set);
 unsigned calculateBandwidth(const Graph *g, const unsigned *ordering);
 unsigned calculate_layout_pathwidth(const Graph *g, const unsigned *ordering);
+unsigned count_subgraph_isomorphisms(const Graph *g1, const Graph *g2);
 
 unsigned *get_in_degrees(const Graph *g);
 unsigned *get_out_degrees(const Graph *g);
@@ -803,8 +804,7 @@ bool has_parallel_edges(const Graph *g) {
 }
 
 bool is_directed_forest(const Graph *g) {
-  if (!g) return false;
-  if (hasDirectedCycle(g)) return false;
+  if (!is_valid(g) || has_directed_cycle(g)) return false;
   for (unsigned v = 0; v < g->size; v++)
     if (getInDegree(g, v) > 1)
       return false;
@@ -812,15 +812,16 @@ bool is_directed_forest(const Graph *g) {
 }
 
 bool is_undirected_forest(const Graph *g) {
-  return isUndirected(g) && !hasUndirectedCycle(g);
+  return isUndirected(g) && !has_self_loops(g) && count_undirected_edges(g) == g->size - count_components(g);
 }
 
 bool is_directed_tree(const Graph *g) {
-  return is_valid(g) && g->size > 0 && count_directed_edges(g) == g->size - 1 && can_reach_all(g, find_source(g));
+  return g && g->size > 0 && is_directed_forest(g) && count_sources(g) == 1;
 }
 
 bool is_undirected_tree(const Graph *g) {
-  return is_valid(g) && g->size > 0 && isUndirected(g) && !hasUndirectedCycle(g) && is_weakly_connected(g);
+  return is_valid(g) && g->size > 0 && isUndirected(g) && !has_self_loops(g) &&
+    count_undirected_edges(g) == g->size - 1 && is_weakly_connected(g);
 }
 
 bool is_directed_path_graph(const Graph *g) {
@@ -971,43 +972,15 @@ bool isCubic(const Graph *g) {
   return isKRegular(g, 3);
 }
 
-static bool hasDirectedCycleDfs(const Graph *g, unsigned v, char visited[g->size]) {
-  visited[v] = 1;
-  for (Edge *e = g->edges[v]; e; e = e->next)
-    if (visited[e->destination] == 1 || (visited[e->destination] == 0 && hasDirectedCycleDfs(g, e->destination, visited)))
-      return true;
-  visited[v] = 2;
-  return false;
-}
-
-bool hasDirectedCycle(const Graph *g) {
+bool has_directed_cycle(const Graph *g) {
   if (!is_valid(g)) return false;
-  char visited[g->size] = {};
-  for (unsigned v = 0; v < g->size; v++)
-    if (visited[v] == 0 && hasDirectedCycleDfs(g, v, visited))
-      return true;
-  return false;
+  unsigned *order = get_topological_sort(g);
+  free(order);
+  return !order;
 }
 
-static bool hasUndirectedCycleDfs(const Graph *g, unsigned v, unsigned parent, bool visited[g->size]) {
-  visited[v] = true;
-  for (Edge *e = g->edges[v]; e; e = e->next)
-    if (e->destination < g->size && visited[e->destination]) {
-      if (e->destination != parent)
-        return true;
-    } else if (hasUndirectedCycleDfs(g, e->destination, v, visited)) {
-      return true;
-    }
-  return false;
-}
-
-bool hasUndirectedCycle(const Graph *g) {
-  if (!g || g->size == 0 || !g->edges) return false;
-  bool visited[g->size] = {};
-  for (unsigned v = 0; v < g->size; v++)
-    if (!visited[v] && hasUndirectedCycleDfs(g, v, UINT_MAX, visited))
-      return true;
-  return false;
+bool has_undirected_cycle(const Graph *g) {
+  return isUndirected(g) && !is_undirected_forest(g);
 }
 
 bool hasNegativeCycle(const Graph *g) {
@@ -1871,12 +1844,13 @@ bool is_spanning_subgraph(const Graph *subgraph, const Graph *g) {
 }
 
 bool is_spanning_directed_tree(const Graph *tree, const Graph *g) {
-  return tree && g && tree->size == g->size && tree->size > 0 && count_directed_edges(tree) == tree->size - 1 &&
-    is_weakly_connected(tree) && is_spanning_subgraph(tree, g);
+  return is_directed_tree(tree) && is_spanning_subgraph(tree, g);
 }
 
 bool is_spanning_undirected_tree(const Graph *tree, const Graph *g) {
-  return is_undirected_tree(tree) && is_spanning_subgraph(g, tree);
+  return is_valid(tree) && tree->size > 0 && isUndirected(tree) && !has_self_loops(tree) &&
+    count_undirected_edges(tree) == tree->size - 1 && is_weakly_connected(tree) &&
+    is_spanning_subgraph(tree, g);
 }
 
 bool is_isomorphic(const Graph *g1, const Graph *g2) {
@@ -2176,7 +2150,7 @@ static void findArticulationPointsDfs(
     unsigned removed = g->size - get_subset_size(g, kept);
     if (removed < min_removed) {
       Graph *subgraph = create_induced_subgraph(g, kept);
-      bool cyclic = subgraph && hasDirectedCycle(subgraph);
+      bool cyclic = subgraph && has_directed_cycle(subgraph);
       destroy_graph(subgraph);
       if (!cyclic) {
         min_removed = removed;
@@ -4956,6 +4930,33 @@ unsigned calculate_layout_pathwidth(const Graph *g, const unsigned *ordering) {
     if (separation > maximum) maximum = separation;
   }
   return maximum;
+}
+
+static unsigned count_subgraph_iso_rec(const Graph *g1, const Graph *g2, unsigned v1, unsigned map[g1->size], bool used[g2->size]) {
+  if (v1 == g1->size) {
+    for (unsigned u = 0; u < g1->size; u++)
+      for (unsigned v = 0; v < g1->size; v++)
+        if (count_matching_edges(g1, u, v) > count_matching_edges(g2, map[u], map[v]))
+          return 0;
+    return 1;
+  }
+  unsigned total = 0;
+  for (unsigned v2 = 0; v2 < g2->size; v2++)
+    if (!used[v2]) {
+      used[v2] = true;
+      map[v1] = v2;
+      total += count_subgraph_iso_rec(g1, g2, v1 + 1, map, used);
+      used[v2] = false;
+    }
+  return total;
+}
+
+unsigned count_subgraph_isomorphisms(const Graph *g1, const Graph *g2) {
+  if (!is_valid(g1) || !is_valid(g2) || g1->size > g2->size) return 0;
+  if (g1->size == 0) return 1;
+  unsigned map[g1->size] = {};
+  bool used[g2->size] = {};
+  return count_subgraph_iso_rec(g1, g2, 0, map, used);
 }
 
 
