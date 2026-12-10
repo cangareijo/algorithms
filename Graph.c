@@ -2188,23 +2188,16 @@ static void findArticulationPointsDfs(
 }
 
 [[nodiscard]] bool *findVertexCut(const Graph *g) {
-  if (!g || g->size <= 1 || !g->edges || !is_weakly_connected(g) || isComplete(g)) return nullptr;
-  bool *best = calloc(g->size, sizeof(bool));
-  if (!best) return nullptr;
-  unsigned min_cut = g->size;
-  bool kept[g->size] = {};
-  while (next_subset(g->size, kept)) {
-    unsigned removed = g->size - get_subset_size(g, kept);
-    if (removed >= min_cut) continue;
-    Graph *sub = create_induced_subgraph(g, kept);
-    bool disconnected = !sub || !is_weakly_connected(sub);
-    destroy_graph(sub);
-    if (disconnected) {
-      min_cut = removed;
-      for (unsigned v = 0; v < g->size; v++) best[v] = !kept[v];
+  if (!g || g->size <= 1) return nullptr;
+  unsigned global = calculate_vertex_connectivity(g);
+  if (global >= g->size - 1) return nullptr;
+  for (unsigned u = 0; u < g->size; u++)
+    for (unsigned v = 0; v < g->size; v++) {
+      if (u == v || has_directed_edge(g, u, v)) continue;
+      unsigned local = calculate_local_vertex_connectivity(g, u, v);
+      if (local == global) return getLocalVertexCut(g, u, v);
     }
-  }
-  return best;
+  return nullptr;
 }
 
 [[nodiscard]] bool *find_minimum_dominating_set(const Graph *g) {
