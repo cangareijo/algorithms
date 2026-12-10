@@ -15,7 +15,6 @@ bool next_subset(unsigned n, bool *s);
 bool next_permutation(unsigned n, unsigned *p);
 bool **allocateFalseMatrix(unsigned m, unsigned n);
 
-void copy_unsigned_array(unsigned n, unsigned *destination, const unsigned *source);
 void swap_unsigned(unsigned *a, unsigned *b);
 bool equal_unsigned_arrays(unsigned n, const unsigned *a, const unsigned *b);
 unsigned unsignedMinimum(unsigned a, unsigned b);
@@ -117,8 +116,6 @@ bool isVertexCover(const Graph *g, const bool *set);
 bool is_dominating_set(const Graph *g, const bool *set);
 bool is_total_dominating_set(const Graph *g, const bool *set);
 bool is_roman_dominating_set(const Graph *g, const char *set);
-bool is_connected_subset(const Graph *g, const bool *set);
-bool is_subgraph_cyclic(const Graph *g, const bool *set);
 bool is_dominated_vertex(const Graph *g, const bool *set, unsigned v);
 bool is_totally_dominated_vertex(const Graph *g, const bool *set, unsigned v);
 bool is_clique_extension(const Graph *g, const bool *set, unsigned v);
@@ -334,8 +331,6 @@ unsigned get_weighted_edge_occurrence(const Graph *g, unsigned v, const Edge *e)
 unsigned get_subset_size(const Graph *g, const bool *set);
 unsigned get_first_vertex_in_subset(const Graph *g, const bool *set);
 unsigned calculate_cut_size(const Graph *g, const bool *set);
-unsigned count_subgraph_components(const Graph *g, const bool *set);
-unsigned calculate_subgraph_maximum_component_size(const Graph *g, const bool *set);
 unsigned calculateBandwidth(const Graph *g, const unsigned *ordering);
 unsigned calculate_layout_pathwidth(const Graph *g, const unsigned *ordering);
 
@@ -428,7 +423,6 @@ double calculate_cosine_similarity(const Graph *g, unsigned u, unsigned v);
 double calculateSubgraphDensity(const Graph *g, const bool *set);
 double calculateConductance(const Graph *g, const bool *set);
 double calculateNormalizedCut(const Graph *g, const bool *set);
-double calculate_subgraph_efficiency(const Graph *g, const bool *set);
 double calculateModularity(const Graph *g, const unsigned *partition);
 double calculatePathWeight(const Graph *g, const unsigned *path, unsigned length);
 
@@ -508,12 +502,6 @@ bool next_permutation(unsigned n, unsigned *p) {
 }
 
 
-
-// Delete me
-void copy_unsigned_array(unsigned n, unsigned *destination, const unsigned *source) {
-  if (!destination || !source) return;
-  for (unsigned i = 0; i < n; i++) destination[i] = source[i];
-}
 
 void swap_unsigned(unsigned *a, unsigned *b) {
   if (!a || !b) return;
@@ -1592,24 +1580,6 @@ bool is_total_dominating_set(const Graph *g, const bool *set) {
   return true;
 }
 
-// Delete me
-bool is_connected_subset(const Graph *g, const bool *set) {
-  Graph *sub = create_induced_subgraph(g, set);
-  bool connected = sub && is_weakly_connected(sub);
-  destroy_graph(sub);
-  return connected;
-}
-
-// Delete me
-bool is_subgraph_cyclic(const Graph *g, const bool *set) {
-  if (!g || g->size == 0 || !g->edges || !set) return false;
-  Graph *subgraph = create_induced_subgraph(g, set);
-  if (!subgraph) return false;
-  bool cyclic = hasDirectedCycle(subgraph);
-  destroy_graph(subgraph);
-  return cyclic;
-}
-
 bool is_dominated_vertex(const Graph *g, const bool *set, unsigned v) {
   if (!g || !g->edges || !set || v >= g->size) return false;
   if (set[v]) return true;
@@ -2204,25 +2174,37 @@ static void findArticulationPointsDfs(
   unsigned min_removed = g->size + 1;
   do {
     unsigned removed = g->size - get_subset_size(g, kept);
-    if (removed < min_removed && !is_subgraph_cyclic(g, kept)) {
-      min_removed = removed;
-      for (unsigned v = 0; v < g->size; v++) best[v] = !kept[v];
+    if (removed < min_removed) {
+      Graph *subgraph = create_induced_subgraph(g, kept);
+      bool cyclic = subgraph && hasDirectedCycle(subgraph);
+      destroy_graph(subgraph);
+      if (!cyclic) {
+        min_removed = removed;
+        for (unsigned v = 0; v < g->size; v++) best[v] = !kept[v];
+      }
     }
   } while (next_subset(g->size, kept));
   return best;
 }
 
 [[nodiscard]] bool *findVertexCut(const Graph *g) {
-  if (!g || g->size <= 1) return nullptr;
-  unsigned global = calculate_vertex_connectivity(g);
-  if (global >= g->size - 1) return nullptr;
-  for (unsigned u = 0; u < g->size; u++)
-    for (unsigned v = 0; v < g->size; v++) {
-      if (u == v || has_directed_edge(g, u, v)) continue;
-      unsigned local = calculate_local_vertex_connectivity(g, u, v);
-      if (local == global) return getLocalVertexCut(g, u, v);
+  if (!g || g->size <= 1 || !g->edges || !is_weakly_connected(g) || isComplete(g)) return nullptr;
+  bool *best = calloc(g->size, sizeof(bool));
+  if (!best) return nullptr;
+  unsigned min_cut = g->size;
+  bool kept[g->size] = {};
+  while (next_subset(g->size, kept)) {
+    unsigned removed = g->size - get_subset_size(g, kept);
+    if (removed >= min_cut) continue;
+    Graph *sub = create_induced_subgraph(g, kept);
+    bool disconnected = !sub || !is_weakly_connected(sub);
+    destroy_graph(sub);
+    if (disconnected) {
+      min_cut = removed;
+      for (unsigned v = 0; v < g->size; v++) best[v] = !kept[v];
     }
-  return nullptr;
+  }
+  return best;
 }
 
 [[nodiscard]] bool *find_minimum_dominating_set(const Graph *g) {
@@ -2267,9 +2249,14 @@ static void findArticulationPointsDfs(
   unsigned best_size = g->size + 1;
   while (next_subset(g->size, current)) {
     unsigned size = get_subset_size(g, current);
-    if (size < best_size && is_dominating_set(g, current) && is_connected_subset(g, current)) {
-      best_size = size;
-      for (unsigned v = 0; v < g->size; v++) best[v] = current[v];
+    if (size < best_size && is_dominating_set(g, current)) {
+      Graph *sub = create_induced_subgraph(g, current);
+      bool connected = sub && is_weakly_connected(sub);
+      destroy_graph(sub);
+      if (connected) {
+        best_size = size;
+        for (unsigned v = 0; v < g->size; v++) best[v] = current[v];
+      }
     }
   }
   if (best_size <= g->size) return best;
@@ -2974,7 +2961,7 @@ static void graph_to_canonical_string_recursive(const Graph *g, unsigned *permut
           arcs++;
     if (arcs < min_arcs) {
       min_arcs = arcs;
-      copy_unsigned_array(n, best_p, p);
+      for (unsigned i = 0; i < n; i++) best_p[i] = p[i];
     }
   } while (next_permutation(n, p));
   for (unsigned i = 0; i < n; i++) pos[best_p[i]] = i;
@@ -4226,15 +4213,19 @@ unsigned calculateDegeneracy(const Graph *g) {
 }
 
 unsigned calculate_vertex_connectivity(const Graph *g) {
-  if (!g || g->size <= 1) return 0;
-  unsigned minimum = g->size - 1;
-  for (unsigned u = 0; u < g->size; u++)
-    for (unsigned v = 0; v < g->size; v++) {
-      if (u == v) continue;
-      unsigned local = calculate_local_vertex_connectivity(g, u, v);
-      if (local < minimum) minimum = local;
-    }
-  return minimum;
+  if (!g || g->size <= 1 || !g->edges || !is_weakly_connected(g)) return 0;
+  if (isComplete(g)) return g->size - 1;
+  unsigned min_cut = g->size - 1;
+  bool kept[g->size] = {};
+  while (next_subset(g->size, kept)) {
+    unsigned removed = g->size - get_subset_size(g, kept);
+    if (removed >= min_cut) continue;
+    Graph *sub = create_induced_subgraph(g, kept);
+    bool disconnected = !sub || !is_weakly_connected(sub);
+    destroy_graph(sub);
+    if (disconnected) min_cut = removed;
+  }
+  return min_cut;
 }
 
 unsigned calculate_edge_connectivity(const Graph *g) {
@@ -4507,7 +4498,10 @@ unsigned calculate_graph_integrity(const Graph *g) {
   bool kept[g->size] = {};
   unsigned minimum = g->size;
   do {
-    unsigned score = g->size - get_subset_size(g, kept) + calculate_subgraph_maximum_component_size(g, kept);
+    Graph *sub = create_induced_subgraph(g, kept);
+    if (!sub) continue;
+    unsigned score = g->size - get_subset_size(g, kept) + calculate_maximum_component_size(sub);
+    destroy_graph(sub);
     if (score < minimum) minimum = score;
   } while (next_subset(g->size, kept));
   return minimum;
@@ -4929,26 +4923,6 @@ unsigned calculate_cut_size(const Graph *g, const bool *set) {
       if (e->destination < g->size && set[v] && !set[e->destination])
         n++;
   return n;
-}
-
-// Delete me
-unsigned count_subgraph_components(const Graph *g, const bool *set) {
-  if (!g || g->size == 0 || !g->edges || !set) return 0;
-  Graph *sub = create_induced_subgraph(g, set);
-  if (!sub) return 0;
-  unsigned count = count_components(sub);
-  destroy_graph(sub);
-  return count;
-}
-
-// Delete me
-unsigned calculate_subgraph_maximum_component_size(const Graph *g, const bool *set) {
-  if (!g || g->size == 0 || !g->edges || !set) return 0;
-  Graph *sub = create_induced_subgraph(g, set);
-  if (!sub) return 0;
-  unsigned max_size = calculate_maximum_component_size(sub);
-  destroy_graph(sub);
-  return max_size;
 }
 
 unsigned calculateBandwidth(const Graph *g, const unsigned *ordering) {
@@ -6046,13 +6020,17 @@ static void find_max_clique(
       free(gen);
       return nullptr;
     }
-    copy_unsigned_array(n, gen[num_gen++], p);
+    for (unsigned i = 0; i < n; i++) gen[num_gen][i] = p[i];
+    num_gen++;
     for (unsigned s = 0; s < sub_sz; s++)
       for (unsigned r = 0; r < num_gen; r++) {
         for (unsigned i = 0; i < n; i++) prod[i] = sub[s][gen[r][i]];
         bool exists = false;
         for (unsigned t = 0; t < sub_sz && !exists; t++) exists = equal_unsigned_arrays(n, prod, sub[t]);
-        if (!exists) copy_unsigned_array(n, sub[sub_sz++], prod);
+        if (!exists) {
+          for (unsigned i = 0; i < n; i++) sub[sub_sz][i] = prod[i];
+          sub_sz++;
+        }
       }
   }
   return gen;
@@ -6561,13 +6539,16 @@ double calculate_symmetry_ratio(const Graph *g) {
 
 double calculate_vulnerability_index(const Graph *g) {
   if (!g || g->size <= 1) return NAN;
+  double base = calculate_global_efficiency(g);
   bool keep[g->size];
   for (unsigned v = 0; v < g->size; v++) keep[v] = true;
-  double base = calculate_subgraph_efficiency(g, keep);
   double maximum = 0;
   for (unsigned v = 0; v < g->size; v++) {
     keep[v] = false;
-    double vulnerability = 1 - calculate_subgraph_efficiency(g, keep) / base;
+    Graph *sub = create_induced_subgraph(g, keep);
+    double eff = sub ? calculate_global_efficiency(sub) : 0;
+    destroy_graph(sub);
+    double vulnerability = 1 - eff / base;
     if (vulnerability > maximum) maximum = vulnerability;
     keep[v] = true;
   }
@@ -6579,12 +6560,15 @@ double calculate_graph_tenacity(const Graph *graph) {
   bool kept[graph->size] = {};
   double minimum = INFINITY;
   while (next_subset(graph->size, kept)) {
-    unsigned components = count_subgraph_components(graph, kept);
+    Graph *sub = create_induced_subgraph(graph, kept);
+    if (!sub) continue;
+    unsigned components = count_components(sub);
     if (components > 1) {
       unsigned removed = graph->size - get_subset_size(graph, kept);
-      double score = ((double)removed + calculate_subgraph_maximum_component_size(graph, kept)) / components;
+      double score = ((double)removed + calculate_maximum_component_size(sub)) / components;
       if (score < minimum) minimum = score;
     }
+    destroy_graph(sub);
   }
   return minimum;
 }
@@ -6594,7 +6578,10 @@ double calculate_scattering_number(const Graph *g) {
   bool kept[g->size] = {};
   double scattering = -INFINITY;
   while (next_subset(g->size, kept)) {
-    unsigned components = count_subgraph_components(g, kept);
+    Graph *sub = create_induced_subgraph(g, kept);
+    if (!sub) continue;
+    unsigned components = count_components(sub);
+    destroy_graph(sub);
     if (components > 1) {
       double score = (double)components - (g->size - get_subset_size(g, kept));
       if (score > scattering) scattering = score;
@@ -6745,8 +6732,13 @@ double calculate_local_efficiency(const Graph *g, unsigned v) {
   for (Edge *e = g->edges[v]; e; e = e->next)
     if (e->destination != v && e->destination < g->size)
       neighbor[e->destination] = true;
-  return calculate_subgraph_efficiency(g, neighbor);
+  Graph *subgraph = create_induced_subgraph(g, neighbor);
+  if (!subgraph) return 0;
+  double efficiency = calculate_global_efficiency(subgraph);
+  destroy_graph(subgraph);
+  return efficiency;
 }
+
 
 double get_weight(const Graph *g, unsigned u, unsigned v) {
   if (!g || !g->edges || u >= g->size) return 0;
@@ -6955,15 +6947,6 @@ double calculateNormalizedCut(const Graph *g, const bool *set) {
   double term_a = volume_a > 0 ? cut_weight / volume_a : 0;
   double term_b = volume_b > 0 ? cut_weight / volume_b : 0;
   return term_a + term_b;
-}
-
-// Delete me
-double calculate_subgraph_efficiency(const Graph *g, const bool *set) {
-  Graph *sub = create_induced_subgraph(g, set);
-  if (!sub) return 0;
-  double eff = calculate_global_efficiency(sub);
-  destroy_graph(sub);
-  return eff;
 }
 
 double calculateModularity(const Graph *g, const unsigned *partition) {
