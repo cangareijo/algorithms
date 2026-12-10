@@ -147,7 +147,7 @@ bool is_isomorphism(const Graph *g1, const Graph *g2, const unsigned *mapping);
 
 bool *graphCenter(const Graph *g);
 bool *graphPeriphery(const Graph *g);
-bool *findArticulationPoints(const Graph *g);
+bool *find_articulation_points(const Graph *g);
 bool *find_maximum_clique(const Graph *g);
 bool *findApproximatedMaximumClique(const Graph *g);
 bool *getIsolatedVertices(const Graph *g);
@@ -346,7 +346,7 @@ unsigned *find_optimal_vertex_coloring(const Graph *g);
 unsigned *findWelchPowellGraphColoring(const Graph *g);
 unsigned *find_greedy_edge_coloring(const Graph *g);
 unsigned *find_optimal_edge_coloring(const Graph *g);
-unsigned *getStronglyConnectedComponents(const Graph *g);
+unsigned *get_strongly_connected_components(const Graph *g);
 unsigned *get_topological_sort(const Graph *g);
 unsigned *findMaximumBipartiteMatching(const Graph *g);
 unsigned *find_maximum_unweighted_matching(const Graph *g);
@@ -384,7 +384,7 @@ double calculateAverageClusteringCoefficient(const Graph *g);
 double calculate_directed_weighted_girth(const Graph *g);
 double calculateUndirectedWeightedGirth(const Graph *g);
 double calculate_ford_fulkerson_min_cut(const Graph *g);
-double calculateStoerWagnerMinCut(const Graph *g);
+double calculate_stoer_wagner_min_cut(const Graph *g);
 double calculate_brute_force_min_cut(const Graph *g);
 double calculate_min_cut(const Graph *g);
 double calculate_graph_energy(const Graph *g);
@@ -1935,35 +1935,12 @@ bool is_isomorphism(const Graph *g1, const Graph *g2, const unsigned *mapping) {
   return periphery;
 }
 
-static void findArticulationPointsDfs(
-  const Graph *g, unsigned u, unsigned parent, unsigned *timer, unsigned *discovery, unsigned *low, bool *articulations)
-{
-  discovery[u] = low[u] = ++(*timer);
-  unsigned children = 0;
-  for (Edge *e = g->edges[u]; e; e = e->next) {
-    if (e->destination >= g->size || e->destination == parent) continue;
-    if (discovery[e->destination] > 0) {
-      low[u] = unsignedMinimum(low[u], discovery[e->destination]);
-    } else {
-      children++;
-      findArticulationPointsDfs(g, e->destination, u, timer, discovery, low, articulations);
-      low[u] = unsignedMinimum(low[u], low[e->destination]);
-      if (parent != u && low[e->destination] >= discovery[u]) articulations[u] = true;
-    }
-  }
-  if (parent == u && children > 1) articulations[u] = true;
-}
-
-[[nodiscard]] bool *findArticulationPoints(const Graph *g) {
-  if (!is_valid(g) || g->size == 0) return nullptr;
+[[nodiscard]] bool *find_articulation_points(const Graph *g) {
+  if (!is_valid(g)) return nullptr;
   bool *articulations = calloc(g->size, sizeof(bool));
-  if (!articulations) return nullptr;
-  unsigned discovery[g->size] = {};
-  unsigned low[g->size] = {};
-  unsigned timer = 0;
+  if (g->size == 0 || !articulations) return articulations;
   for (unsigned v = 0; v < g->size; v++)
-    if (discovery[v] == 0)
-      findArticulationPointsDfs(g, v, v, &timer, discovery, low, articulations);
+    articulations[v] = isArticulationVertex(g, v);
   return articulations;
 }
 
@@ -3135,7 +3112,7 @@ static void createCactusGraphDfs(
 [[nodiscard]] Graph *create_strongly_connected_components_quotient(const Graph *g) {
   if (!g || (g->size > 0 && !g->edges)) return nullptr;
   if (g->size == 0) return create_graph(0);
-  unsigned *scc = getStronglyConnectedComponents(g);
+  unsigned *scc = get_strongly_connected_components(g);
   Graph *q = create_graph(countStronglyConnectedComponents(g));
   if (!scc || !q) {
     free(scc);
@@ -3814,7 +3791,7 @@ unsigned count_weakly_connected_components(const Graph *g) {
 
 unsigned countStronglyConnectedComponents(const Graph *g) {
   if (!g || g->size == 0) return 0;
-  unsigned *components = getStronglyConnectedComponents(g);
+  unsigned *components = get_strongly_connected_components(g);
   if (!components) return 0;
   unsigned count = 0;
   for (unsigned v = 0; v < g->size; v++)
@@ -5192,48 +5169,20 @@ static bool find_optimal_edge_coloring_recursive(const Graph *g, unsigned *color
   return nullptr;
 }
 
-[[nodiscard]] unsigned *getStronglyConnectedComponents(const Graph *g) {
-  if (!g || !g->edges) return nullptr;
-  unsigned *queue = malloc(g->size * sizeof(unsigned));
-  bool *visited = malloc(g->size * sizeof(bool));
-  Graph *transpose = createTranspose(g);
+[[nodiscard]] unsigned *get_strongly_connected_components(const Graph *g) {
+  if (!is_valid(g)) return nullptr;
   unsigned *components = malloc(g->size * sizeof(unsigned));
-  if (!queue || !visited || !transpose || !components) {
-    free(queue);
-    free(visited);
-    destroy_graph(transpose);
-    free(components);
-    return nullptr;
+  if (g->size == 0 || !components) return components;
+  for (unsigned v = 0; v < g->size; v++) {
+    components[v] = v;
+    for (unsigned u = 0; u < v; u++)
+      if (has_path(g, u, v) && has_path(g, v, u)) {
+        components[v] = u;
+        break;
+      }
   }
-  for (unsigned v = 0; v < g->size; v++) components[v] = UINT_MAX;
-  for (unsigned u = 0; u < g->size; u++) {
-    if (components[u] < UINT_MAX) continue;
-    for (unsigned v = 0; v < g->size; v++) visited[v] = false;
-    unsigned head = 0, tail = 0;
-    visited[u] = true;
-    queue[tail++] = u;
-    while (head < tail)
-      for (Edge *e = g->edges[queue[head++]]; e; e = e->next)
-        if (e->destination < g->size && !visited[e->destination]) {
-          visited[e->destination] = true;
-          queue[tail++] = e->destination;
-        }
-    components[u] = u;
-    head = tail = 0;
-    queue[tail++] = u;
-    while (head < tail)
-      for (Edge *e = transpose->edges[queue[head++]]; e; e = e->next)
-        if (e->destination < transpose->size && components[e->destination] == UINT_MAX && visited[e->destination]) {
-          components[e->destination] = u;
-          queue[tail++] = e->destination;
-        }
-  }
-  free(queue);
-  free(visited);
-  destroy_graph(transpose);
   return components;
 }
-
 [[nodiscard]] unsigned *get_topological_sort(const Graph *g) {
   if (!g || (g->size > 0 && !g->edges)) return nullptr;
   unsigned *order = malloc(g->size * sizeof(unsigned));
@@ -6197,61 +6146,40 @@ double calculate_ford_fulkerson_min_cut(const Graph *g) {
   return cut;
 }
 
-double calculateStoerWagnerMinCut(const Graph *g) {
+double calculate_stoer_wagner_min_cut(const Graph *g) {
   if (!is_valid(g) || g->size < 2) return 0;
-
-  unsigned n = g->size;
-  double w[n][n] = {};
-  for (unsigned u = 0; u < n; u++)
-    for (Edge *e = g->edges[u]; e; e = e->next)
-      w[u][e->destination] += e->weight;
-
-  double minCut = INFINITY;
-
-  while (n > 1) {
-    double distance[n] = {};
-    bool visited[n] = {};
+  double w[g->size][g->size] = {};
+  for (unsigned v = 0; v < g->size; v++)
+    for (Edge *e = g->edges[v]; e; e = e->next)
+      w[v][e->destination] += e->weight;
+  bool active[g->size];
+  for (unsigned v = 0; v < g->size; v++) active[v] = true;
+  double cut = INFINITY;
+  for (unsigned remaining = g->size; remaining > 1; remaining--) {
+    double distance[g->size] = {};
+    bool added[g->size] = {};
     unsigned previous = 0, current = 0;
-
-    for (unsigned step = 0; step < n; step++) {
-      unsigned bestV = UINT_MAX;
-
-      for (unsigned v = 0; v < n; v++)
-        if (!visited[v] && (bestV == UINT_MAX || distance[v] > distance[bestV]))
-          bestV = v;
-
-      visited[bestV] = true;
+    for (unsigned step = 0; step < remaining; step++) {
+      unsigned best = UINT_MAX;
+      for (unsigned v = 0; v < g->size; v++)
+        if (active[v] && !added[v] && (best == UINT_MAX || distance[v] > distance[best]))
+          best = v;
+      added[best] = true;
       previous = current;
-      current = bestV;
-
-      for (unsigned v = 0; v < n; v++)
-        if (!visited[v])
+      current = best;
+      for (unsigned v = 0; v < g->size; v++)
+        if (active[v] && !added[v])
           distance[v] += w[current][v];
     }
-
-    if (distance[current] < minCut) minCut = distance[current];
-
-    for (unsigned v = 0; v < n; v++)
-      if (v != previous && v != current) {
+    if (distance[current] < cut) cut = distance[current];
+    active[current] = false;
+    for (unsigned v = 0; v < g->size; v++)
+      if (active[v] && v != previous) {
         w[previous][v] += w[current][v];
         w[v][previous] += w[v][current];
       }
-
-    unsigned last = n - 1;
-
-    if (current != last) {
-      for (unsigned v = 0; v < n; v++) {
-        w[current][v] = w[last][v];
-        w[v][current] = w[v][last];
-      }
-
-      if (previous == last) previous = current;
-    }
-
-    n--;
   }
-
-  return minCut;
+  return cut;
 }
 
 double calculate_brute_force_min_cut(const Graph *g) {
