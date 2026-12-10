@@ -1,6 +1,8 @@
+#include <SDL3/SDL.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 
 #define PI 3.14159265358979323846f
@@ -19,6 +21,7 @@ float interpolar_linearmente(float início, float fim, float fator);
 /* --- Raízes e Potências --- */
 float calcular_raiz_quadrada(float valor);
 float calcular_inverso_raiz_quadrada(float valor);
+float calcular_potência_inteira(float base, int expoente);
 
 /* --- Trigonometria (Radianos) --- */
 float normalizar_ângulo_radianos(float radianos);
@@ -217,8 +220,6 @@ uint32_t executar_shader_fragmento_phong(
     LuzDirecional luz
 );
 
-
-
 /* --- Rasterizador Completo (Textura + Iluminação por Píxel) --- */
 void rasterizar_triângulo_texturizado(
     Tela *tela,
@@ -229,6 +230,24 @@ void rasterizar_triângulo_texturizado(
     LuzDirecional luz,
     bool usar_filtro_bilinear
 );
+
+typedef struct {
+    uint32_t v0, v1, v2;
+} TriânguloÍndice;
+
+typedef struct {
+    VérticeEntrada *vértices;
+    TriânguloÍndice *triângulos;
+    size_t contagem_vértices;
+    size_t contagem_triângulos;
+} Malha;
+
+/* --- Carregamento de Texturas (.tga sem compressão, 24 ou 32 bits) --- */
+Textura carregar_textura_tga(const char *caminho_ficheiro);
+
+/* --- Carregamento e Libertação de Malhas (.obj Wavefront) --- */
+Malha carregar_malha_obj(const char *caminho_ficheiro);
+void destruir_malha(Malha *malha);
 
 /* =========================================================================
  * FUNÇÕES ESCALARES BÁSICAS
@@ -305,6 +324,17 @@ float calcular_inverso_raiz_quadrada(float valor) {
     x = x * (1.5f - (metade * x * x));
 
     return x;
+}
+
+float calcular_potência_inteira(float base, int expoente) {
+    /* Exponenciação rápida sem powf() para o brilho especular */
+    float resultado = 1.0f;
+    while (expoente > 0) {
+        if (expoente & 1) resultado *= base;
+        base *= base;
+        expoente >>= 1;
+    }
+    return resultado;
 }
 
 /* =========================================================================
@@ -1388,17 +1418,6 @@ VérticeProjetado executar_shader_vértice(
     };
 }
 
-static float calcular_potência_inteira(float base, int expoente) {
-    /* Exponenciação rápida sem powf() para o brilho especular */
-    float resultado = 1.0f;
-    while (expoente > 0) {
-        if (expoente & 1) resultado *= base;
-        base *= base;
-        expoente >>= 1;
-    }
-    return resultado;
-}
-
 uint32_t executar_shader_fragmento_phong(
     uint32_t cor_base,
     Vetor3 normal_interpolada,
@@ -1537,6 +1556,672 @@ void rasterizar_triângulo_texturizado(
     }
 }
 
-int main() {
-    return 0;
+/* =========================================================================
+ * CARREGAMENTO DE TEXTURAS (.TGA)
+ * ========================================================================= */
+
+Textura carregar_textura_tga(const char *caminho_ficheiro) {
+    Textura textura = { .píxeis = nullptr, .largura = 0, .altura = 0 };
+    if (!caminho_ficheiro) return textura;
+
+    FILE *ficheiro = fopen(caminho_ficheiro, "rb");
+    if (!ficheiro) return textura;
+
+    uint8_t cabeçalho[18];
+    if (fread(cabeçalho, 1, 18, ficheiro) != 18) {
+        fclose(ficheiro);
+        return textura;
+    }
+
+    const uint8_t tamanho_id = cabeçalho[0];
+    const uint8_t tipo_imagem = cabeçalho[2];
+    const int largura = (int)cabeçalho[12] | ((int)cabeçalho[13] << 8);
+    const int altura  = (int)cabeçalho[14] | ((int)cabeçalho[15] << 8);
+    const uint8_t bits_por_píxel = cabeçalho[16];
+    const uint8_t descritor = cabeçalho[17];
+
+    /* Suporta apenas tipo 2 (True-Color não comprimido) em 24 ou 32 bits */
+    if (tipo_imagem != 2 || largura <= 0 || altura <= 0 ||
+        (bits_por_píxel != 24 && bits_por_píxel != 32)) {
+        fclose(ficheiro);
+        return textura;
+    }
+
+    /* Salta o campo de identificação se existir */
+    if (tamanho_id > 0 && fseek(ficheiro, tamanho_id, SEEK_CUR) != 0) {
+        fclose(ficheiro);
+        return textura;
+    }
+
+    const size_t bytes_por_píxel = bits_por_píxel / 8;
+    const size_t total_píxeis = (size_t)largura * (size_t)altura;
+    const size_t total_bytes = total_píxeis * bytes_por_píxel;
+
+    uint8_t *dados_brutos = malloc(total_bytes);
+    if (!dados_brutos) {
+        fclose(ficheiro);
+        return textura;
+    }
+
+    if (fread(dados_brutos, 1, total_bytes, ficheiro) != total_bytes) {
+        free(dados_brutos);
+        fclose(ficheiro);
+        return textura;
+    }
+    fclose(ficheiro);
+
+    textura = criar_textura_vazia(largura, altura);
+    if (!textura.píxeis) {
+        free(dados_brutos);
+        return textura;
+    }
+
+    /* Bit 5 do descritor indica origem no topo (1) ou na base (0) */
+    const bool origem_no_topo = (descritor & 0x20u) != 0;
+
+    for (int y = 0; y < altura; ++y) {
+        const int y_destino = origem_no_topo ? y : (altura - 1 - y);
+        const size_t linha_origem = (size_t)y * (size_t)largura * bytes_por_píxel;
+        const size_t linha_destino = (size_t)y_destino * (size_t)largura;
+
+        for (int x = 0; x < largura; ++x) {
+            const size_t idx_origem = linha_origem + (size_t)x * bytes_por_píxel;
+
+            /* TGA guarda os canais em ordem BGR(A) na memória */
+            const uint8_t b = dados_brutos[idx_origem + 0];
+            const uint8_t g = dados_brutos[idx_origem + 1];
+            const uint8_t r = dados_brutos[idx_origem + 2];
+            const uint8_t a = (bytes_por_píxel == 4) ? dados_brutos[idx_origem + 3] : 255u;
+
+            textura.píxeis[linha_destino + (size_t)x] = empacotar_cor_rgba(r, g, b, a);
+        }
+    }
+
+    free(dados_brutos);
+    return textura;
+}
+
+/* =========================================================================
+ * CARREGAMENTO DE MALHAS (.OBJ WAVEFRONT)
+ * ========================================================================= */
+
+static const char *saltar_espaços(const char *p) {
+    while (*p == ' ' || *p == '\t' || *p == '\r') ++p;
+    return p;
+}
+
+static float ler_float_rápido(const char **cursor) {
+    const char *p = saltar_espaços(*cursor);
+    float sinal = 1.0f;
+
+    if (*p == '-') {
+        sinal = -1.0f;
+        ++p;
+    } else if (*p == '+') {
+        ++p;
+    }
+
+    float valor = 0.0f;
+    while (*p >= '0' && *p <= '9') {
+        valor = valor * 10.0f + (float)(*p - '0');
+        ++p;
+    }
+
+    if (*p == '.') {
+        ++p;
+        float divisor = 0.1f;
+        while (*p >= '0' && *p <= '9') {
+            valor += (float)(*p - '0') * divisor;
+            divisor *= 0.1f;
+            ++p;
+        }
+    }
+
+    /* Suporte para notação científica (ex: 1.5e-4) */
+    if (*p == 'e' || *p == 'E') {
+        ++p;
+        int sinal_exp = 1;
+        if (*p == '-') { sinal_exp = -1; ++p; }
+        else if (*p == '+') { ++p; }
+
+        int exp = 0;
+        while (*p >= '0' && *p <= '9') {
+            exp = exp * 10 + (*p - '0');
+            ++p;
+        }
+
+        float fator = 1.0f;
+        while (exp-- > 0) fator *= 10.0f;
+        valor = (sinal_exp > 0) ? (valor * fator) : (valor / fator);
+    }
+
+    *cursor = p;
+    return sinal * valor;
+}
+
+static int ler_inteiro_rápido(const char **cursor) {
+    const char *p = *cursor;
+    int sinal = 1;
+    if (*p == '-') { sinal = -1; ++p; }
+    else if (*p == '+') { ++p; }
+
+    int valor = 0;
+    while (*p >= '0' && *p <= '9') {
+        valor = valor * 10 + (*p - '0');
+        ++p;
+    }
+    *cursor = p;
+    return sinal * valor;
+}
+
+static void ler_grupo_face(const char **cursor, int *idx_v, int *idx_vt, int *idx_vn) {
+    const char *p = saltar_espaços(*cursor);
+    *idx_v = 0;
+    *idx_vt = 0;
+    *idx_vn = 0;
+
+    if (*p == '\0' || *p == '\n') {
+        *cursor = p;
+        return;
+    }
+
+    *idx_v = ler_inteiro_rápido(&p);
+    if (*p == '/') {
+        ++p;
+        if (*p != '/') {
+            *idx_vt = ler_inteiro_rápido(&p);
+        }
+        if (*p == '/') {
+            ++p;
+            *idx_vn = ler_inteiro_rápido(&p);
+        }
+    }
+
+    /* Avança até ao próximo espaço ou fim de linha */
+    while (*p != '\0' && *p != ' ' && *p != '\t' && *p != '\n' && *p != '\r') ++p;
+    *cursor = p;
+}
+
+void destruir_malha(Malha *malha) {
+    if (!malha) return;
+    free(malha->vértices);
+    free(malha->triângulos);
+    malha->vértices = nullptr;
+    malha->triângulos = nullptr;
+    malha->contagem_vértices = 0;
+    malha->contagem_triângulos = 0;
+}
+
+Malha carregar_malha_obj(const char *caminho_ficheiro) {
+    Malha malha = { .vértices = nullptr, .triângulos = nullptr, .contagem_vértices = 0, .contagem_triângulos = 0 };
+    if (!caminho_ficheiro) return malha;
+
+    FILE *ficheiro = fopen(caminho_ficheiro, "rb");
+    if (!ficheiro) return malha;
+
+    size_t num_pos = 0, num_uv = 0, num_norm = 0, num_triângulos = 0;
+    char linha[512];
+
+    /* 1.ª Passagem: contar elementos para fazer apenas uma alocação exata */
+    while (fgets(linha, sizeof(linha), ficheiro)) {
+        const char *p = saltar_espaços(linha);
+        if (p[0] == 'v' && (p[1] == ' ' || p[1] == '\t')) {
+            ++num_pos;
+        } else if (p[0] == 'v' && p[1] == 't' && (p[2] == ' ' || p[2] == '\t')) {
+            ++num_uv;
+        } else if (p[0] == 'v' && p[1] == 'n' && (p[2] == ' ' || p[2] == '\t')) {
+            ++num_norm;
+        } else if (p[0] == 'f' && (p[1] == ' ' || p[1] == '\t')) {
+            const char *cursor = p + 1;
+            int vértices_face = 0;
+            while (true) {
+                cursor = saltar_espaços(cursor);
+                if (*cursor == '\0' || *cursor == '\n') break;
+                int iv, ivt, ivn;
+                ler_grupo_face(&cursor, &iv, &ivt, &ivn);
+                if (iv != 0) ++vértices_face;
+            }
+            if (vértices_face >= 3) {
+                num_triângulos += (size_t)(vértices_face - 2);
+            }
+        }
+    }
+
+    if (num_pos == 0 || num_triângulos == 0) {
+        fclose(ficheiro);
+        return malha;
+    }
+
+    Vetor3 *posições = malloc(num_pos * sizeof(Vetor3));
+    Vetor2 *uvs      = malloc((num_uv > 0 ? num_uv : 1) * sizeof(Vetor2));
+    Vetor3 *normais  = malloc((num_norm > 0 ? num_norm : 1) * sizeof(Vetor3));
+
+    malha.vértices   = malloc(num_triângulos * 3 * sizeof(VérticeEntrada));
+    malha.triângulos = malloc(num_triângulos * sizeof(TriânguloÍndice));
+
+    if (!posições || !uvs || !normais || !malha.vértices || !malha.triângulos) {
+        free(posições);
+        free(uvs);
+        free(normais);
+        destruir_malha(&malha);
+        fclose(ficheiro);
+        return malha;
+    }
+
+    /* 2.ª Passagem: preencher dados e expandir vértices por triângulo */
+    rewind(ficheiro);
+    size_t idx_pos = 0, idx_uv = 0, idx_norm = 0, idx_tri = 0;
+
+    while (fgets(linha, sizeof(linha), ficheiro)) {
+        const char *p = saltar_espaços(linha);
+        if (p[0] == 'v' && (p[1] == ' ' || p[1] == '\t')) {
+            const char *cursor = p + 1;
+            const float x = ler_float_rápido(&cursor);
+            const float y = ler_float_rápido(&cursor);
+            const float z = ler_float_rápido(&cursor);
+            posições[idx_pos++] = (Vetor3){ x, y, z };
+        } else if (p[0] == 'v' && p[1] == 't' && (p[2] == ' ' || p[2] == '\t')) {
+            const char *cursor = p + 2;
+            const float u = ler_float_rápido(&cursor);
+            /* Inverte V porque OBJ assume origem em baixo e TGA/ecrã assume em cima */
+            const float v = 1.0f - ler_float_rápido(&cursor);
+            uvs[idx_uv++] = (Vetor2){ u, v };
+        } else if (p[0] == 'v' && p[1] == 'n' && (p[2] == ' ' || p[2] == '\t')) {
+            const char *cursor = p + 2;
+            const float nx = ler_float_rápido(&cursor);
+            const float ny = ler_float_rápido(&cursor);
+            const float nz = ler_float_rápido(&cursor);
+            normais[idx_norm++] = normalizar_vetor3((Vetor3){ nx, ny, nz });
+        } else if (p[0] == 'f' && (p[1] == ' ' || p[1] == '\t')) {
+            const char *cursor = p + 1;
+            VérticeEntrada face[16];
+            int contagem_face = 0;
+
+            while (contagem_face < 16) {
+                cursor = saltar_espaços(cursor);
+                if (*cursor == '\0' || *cursor == '\n') break;
+
+                int iv, ivt, ivn;
+                ler_grupo_face(&cursor, &iv, &ivt, &ivn);
+                if (iv == 0) break;
+
+                /* Suporta índices negativos relativos do formato OBJ */
+                const size_t p_i = (iv > 0) ? (size_t)(iv - 1) : (idx_pos + (size_t)iv);
+                const size_t t_i = (ivt > 0) ? (size_t)(ivt - 1) : (idx_uv + (size_t)ivt);
+                const size_t n_i = (ivn > 0) ? (size_t)(ivn - 1) : (idx_norm + (size_t)ivn);
+
+                face[contagem_face++] = (VérticeEntrada){
+                    .posição = (p_i < idx_pos) ? posições[p_i] : (Vetor3){ 0.0f, 0.0f, 0.0f },
+                    .uv      = (ivt != 0 && t_i < idx_uv) ? uvs[t_i] : (Vetor2){ 0.0f, 0.0f },
+                    .normal  = (ivn != 0 && n_i < idx_norm) ? normais[n_i] : (Vetor3){ 0.0f, 1.0f, 0.0f },
+                    .cor     = COR_BRANCO
+                };
+            }
+
+            /* Triangularização em leque (Triangle Fan) para polígonos convexos (triângulos, quads) */
+            for (int i = 1; i + 1 < contagem_face; ++i) {
+                const uint32_t base = (uint32_t)(idx_tri * 3);
+                malha.vértices[base + 0] = face[0];
+                malha.vértices[base + 1] = face[i];
+                malha.vértices[base + 2] = face[i + 1];
+
+                malha.triângulos[idx_tri] = (TriânguloÍndice){ base, base + 1, base + 2 };
+                ++idx_tri;
+            }
+        }
+    }
+
+    malha.contagem_vértices = idx_tri * 3;
+    malha.contagem_triângulos = idx_tri;
+
+    free(posições);
+    free(uvs);
+    free(normais);
+    fclose(ficheiro);
+    return malha;
+}
+
+/* =========================================================================
+ * GERADORES PROCEDURAIS (Fallback caso não sejam passados ficheiros)
+ * ========================================================================= */
+
+static Textura criar_textura_xadrez_procedural(int tamanho) {
+    Textura tex = criar_textura_vazia(tamanho, tamanho);
+    if (!tex.píxeis) return tex;
+
+    for (int y = 0; y < tamanho; ++y) {
+        for (int x = 0; x < tamanho; ++x) {
+            const bool casa_clara = (((x / 16) + (y / 16)) % 2) == 0;
+            tex.píxeis[(size_t)y * (size_t)tamanho + (size_t)x] =
+                casa_clara ? empacotar_cor_rgba(230, 230, 240, 255)
+                           : empacotar_cor_rgba(45, 95, 165, 255);
+        }
+    }
+    return tex;
+}
+
+static Malha criar_cubo_procedural(void) {
+    Malha malha = {
+        .vértices = malloc(36 * sizeof(VérticeEntrada)),
+        .triângulos = malloc(12 * sizeof(TriânguloÍndice)),
+        .contagem_vértices = 36,
+        .contagem_triângulos = 12
+    };
+
+    if (!malha.vértices || !malha.triângulos) {
+        destruir_malha(&malha);
+        return malha;
+    }
+
+    static const Vetor3 posições[8] = {
+        { -0.5f, -0.5f,  0.5f }, {  0.5f, -0.5f,  0.5f },
+        {  0.5f,  0.5f,  0.5f }, { -0.5f,  0.5f,  0.5f },
+        { -0.5f, -0.5f, -0.5f }, {  0.5f, -0.5f, -0.5f },
+        {  0.5f,  0.5f, -0.5f }, { -0.5f,  0.5f, -0.5f }
+    };
+
+    static const Vetor3 normais[6] = {
+        {  0.0f,  0.0f,  1.0f }, /* Frente (+Z) */
+        {  0.0f,  0.0f, -1.0f }, /* Trás (-Z) */
+        { -1.0f,  0.0f,  0.0f }, /* Esquerda (-X) */
+        {  1.0f,  0.0f,  0.0f }, /* Direita (+X) */
+        {  0.0f,  1.0f,  0.0f }, /* Topo (+Y) */
+        {  0.0f, -1.0f,  0.0f }  /* Base (-Y) */
+    };
+
+    static const int faces[6][4] = {
+        { 0, 1, 2, 3 }, /* Frente */
+        { 5, 4, 7, 6 }, /* Trás */
+        { 4, 0, 3, 7 }, /* Esquerda */
+        { 1, 5, 6, 2 }, /* Direita */
+        { 3, 2, 6, 7 }, /* Topo */
+        { 4, 5, 1, 0 }  /* Base */
+    };
+
+    static const Vetor2 uvs[4] = {
+        { 0.0f, 1.0f }, { 1.0f, 1.0f }, { 1.0f, 0.0f }, { 0.0f, 0.0f }
+    };
+
+    for (int f = 0; f < 6; ++f) {
+        const uint32_t base_v = (uint32_t)(f * 6);
+        const int idx_quad[6] = { 0, 1, 2, 0, 2, 3 };
+
+        for (int k = 0; k < 6; ++k) {
+            const int canto = idx_quad[k];
+            malha.vértices[base_v + (uint32_t)k] = (VérticeEntrada){
+                .posição = posições[faces[f][canto]],
+                .normal  = normais[f],
+                .uv      = uvs[canto],
+                .cor     = COR_BRANCO
+            };
+        }
+
+        const uint32_t base_t = (uint32_t)(f * 2);
+        malha.triângulos[base_t + 0] = (TriânguloÍndice){ base_v + 0, base_v + 1, base_v + 2 };
+        malha.triângulos[base_t + 1] = (TriânguloÍndice){ base_v + 3, base_v + 4, base_v + 5 };
+    }
+
+    return malha;
+}
+
+/* =========================================================================
+ * PIPELINE DE RENDERIZAÇÃO DA MALHA
+ * ========================================================================= */
+
+static void renderizar_malha(
+    Tela *tela,
+    const Malha *malha,
+    const Textura *textura,
+    Matriz4 matriz_modelo,
+    Matriz4 matriz_mvp,
+    LuzDirecional luz,
+    bool modo_arame,
+    bool filtro_bilinear
+) {
+    for (size_t i = 0; i < malha->contagem_triângulos; ++i) {
+        const TriânguloÍndice tri = malha->triângulos[i];
+
+        /* 1. Vertex Shader */
+        VérticeProjetado tri_clip[3] = {
+            executar_shader_vértice(malha->vértices[tri.v0], matriz_modelo, matriz_mvp),
+            executar_shader_vértice(malha->vértices[tri.v1], matriz_modelo, matriz_mvp),
+            executar_shader_vértice(malha->vértices[tri.v2], matriz_modelo, matriz_mvp)
+        };
+
+        /* 2. Clipping contra o plano próximo da câmara */
+        VérticeProjetado recortados[4];
+        const int num_vértices = recortar_triângulo_plano_próximo(tri_clip, recortados);
+        if (num_vértices < 3) continue;
+
+        /* 3. Divisão perspetiva + Viewport + Backface Culling + Rasterização */
+        const int num_subtriângulos = num_vértices - 2;
+        for (int t = 0; t < num_subtriângulos; ++t) {
+            const VérticeEcrã e0 = mapear_para_ecrã(recortados[0], tela->largura, tela->altura);
+            const VérticeEcrã e1 = mapear_para_ecrã(recortados[t + 1], tela->largura, tela->altura);
+            const VérticeEcrã e2 = mapear_para_ecrã(recortados[t + 2], tela->largura, tela->altura);
+
+            if (verificar_face_traseira(e0.posição_ecrã, e1.posição_ecrã, e2.posição_ecrã)) {
+                continue;
+            }
+
+            if (modo_arame) {
+                desenhar_triângulo_contorno(
+                    tela,
+                    (int)e0.posição_ecrã.x, (int)e0.posição_ecrã.y,
+                    (int)e1.posição_ecrã.x, (int)e1.posição_ecrã.y,
+                    (int)e2.posição_ecrã.x, (int)e2.posição_ecrã.y,
+                    COR_VERDE
+                );
+            } else {
+                rasterizar_triângulo_texturizado(tela, e0, e1, e2, textura, luz, filtro_bilinear);
+            }
+        }
+    }
+}
+
+/* =========================================================================
+ * PONTO DE ENTRADA E CICLO PRINCIPAL (SDL3)
+ * ========================================================================= */
+
+int main(int argc, char *argv[]) {
+    if (!SDL_Init(SDL_INIT_VIDEO)) {
+        fprintf(stderr, "Erro ao inicializar SDL3: %s\n", SDL_GetError());
+        return EXIT_FAILURE;
+    }
+
+    int largura = 960;
+    int altura = 540;
+
+    SDL_Window *janela = SDL_CreateWindow(
+        "Motor 3D por Software (C23)",
+        largura,
+        altura,
+        SDL_WINDOW_RESIZABLE
+    );
+    if (!janela) {
+        fprintf(stderr, "Erro ao criar janela: %s\n", SDL_GetError());
+        SDL_Quit();
+        return EXIT_FAILURE;
+    }
+
+    SDL_Renderer *renderizador = SDL_CreateRenderer(janela, nullptr);
+    if (!renderizador) {
+        fprintf(stderr, "Erro ao criar renderizador SDL: %s\n", SDL_GetError());
+        SDL_DestroyWindow(janela);
+        SDL_Quit();
+        return EXIT_FAILURE;
+    }
+
+    SDL_Texture *textura_ecrã = SDL_CreateTexture(
+        renderizador,
+        SDL_PIXELFORMAT_RGBA8888,
+        SDL_TEXTUREACCESS_STREAMING,
+        largura,
+        altura
+    );
+    if (!textura_ecrã) {
+        fprintf(stderr, "Erro ao criar textura streaming: %s\n", SDL_GetError());
+        SDL_DestroyRenderer(renderizador);
+        SDL_DestroyWindow(janela);
+        SDL_Quit();
+        return EXIT_FAILURE;
+    }
+
+    Tela tela = criar_tela(largura, altura);
+
+    /* Carrega malha e textura dos argumentos ou gera recursos procedurais */
+    Malha malha = (argc >= 2) ? carregar_malha_obj(argv[1]) : criar_cubo_procedural();
+    if (!malha.vértices) {
+        fprintf(stderr, "Aviso: falha ao carregar '%s', a usar cubo procedural.\n", argv[1]);
+        malha = criar_cubo_procedural();
+    }
+
+    Textura textura = (argc >= 3) ? carregar_textura_tga(argv[2]) : criar_textura_xadrez_procedural(128);
+    if (!textura.píxeis) {
+        fprintf(stderr, "Aviso: falha ao carregar '%s', a usar textura procedural.\n", argv[2]);
+        textura = criar_textura_xadrez_procedural(128);
+    }
+
+    /* Configuração da iluminação e estado da cena */
+    LuzDirecional luz = {
+        .direção              = normalizar_vetor3((Vetor3){ 0.6f, 0.8f, 0.7f }),
+        .cor_luz              = COR_BRANCO,
+        .intensidade_ambiente = 0.22f,
+        .força_especular      = 0.55f,
+        .brilho_especular     = 32.0f
+    };
+
+    float ângulo_y = 0.0f;
+    float ângulo_x = 0.35f;
+    float distância_câmara = 2.8f;
+    bool rotação_automática = true;
+    bool modo_arame = false;
+    bool filtro_bilinear = true;
+
+    uint64_t tempo_anterior = SDL_GetPerformanceCounter();
+    const double freq_contador = (double)SDL_GetPerformanceFrequency();
+    double acumulador_fps = 0.0;
+    int fotogramas = 0;
+
+    bool em_execução = true;
+    while (em_execução) {
+        const uint64_t tempo_atual = SDL_GetPerformanceCounter();
+        const float delta_tempo = (float)((double)(tempo_atual - tempo_anterior) / freq_contador);
+        tempo_anterior = tempo_atual;
+
+        SDL_Event evento;
+        while (SDL_PollEvent(&evento)) {
+            if (evento.type == SDL_EVENT_QUIT) {
+                em_execução = false;
+            } else if (evento.type == SDL_EVENT_KEY_DOWN) {
+                switch (evento.key.key) {
+                    case SDLK_ESCAPE: em_execução = false; break;
+                    case SDLK_SPACE:  rotação_automática = !rotação_automática; break;
+                    case SDLK_W:      modo_arame = !modo_arame; break;
+                    case SDLK_B:      filtro_bilinear = !filtro_bilinear; break;
+                    default: break;
+                }
+            } else if (evento.type == SDL_EVENT_MOUSE_WHEEL) {
+                distância_câmara = limitar_valor(distância_câmara - evento.wheel.y * 0.3f, 1.2f, 15.0f);
+            } else if (evento.type == SDL_EVENT_WINDOW_RESIZED) {
+                largura = evento.window.data1;
+                altura = evento.window.data2;
+                if (largura > 0 && altura > 0 && redimensionar_tela(&tela, largura, altura)) {
+                    SDL_DestroyTexture(textura_ecrã);
+                    textura_ecrã = SDL_CreateTexture(
+                        renderizador,
+                        SDL_PIXELFORMAT_RGBA8888,
+                        SDL_TEXTUREACCESS_STREAMING,
+                        largura,
+                        altura
+                    );
+                }
+            }
+        }
+
+        /* Controlo manual por teclado */
+        const bool *teclas = SDL_GetKeyboardState(nullptr);
+        const float vel_rotação = 1.8f * delta_tempo;
+        if (teclas[SDL_SCANCODE_LEFT])  ângulo_y -= vel_rotação;
+        if (teclas[SDL_SCANCODE_RIGHT]) ângulo_y += vel_rotação;
+        if (teclas[SDL_SCANCODE_UP])    ângulo_x -= vel_rotação;
+        if (teclas[SDL_SCANCODE_DOWN])  ângulo_x += vel_rotação;
+
+        if (rotação_automática) {
+            ângulo_y += 0.85f * delta_tempo;
+        }
+
+        /* 1. Limpar Framebuffer e Z-Buffer */
+        limpar_tela_e_profundidade(&tela, empacotar_cor_rgba(24, 28, 36, 255));
+
+        /* 2. Construir Matrizes Row-Major (Modelo -> Câmara -> Projeção) */
+        const Matriz4 rot_x = criar_matriz_rotação_x(ângulo_x);
+        const Matriz4 rot_y = criar_matriz_rotação_y(ângulo_y);
+        const Matriz4 matriz_modelo = multiplicar_matrizes(rot_x, rot_y);
+
+        const Matriz4 matriz_câmara = criar_matriz_câmara(
+            (Vetor3){ 0.0f, 0.0f, distância_câmara },
+            (Vetor3){ 0.0f, 0.0f, 0.0f },
+            (Vetor3){ 0.0f, 1.0f, 0.0f }
+        );
+
+        const float aspeto = (float)tela.largura / (float)tela.altura;
+        const Matriz4 matriz_projeção = criar_matriz_projeção_perspetiva(
+            PI / 3.0f, /* 60 graus em radianos */
+            aspeto,
+            0.1f,
+            100.0f
+        );
+
+        const Matriz4 matriz_mv = multiplicar_matrizes(matriz_modelo, matriz_câmara);
+        const Matriz4 matriz_mvp = multiplicar_matrizes(matriz_mv, matriz_projeção);
+
+        /* 3. Renderizar Cena */
+        renderizar_malha(
+            &tela,
+            &malha,
+            &textura,
+            matriz_modelo,
+            matriz_mvp,
+            luz,
+            modo_arame,
+            filtro_bilinear
+        );
+
+        /* 4. Transferir Framebuffer para a GPU via SDL3 */
+        SDL_UpdateTexture(textura_ecrã, nullptr, tela.píxeis, tela.largura * (int)sizeof(uint32_t));
+        SDL_RenderTexture(renderizador, textura_ecrã, nullptr, nullptr);
+        SDL_RenderPresent(renderizador);
+
+        /* 5. Atualizar FPS no título da janela */
+        acumulador_fps += (double)delta_tempo;
+        ++fotogramas;
+        if (acumulador_fps >= 0.5) {
+            char título[128];
+            snprintf(
+                título,
+                sizeof(título),
+                "Motor 3D Software (C23) | %dx%d | %.1f FPS | Filtro: %s | [W] Arame [B] Bilinear [Espaço] Pausa",
+                tela.largura,
+                tela.altura,
+                (double)fotogramas / acumulador_fps,
+                filtro_bilinear ? "Bilinear" : "Vizinho"
+            );
+            SDL_SetWindowTitle(janela, título);
+            acumulador_fps = 0.0;
+            fotogramas = 0;
+        }
+    }
+
+    /* Libertação limpa de todos os recursos (zero fugas no LeakSanitizer) */
+    destruir_malha(&malha);
+    destruir_textura(&textura);
+    destruir_tela(&tela);
+
+    SDL_DestroyTexture(textura_ecrã);
+    SDL_DestroyRenderer(renderizador);
+    SDL_DestroyWindow(janela);
+    SDL_Quit();
+
+    return EXIT_SUCCESS;
 }
