@@ -140,9 +140,10 @@ bool isDirectedCircuit(const Graph *g, const unsigned *sequence, unsigned length
 bool isUndirectedCircuit(const Graph *g, const unsigned *sequence, unsigned length);
 bool is_fractional_vertex_cover(const Graph *g, double *cover);
 bool is_spanning_subgraph(const Graph *subgraph, const Graph *g);
-bool is_spanning_directed_tree(const Graph *tree, const Graph *g2);
+bool is_spanning_directed_tree(const Graph *tree, const Graph *g);
 bool is_spanning_undirected_tree(const Graph *tree, const Graph *g);
 bool is_isomorphic(const Graph *g1, const Graph *g2);
+bool has_induced_subgraph(const Graph *subgraph, const Graph *g);
 bool is_isomorphism(const Graph *g1, const Graph *g2, const unsigned *mapping);
 
 bool *graphCenter(const Graph *g);
@@ -333,8 +334,8 @@ unsigned get_first_vertex_in_subset(const Graph *g, const bool *set);
 unsigned calculate_cut_size(const Graph *g, const bool *set);
 unsigned calculateBandwidth(const Graph *g, const unsigned *ordering);
 unsigned calculate_layout_pathwidth(const Graph *g, const unsigned *ordering);
-unsigned count_subgraph_isomorphisms(const Graph *g1, const Graph *g2);
-unsigned count_induced_subgraph_isomorphisms(const Graph *g1, const Graph *g2);
+unsigned count_subgraph_isomorphisms(const Graph *subgraph, const Graph *g);
+unsigned count_induced_subgraph_isomorphisms(const Graph *subgraph, const Graph *g);
 
 unsigned *get_in_degrees(const Graph *g);
 unsigned *get_out_degrees(const Graph *g);
@@ -348,15 +349,15 @@ unsigned *find_greedy_edge_coloring(const Graph *g);
 unsigned *find_optimal_edge_coloring(const Graph *g);
 unsigned *get_strongly_connected_components(const Graph *g);
 unsigned *get_topological_sort(const Graph *g);
-unsigned *findMaximumBipartiteMatching(const Graph *g);
+unsigned *find_maximum_bipartite_matching(const Graph *g);
 unsigned *find_maximum_unweighted_matching(const Graph *g);
 unsigned *find_maximum_weighted_matching(const Graph *g);
 unsigned *find_minimum_edge_cover(const Graph *g);
 unsigned *findApproximatedMinimumEdgeCover(const Graph *g);
-unsigned *calculateCoreDecomposition(const Graph *g);
+unsigned *calculate_core_decomposition(const Graph *g);
 unsigned *findCommunities(const Graph *g);
 unsigned *findKTrusses(const Graph *g);
-unsigned *findDegeneracyOrdering(const Graph *g);
+unsigned *find_degeneracy_ordering(const Graph *g);
 unsigned *calculate_clique_peeling(const Graph *g);
 unsigned *calculate_unweighted_eccentricity_distribution(const Graph *g);
 unsigned *find_k_cores_distribution(const Graph *g);
@@ -1862,6 +1863,10 @@ bool is_isomorphic(const Graph *g1, const Graph *g2) {
   return mapping != nullptr;
 }
 
+bool has_induced_subgraph(const Graph *subgraph, const Graph *g) {
+  return count_induced_subgraph_isomorphisms(subgraph, g) > 0;
+}
+
 bool is_isomorphism(const Graph *g1, const Graph *g2, const unsigned *mapping) {
   if (!is_valid(g1) || !is_valid(g2) || (g1->size > 0 && !mapping)) return false;
   if (g1->size != g2->size) return false;
@@ -3139,44 +3144,33 @@ static void createCactusGraphDfs(
   return projection;
 }
 
-static void find_all_maximal_cliques_recursive(const Graph *g, bool *set, unsigned u, bool ***cliques, unsigned *count) {
-  if (u >= g->size) {
-    if (!is_maximal_clique(g, set)) return;
-    bool **temporary = realloc(*cliques, (*count + 1) * sizeof(bool *));
-    if (!temporary) return;
-    *cliques = temporary;
-    (*cliques)[*count] = malloc(g->size * sizeof(bool));
-    if (!(*cliques)[*count]) return;
-    for (unsigned v = 0; v < g->size; v++) (*cliques)[*count][v] = set[v];
-    (*count)++;
-    return;
-  }
-  set[u] = true;
-  find_all_maximal_cliques_recursive(g, set, u + 1, cliques, count);
-  set[u] = false;
-  find_all_maximal_cliques_recursive(g, set, u + 1, cliques, count);
-}
-
 [[nodiscard]] Graph *create_clique_graph(const Graph *g) {
-  if (!g) return nullptr;
-  if (g->size == 0) return create_graph(0);
-  bool set[g->size] = {};
-  bool **cliques = nullptr;
-  unsigned count = 0;
-  find_all_maximal_cliques_recursive(g, set, 0, &cliques, &count);
-  Graph *cg = create_graph(count);
+  if (!is_valid(g)) return nullptr;
+  unsigned n = g->size ? g->size : 1;
+  bool subset[n] = {};
+  unsigned numCliques = 0;
+  do {
+    if (is_maximal_clique(g, subset)) numCliques++;
+  } while (g->size > 0 && next_subset(g->size, subset));
+  bool cliques[numCliques ? numCliques : 1][n] = {};
+  for (unsigned v = 0; v < n; v++) subset[v] = false;
+  unsigned idx = 0;
+  do {
+    if (is_maximal_clique(g, subset)) {
+      for (unsigned v = 0; v < g->size; v++)
+        cliques[idx][v] = subset[v];
+      idx++;
+    }
+  } while (g->size > 0 && next_subset(g->size, subset));
+  Graph *cg = create_graph(numCliques);
   if (!cg) return nullptr;
-  for (unsigned i = 0; i < count; i++)
-    for (unsigned j = 0; j < count; j++)
-      if (i != j) {
-        bool share = false;
-        for (unsigned v = 0; v < g->size; v++)
-          if (cliques[i][v] && cliques[j][v])
-            share = true;
-        if (share) add_directed_edge(cg, i, j);
-      }
-  for (unsigned i = 0; i < count; i++) free(cliques[i]);
-  free(cliques);
+  for (unsigned i = 0; i < numCliques; i++)
+    for (unsigned j = i + 1; j < numCliques; j++)
+      for (unsigned v = 0; v < g->size; v++)
+        if (cliques[i][v] && cliques[j][v]) {
+          add_undirected_edge(cg, i, j);
+          break;
+        }
   return cg;
 }
 
@@ -4147,7 +4141,7 @@ unsigned calculateDirectedEdgeConnectivity(const Graph *g) {
 
 unsigned calculateDegeneracy(const Graph *g) {
   if (!g || g->size == 0) return 0;
-  unsigned *core = calculateCoreDecomposition(g);
+  unsigned *core = calculate_core_decomposition(g);
   if (!core) return 0;
   unsigned degeneracy = 0;
   for (unsigned v = 0; v < g->size; v++)
@@ -4929,12 +4923,12 @@ static unsigned count_subgraph_iso_rec(const Graph *g1, const Graph *g2, unsigne
   return total;
 }
 
-unsigned count_subgraph_isomorphisms(const Graph *g1, const Graph *g2) {
-  if (!is_valid(g1) || !is_valid(g2) || g1->size > g2->size) return 0;
-  if (g1->size == 0) return 1;
-  unsigned map[g1->size] = {};
-  bool used[g2->size] = {};
-  return count_subgraph_iso_rec(g1, g2, 0, map, used);
+unsigned count_subgraph_isomorphisms(const Graph *subgraph, const Graph *g) {
+  if (!is_valid(subgraph) || !is_valid(g) || subgraph->size > g->size) return 0;
+  if (subgraph->size == 0) return 1;
+  unsigned map[subgraph->size] = {};
+  bool used[g->size] = {};
+  return count_subgraph_iso_rec(subgraph, g, 0, map, used);
 }
 
 static unsigned count_induced_subgraph_iso_rec(const Graph *g1, const Graph *g2, unsigned v1, unsigned map[g1->size], bool used[g2->size]) {
@@ -4956,12 +4950,12 @@ static unsigned count_induced_subgraph_iso_rec(const Graph *g1, const Graph *g2,
   return total;
 }
 
-unsigned count_induced_subgraph_isomorphisms(const Graph *g1, const Graph *g2) {
-  if (!is_valid(g1) || !is_valid(g2) || g1->size > g2->size) return 0;
-  if (g1->size == 0) return 1;
-  unsigned map[g1->size] = {};
-  bool used[g2->size] = {};
-  return count_induced_subgraph_iso_rec(g1, g2, 0, map, used);
+unsigned count_induced_subgraph_isomorphisms(const Graph *subgraph, const Graph *g) {
+  if (!is_valid(subgraph) || !is_valid(g) || subgraph->size > g->size) return 0;
+  if (subgraph->size == 0) return 1;
+  unsigned map[subgraph->size] = {};
+  bool used[g->size] = {};
+  return count_induced_subgraph_iso_rec(subgraph, g, 0, map, used);
 }
 
 
@@ -5183,6 +5177,7 @@ static bool find_optimal_edge_coloring_recursive(const Graph *g, unsigned *color
   }
   return components;
 }
+
 [[nodiscard]] unsigned *get_topological_sort(const Graph *g) {
   if (!g || (g->size > 0 && !g->edges)) return nullptr;
   unsigned *order = malloc(g->size * sizeof(unsigned));
@@ -5195,33 +5190,49 @@ static bool find_optimal_edge_coloring_recursive(const Graph *g, unsigned *color
   return nullptr;
 }
 
-static bool searchForMaximumBipartiteMatching(const Graph *g, unsigned u, bool *visited, unsigned *match) {
-  for (Edge *e = g->edges[u]; e; e = e->next)
-    if (e->destination < g->size && !visited[e->destination]) {
-      visited[e->destination] = true;
-      if (match[e->destination] == UINT_MAX || searchForMaximumBipartiteMatching(g, match[e->destination], visited, match)) {
-        match[e->destination] = u;
-        return true;
-      }
-    }
-  return false;
-}
-
-[[nodiscard]] unsigned *findMaximumBipartiteMatching(const Graph *g) {
-  if (!g || !g->edges) return nullptr;
-  bool *visited = malloc(g->size * sizeof(bool));
+[[nodiscard]] unsigned *find_maximum_bipartite_matching(const Graph *g) {
+  if (!is_valid(g) || g->size == 0 || !isBipartite(g)) return nullptr;
   unsigned *match = malloc(g->size * sizeof(unsigned));
-  if (!visited || !match) {
-    free(visited);
-    free(match);
-    return nullptr;
-  }
+  if (!match) return nullptr;
   for (unsigned v = 0; v < g->size; v++) match[v] = UINT_MAX;
-  for (unsigned u = 0; u < g->size; u++) {
-    for (unsigned v = 0; v < g->size; v++) visited[v] = false;
-    searchForMaximumBipartiteMatching(g, u, visited, match);
+  unsigned m = 0;
+  for (unsigned u = 0; u < g->size; u++)
+    for (unsigned v = u + 1; v < g->size; v++)
+      if (has_directed_edge(g, u, v))
+        m++;
+  if (m == 0) return match;
+  unsigned eu[m] = {}, ev[m] = {};
+  for (unsigned u = 0, idx = 0; u < g->size; u++)
+    for (unsigned v = u + 1; v < g->size; v++)
+      if (has_directed_edge(g, u, v)) {
+        eu[idx] = u;
+        ev[idx++] = v;
+      }
+  bool sub[m] = {};
+  unsigned bestSize = 0;
+  while (next_subset(m, sub)) {
+    bool used[g->size] = {};
+    unsigned size = 0;
+    bool valid = true;
+    for (unsigned i = 0; i < m; i++) {
+      if (!sub[i]) continue;
+      if (used[eu[i]] || used[ev[i]]) {
+        valid = false;
+        break;
+      }
+      used[eu[i]] = used[ev[i]] = true;
+      size++;
+    }
+    if (valid && size > bestSize) {
+      bestSize = size;
+      for (unsigned v = 0; v < g->size; v++) match[v] = UINT_MAX;
+      for (unsigned i = 0; i < m; i++)
+        if (sub[i]) {
+          match[eu[i]] = ev[i];
+          match[ev[i]] = eu[i];
+        }
+    }
   }
-  free(visited);
   return match;
 }
 
@@ -5362,79 +5373,28 @@ static bool searchForMaximumBipartiteMatching(const Graph *g, unsigned u, bool *
   return cover;
 }
 
-[[nodiscard]] unsigned *calculateCoreDecomposition(const Graph *g) {
-  if (!g || g->size == 0 || !g->edges) return nullptr;
-  unsigned n = g->size;
-  unsigned *degrees = malloc(n * sizeof(unsigned));
-  unsigned *vertices = malloc(n * sizeof(unsigned));
-  unsigned *positions = malloc(n * sizeof(unsigned));
-  unsigned *cores = malloc(n * sizeof(unsigned));
-  if (!degrees || !vertices || !positions || !cores) {
-    free(degrees);
-    free(vertices);
-    free(positions);
-    free(cores);
-    return nullptr;
+[[nodiscard]] unsigned *calculate_core_decomposition(const Graph *g) {
+  if (!is_valid(g)) return nullptr;
+  unsigned *core = malloc(g->size * sizeof(unsigned));
+  if (g->size == 0 || !core) return core;
+  unsigned degree[g->size] = {};
+  bool removed[g->size] = {};
+  for (unsigned v = 0; v < g->size; v++)
+    degree[v] = get_out_degree(g, v);
+  unsigned currentCore = 0;
+  for (unsigned step = 0; step < g->size; step++) {
+    unsigned minV = UINT_MAX;
+    for (unsigned v = 0; v < g->size; v++)
+      if (!removed[v] && (minV == UINT_MAX || degree[v] < degree[minV]))
+        minV = v;
+    if (degree[minV] > currentCore) currentCore = degree[minV];
+    core[minV] = currentCore;
+    removed[minV] = true;
+    for (Edge *e = g->edges[minV]; e; e = e->next)
+      if (e->destination < g->size && !removed[e->destination] && degree[e->destination] > 0)
+        degree[e->destination]--;
   }
-  unsigned maximum_degree = 0;
-  for (unsigned v = 0; v < n; v++) {
-    unsigned degree = 0;
-    for (Edge *e = g->edges[v]; e; e = e->next)
-      if (e->destination < n)
-        degree++;
-    degrees[v] = degree;
-    if (degree > maximum_degree) maximum_degree = degree;
-  }
-  unsigned *bin = calloc(maximum_degree + 1, sizeof(unsigned));
-  if (!bin) {
-    free(degrees);
-    free(vertices);
-    free(positions);
-    free(cores);
-    return nullptr;
-  }
-  for (unsigned v = 0; v < n; v++) bin[degrees[v]]++;
-  unsigned start = 0;
-  for (unsigned degree = 0; degree <= maximum_degree; degree++) {
-    unsigned count = bin[degree];
-    bin[degree] = start;
-    start += count;
-  }
-  for (unsigned v = 0; v < n; v++) {
-    unsigned degree = degrees[v];
-    unsigned i = bin[degree];
-    positions[v] = i;
-    vertices[i] = v;
-    bin[degree]++;
-  }
-  for (unsigned degree = maximum_degree; degree > 0; degree--) bin[degree] = bin[degree - 1];
-  bin[0] = 0;
-  for (unsigned i = 0; i < n; i++) {
-    unsigned u = vertices[i];
-    cores[u] = degrees[u];
-    for (Edge *e = g->edges[u]; e; e = e->next) {
-      unsigned v = e->destination;
-      if (v < n && degrees[v] > degrees[u]) {
-        unsigned degree_v = degrees[v];
-        unsigned position_v = positions[v];
-        unsigned bin_start_v = bin[degree_v];
-        unsigned w = vertices[bin_start_v];
-        if (v != w) {
-          positions[v] = bin_start_v;
-          vertices[position_v] = w;
-          positions[w] = position_v;
-          vertices[bin_start_v] = v;
-        }
-        bin[degree_v]++;
-        degrees[v]--;
-      }
-    }
-  }
-  free(degrees);
-  free(vertices);
-  free(positions);
-  free(bin);
-  return cores;
+  return core;
 }
 
 [[nodiscard]] unsigned *findCommunities(const Graph *g) {
@@ -5506,32 +5466,29 @@ static bool searchForMaximumBipartiteMatching(const Graph *g, unsigned u, bool *
   return truss;
 }
 
-[[nodiscard]] unsigned *findDegeneracyOrdering(const Graph *g) {
-  if (!g || !g->edges) return nullptr;
-  if (g->size == 0) return malloc(sizeof(unsigned));
-  unsigned *ordering = malloc(g->size * sizeof(unsigned));
-  if (!ordering) return nullptr;
+[[nodiscard]] unsigned *find_degeneracy_ordering(const Graph *g) {
+  if (!is_valid(g)) return nullptr;
+  unsigned *order = malloc(g->size * sizeof(unsigned));
+  if (g->size == 0 || !order) return order;
   bool removed[g->size] = {};
   for (unsigned step = 0; step < g->size; step++) {
-    unsigned minimum = -1;
-    unsigned chosen = 0;
-    for (unsigned u = 0; u < g->size; u++)
-      if (!removed[u]) {
-        unsigned degree = 0;
-        for (unsigned v = 0; v < g->size; v++)
-          if (!removed[v])
-            for (Edge *e = g->edges[v]; e; e = e->next)
-              if (v != e->destination && e->destination < g->size && !removed[e->destination] && (u == v || u == e->destination))
-                degree++;
-        if (degree < minimum) {
-          minimum = degree;
-          chosen = u;
-        }
+    unsigned minV = UINT_MAX;
+    unsigned minDegree = UINT_MAX;
+    for (unsigned v = 0; v < g->size; v++) {
+      if (removed[v]) continue;
+      unsigned degree = 0;
+      for (unsigned u = 0; u < g->size; u++)
+        if (u != v && !removed[u] && has_directed_edge(g, v, u))
+          degree++;
+      if (degree < minDegree) {
+        minDegree = degree;
+        minV = v;
       }
-    ordering[step] = chosen;
-    removed[chosen] = true;
+    }
+    order[step] = minV;
+    removed[minV] = true;
   }
-  return ordering;
+  return order;
 }
 
 static void find_max_clique(
