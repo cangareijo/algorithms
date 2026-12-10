@@ -334,6 +334,7 @@ unsigned calculate_cut_size(const Graph *g, const bool *set);
 unsigned calculateBandwidth(const Graph *g, const unsigned *ordering);
 unsigned calculate_layout_pathwidth(const Graph *g, const unsigned *ordering);
 unsigned count_subgraph_isomorphisms(const Graph *g1, const Graph *g2);
+unsigned count_induced_subgraph_isomorphisms(const Graph *g1, const Graph *g2);
 
 unsigned *get_in_degrees(const Graph *g);
 unsigned *get_out_degrees(const Graph *g);
@@ -4957,6 +4958,33 @@ unsigned count_subgraph_isomorphisms(const Graph *g1, const Graph *g2) {
   unsigned map[g1->size] = {};
   bool used[g2->size] = {};
   return count_subgraph_iso_rec(g1, g2, 0, map, used);
+}
+
+static unsigned count_induced_subgraph_iso_rec(const Graph *g1, const Graph *g2, unsigned v1, unsigned map[g1->size], bool used[g2->size]) {
+  if (v1 == g1->size) {
+    for (unsigned u = 0; u < g1->size; u++)
+      for (unsigned v = 0; v < g1->size; v++)
+        if (count_matching_edges(g1, u, v) != count_matching_edges(g2, map[u], map[v]))
+          return 0;
+    return 1;
+  }
+  unsigned total = 0;
+  for (unsigned v2 = 0; v2 < g2->size; v2++)
+    if (!used[v2]) {
+      used[v2] = true;
+      map[v1] = v2;
+      total += count_induced_subgraph_iso_rec(g1, g2, v1 + 1, map, used);
+      used[v2] = false;
+    }
+  return total;
+}
+
+unsigned count_induced_subgraph_isomorphisms(const Graph *g1, const Graph *g2) {
+  if (!is_valid(g1) || !is_valid(g2) || g1->size > g2->size) return 0;
+  if (g1->size == 0) return 1;
+  unsigned map[g1->size] = {};
+  bool used[g2->size] = {};
+  return count_induced_subgraph_iso_rec(g1, g2, 0, map, used);
 }
 
 
