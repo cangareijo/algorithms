@@ -82,7 +82,7 @@ bool is_interval_graph(const Graph *g);
 bool has_sources(const Graph *g);
 bool has_sinks(const Graph *g);
 bool is_panconnected(const Graph *g);
-bool isCactus(const Graph *g);
+bool is_cactus(const Graph *g);
 bool isKRegular(const Graph *g, unsigned k);
 bool is_k_connected(const Graph *g, unsigned k);
 bool is_proper_coloring(const Graph *g, const unsigned *coloring);
@@ -170,11 +170,11 @@ bool *getOutNeighbors(const Graph *g, unsigned v);
 bool *getVerticesReachableFrom(const Graph *g, unsigned v);
 bool *getVerticesThatCanReach(const Graph *g, unsigned v);
 bool *getCommonNeighbors(const Graph *g, unsigned u, unsigned v);
-bool *getLocalVertexCut(const Graph *g, unsigned u, unsigned v);
+bool *get_local_vertex_cut(const Graph *g, unsigned u, unsigned v);
 
 bool **createAdjacencyMatrix(const Graph *g);
 bool **findEdgeCut(const Graph *g);
-bool **findLocalEdgeCut(const Graph *g, unsigned u, unsigned v);
+bool **find_local_edge_cut(const Graph *g, unsigned u, unsigned v);
 
 char *find_roman_dominating_set(const Graph *g);
 char *graph_to_string(const Graph *g);
@@ -303,6 +303,7 @@ unsigned find_source(const Graph *g);
 unsigned find_sink(const Graph *g);
 unsigned calculate_graph_integrity(const Graph *g);
 unsigned calculate_cycle_rank(const Graph *g);
+unsigned count_simple_cycles(const Graph *g);
 unsigned countSelfLoopsAtVertex(const Graph *g, unsigned v);
 unsigned get_out_degree(const Graph *g, unsigned v);
 unsigned getInDegree(const Graph *g, unsigned v);
@@ -344,7 +345,7 @@ unsigned *get_in_degree_distribution(const Graph *g);
 unsigned *get_out_degree_distribution(const Graph *g);
 unsigned *findGreedyVertexColoring(const Graph *g);
 unsigned *find_optimal_vertex_coloring(const Graph *g);
-unsigned *findWelchPowellGraphColoring(const Graph *g);
+unsigned *find_welch_powell_graph_coloring(const Graph *g);
 unsigned *find_greedy_edge_coloring(const Graph *g);
 unsigned *find_optimal_edge_coloring(const Graph *g);
 unsigned *get_strongly_connected_components(const Graph *g);
@@ -1272,51 +1273,10 @@ bool is_panconnected(const Graph *g) {
   return true;
 }
 
-static bool isCactusDfs(
-  const Graph *g,
-  unsigned v,
-  unsigned parent,
-  bool visited[g->size],
-  unsigned depth[g->size],
-  unsigned parent_node[g->size],
-  unsigned cycle_count[g->size])
-{
-  visited[v] = true;
-  for (Edge *e = g->edges[v]; e; e = e->next) {
-    if (e->destination >= g->size) continue;
-    if (e->destination == v) return false;
-    if (e->destination == parent) {
-      parent = UINT_MAX;
-      continue;
-    }
-    if (visited[e->destination]) {
-      if (depth[e->destination] < depth[v])
-        for (unsigned u = v; u != e->destination; u = parent_node[u]) {
-          cycle_count[u]++;
-          if (cycle_count[u] > 1) return false;
-        }
-    } else {
-      parent_node[e->destination] = v;
-      depth[e->destination] = depth[v] + 1;
-      if (!isCactusDfs(g, e->destination, v, visited, depth, parent_node, cycle_count)) return false;
-    }
-  }
-  return true;
-}
-
-bool isCactus(const Graph *g) {
-  if (!g) return false;
-  if (g->size <= 1) return true;
-  if (!g->edges) return false;
-  bool visited[g->size] = {};
-  unsigned depth[g->size] = {};
-  unsigned parent_node[g->size];
-  unsigned cycle_count[g->size] = {};
-  if (!isCactusDfs(g, 0, UINT_MAX, visited, depth, parent_node, cycle_count)) return false;
-  for (unsigned v = 0; v < g->size; v++)
-    if (!visited[v])
-      return false;
-  return true;
+bool is_cactus(const Graph *g) {
+  if (!is_valid(g) || !isUndirected(g) || !is_weakly_connected(g) || has_self_loops(g) || has_parallel_edges(g))
+    return false;
+  return count_simple_cycles(g) == count_undirected_edges(g) + 1 - g->size;
 }
 
 bool isKRegular(const Graph *g, unsigned k) {
@@ -2147,7 +2107,7 @@ bool is_isomorphism(const Graph *g1, const Graph *g2, const unsigned *mapping) {
     for (unsigned v = 0; v < g->size; v++) {
       if (u == v || has_directed_edge(g, u, v)) continue;
       unsigned local = calculate_local_vertex_connectivity(g, u, v);
-      if (local == global) return getLocalVertexCut(g, u, v);
+      if (local == global) return get_local_vertex_cut(g, u, v);
     }
   return nullptr;
 }
@@ -2331,46 +2291,37 @@ bool is_isomorphism(const Graph *g1, const Graph *g2, const unsigned *mapping) {
   return s1;
 }
 
-static bool findAugmentingPath(unsigned u, unsigned v, unsigned n, unsigned capacity[n][n], bool visited[n]) {
-  if (u == v) return true;
-  visited[u] = true;
-  for (unsigned w = 0; w < n; w++)
-    if (!visited[w] && capacity[u][w] > 0 && findAugmentingPath(w, v, n, capacity, visited)) {
-      capacity[u][w]--;
-      capacity[w][u]++;
-      return true;
-    }
-  return false;
-}
+[[nodiscard]] bool *get_local_vertex_cut(const Graph *g, unsigned u, unsigned v) {
+  if (!is_valid(g) || u >= g->size || v >= g->size || u == v || has_directed_edge(g, u, v))
+    return nullptr;
 
-static void findReachableVertices(unsigned u, unsigned n, unsigned capacity[n][n], bool visited[n]) {
-  visited[u] = true;
-  for (unsigned v = 0; v < n; v++)
-    if (!visited[v] && capacity[u][v] > 0)
-      findReachableVertices(v, n, capacity, visited);
-}
-
-[[nodiscard]] bool *getLocalVertexCut(const Graph *g, unsigned u, unsigned v) {
-  if (!g || !g->edges || u >= g->size || v >= g->size || u == v || has_directed_edge(g, u, v)) return nullptr;
-  unsigned capacity[2 * g->size][2 * g->size] = {};
-  bool visited[2 * g->size] = {};
-  for (unsigned w = 0; w < g->size; w++) capacity[2 * w][2 * w + 1] = 1;
-  for (unsigned w = 0; w < g->size; w++)
-    for (Edge *e = g->edges[w]; e; e = e->next)
-      if (e->destination < g->size)
-        capacity[2 * w + 1][2 * e->destination] = g->size + 1;
-  while (true) {
-    for (unsigned i = 0; i < 2 * g->size; i++) visited[i] = false;
-    if (!findAugmentingPath(2 * u + 1, 2 * v, 2 * g->size, capacity, visited)) break;
-  }
-  for (unsigned i = 0; i < 2 * g->size; i++) visited[i] = false;
-  findReachableVertices(2 * u + 1, 2 * g->size, capacity, visited);
-  bool *cut = calloc(g->size, sizeof(bool));
+  bool *cut = malloc(g->size * sizeof(bool));
   if (!cut) return nullptr;
-  for (unsigned w = 0; w < g->size; w++)
-    if (w != u && w != v && visited[2 * w] && !visited[2 * w + 1])
-      cut[w] = true;
-  return cut;
+
+  for (unsigned k = 0; k <= g->size - 2; k++) {
+    for (unsigned i = 0; i < g->size; i++) cut[i] = false;
+    do {
+      if (cut[u] || cut[v]) continue;
+      unsigned count = 0;
+      for (unsigned i = 0; i < g->size; i++) count += cut[i];
+      if (count != k) continue;
+
+      Graph *copy = copy_graph(g);
+      for (unsigned i = g->size; i > 0; i--)
+        if (cut[i - 1]) deleteVertex(copy, i - 1);
+
+      unsigned nu = u, nv = v;
+      for (unsigned i = 0; i < u; i++) nu -= cut[i];
+      for (unsigned i = 0; i < v; i++) nv -= cut[i];
+
+      bool disconnected = !has_path(copy, nu, nv);
+      destroy_graph(copy);
+      if (disconnected) return cut;
+    } while (next_subset(g->size, cut));
+  }
+
+  free(cut);
+  return nullptr;
 }
 
 
@@ -2405,28 +2356,29 @@ static void findReachableVertices(unsigned u, unsigned n, unsigned capacity[n][n
       sink = 0;
     }
   }
-  return findLocalEdgeCut(g, source, sink);
+  return find_local_edge_cut(g, source, sink);
 }
 
-[[nodiscard]] bool **findLocalEdgeCut(const Graph *g, unsigned u, unsigned v) {
-  if (!g || !g->edges || u >= g->size || v >= g->size || u == v) return nullptr;
+[[nodiscard]] bool **find_local_edge_cut(const Graph *g, unsigned u, unsigned v) {
+  if (!is_valid(g) || u >= g->size || v >= g->size || u == v) return nullptr;
   bool **cut = allocateFalseMatrix(g->size, g->size);
   if (!cut) return nullptr;
-  unsigned residual[g->size][g->size] = {};
-  for (unsigned w = 0; w < g->size; w++)
-    for (Edge *e = g->edges[w]; e; e = e->next)
-      if (e->destination < g->size)
-        residual[w][e->destination]++;
-  while (true) {
-    bool visited[g->size] = {};
-    if (!findAugmentingPath(u, v, g->size, residual, visited)) break;
+
+  bool side[g->size] = {}, best_side[g->size] = {};
+  unsigned min_cut = UINT_MAX;
+  while (next_subset(g->size, side)) {
+    if (!side[u] || side[v]) continue;
+    unsigned edges = calculate_cut_size(g, side);
+    if (edges < min_cut) {
+      min_cut = edges;
+      for (unsigned w = 0; w < g->size; w++) best_side[w] = side[w];
+    }
   }
-  bool reachable[g->size] = {};
-  findReachableVertices(u, g->size, residual, reachable);
+
   for (unsigned w = 0; w < g->size; w++)
-    if (reachable[w])
+    if (best_side[w])
       for (Edge *e = g->edges[w]; e; e = e->next)
-        if (e->destination < g->size && !reachable[e->destination])
+        if (!best_side[e->destination])
           cut[w][e->destination] = true;
   return cut;
 }
@@ -4446,6 +4398,28 @@ unsigned calculate_cycle_rank(const Graph *g) {
   return count_directed_edges(g) + countStronglyConnectedComponents(g) - g->size;
 }
 
+unsigned count_simple_cycles(const Graph *g) {
+  if (!is_valid(g) || g->size == 0) return 0;
+  unsigned count = 0;
+  for (unsigned k = 1; k <= g->size; k++) {
+    unsigned p[g->size];
+    for (unsigned v = 0; v < g->size; v++) p[v] = v;
+    do {
+      bool canonical = true;
+      for (unsigned i = 1; i < k; i++)
+        if (p[i] < p[0])
+          canonical = false;
+      for (unsigned i = k; i + 1 < g->size; i++)
+        if (p[i] > p[i + 1])
+          canonical = false;
+      for (unsigned i = 0; i < k && canonical; i++)
+        if (!has_directed_edge(g, p[i], p[(i + 1) % k]))
+          canonical = false;
+      if (canonical) count++;
+    } while (next_permutation(g->size, p));
+  }
+  return isUndirected(g) ? count / 2 : count;
+}
 
 unsigned countSelfLoopsAtVertex(const Graph *g, unsigned v) {
   return count_matching_edges(g, v, v);
@@ -4661,7 +4635,7 @@ unsigned count_matching_edges(const Graph *g, unsigned u, unsigned v) {
 unsigned calculate_local_vertex_connectivity(const Graph *g, unsigned u, unsigned v) {
   if (!g || u >= g->size || v >= g->size || u == v) return 0;
   if (has_directed_edge(g, u, v)) return g->size - 1;
-  bool *cut = getLocalVertexCut(g, u, v);
+  bool *cut = get_local_vertex_cut(g, u, v);
   if (!cut) return 0;
   unsigned connectivity = 0;
   for (unsigned w = 0; w < g->size; w++)
@@ -5043,60 +5017,35 @@ static bool can_be_colored(const Graph *g, unsigned *coloring, unsigned v, unsig
   return nullptr;
 }
 
-[[nodiscard]] unsigned *findWelchPowellGraphColoring(const Graph *g) {
-  if (!g || g->size == 0 || !g->edges) return nullptr;
-  for (unsigned v = 0; v < g->size; v++)
-    for (Edge *e = g->edges[v]; e; e = e->next)
-      if (e->destination == v)
-        return nullptr;
-  unsigned *neighbor_mask = calloc(g->size, sizeof(unsigned));
-  unsigned *counts = calloc(g->size, sizeof(unsigned));
-  unsigned *vertices = malloc(g->size * sizeof(unsigned));
-  unsigned *degrees = calloc(g->size, sizeof(unsigned));
-  unsigned *blocked_colors = calloc(g->size + 1, sizeof(unsigned));
-  unsigned *colors = calloc(g->size, sizeof(unsigned));
-  if (!neighbor_mask || !counts || !vertices || !degrees || !blocked_colors || !colors) {
-    free(neighbor_mask);
-    free(counts);
-    free(vertices);
-    free(degrees);
-    free(blocked_colors);
-    free(colors);
-    return nullptr;
+[[nodiscard]] unsigned *find_welch_powell_graph_coloring(const Graph *g) {
+  if (!is_valid(g) || g->size == 0 || has_self_loops(g)) return nullptr;
+  unsigned *colors = malloc(g->size * sizeof(unsigned));
+  if (!colors) return nullptr;
+
+  unsigned order[g->size];
+  for (unsigned v = 0; v < g->size; v++) {
+    order[v] = v;
+    colors[v] = UINT_MAX;
   }
-  for (unsigned u = 0; u < g->size; u++) {
-    const unsigned marker = u + 1;
-    for (Edge *e = g->edges[u]; e; e = e->next) {
-      unsigned v = e->destination;
-      if (v < g->size && neighbor_mask[v] != marker) {
-        neighbor_mask[v] = marker;
-        degrees[u]++;
+  for (unsigned i = 0; i < g->size; i++)
+    for (unsigned j = i + 1; j < g->size; j++)
+      if (count_out_neighbors(g, order[i]) < count_out_neighbors(g, order[j]))
+        swap_unsigned(&order[i], &order[j]);
+
+  for (unsigned color = 0, colored = 0; colored < g->size; color++)
+    for (unsigned i = 0; i < g->size; i++) {
+      unsigned u = order[i];
+      if (colors[u] != UINT_MAX) continue;
+      bool conflict = false;
+      for (unsigned v = 0; v < g->size; v++)
+        if (colors[v] == color && (has_directed_edge(g, u, v) || has_directed_edge(g, v, u)))
+          conflict = true;
+      if (!conflict) {
+        colors[u] = color;
+        colored++;
       }
     }
-    counts[degrees[u]]++;
-  }
-  free(neighbor_mask);
-  unsigned total = 0;
-  for (unsigned degree = g->size; degree > 0; degree--) {
-    unsigned count = counts[degree - 1];
-    counts[degree - 1] = total;
-    total += count;
-  }
-  for (unsigned v = 0; v < g->size; v++) vertices[counts[degrees[v]]++] = v;
-  free(counts);
-  for (unsigned i = 0; i < g->size; i++) {
-    unsigned u = vertices[i];
-    for (Edge *e = g->edges[u]; e; e = e->next) {
-      unsigned v = e->destination;
-      if (v < g->size && colors[v] != 0) blocked_colors[colors[v]] = u + 1;
-    }
-    unsigned assigned_color = 1;
-    while (blocked_colors[assigned_color] == u + 1) assigned_color++;
-    colors[u] = assigned_color;
-  }
-  free(degrees);
-  free(vertices);
-  free(blocked_colors);
+
   return colors;
 }
 
