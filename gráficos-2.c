@@ -29,6 +29,10 @@ float calcular_seno(float radianos);
 float calcular_cosseno(float radianos);
 void calcular_seno_cosseno(float radianos, float *seno, float *cosseno);
 float calcular_tangente(float radianos);
+float calcular_arco_seno(float x);
+float calcular_arco_cosseno(float x);
+float calcular_arco_tangente(float x);
+float calcular_arco_tangente2(float y, float x);
 
 /* =========================================================================
  * VETOR 2D (Coordenadas de ecrã, UVs)
@@ -76,6 +80,19 @@ Vetor4 multiplicar_vetor4_escalar(Vetor4 v, float escalar);
 float calcular_produto_escalar4(Vetor4 a, Vetor4 b);
 Vetor4 interpolar_vetores4(Vetor4 início, Vetor4 fim, float fator);
 
+/* =========================================================================
+ * QUATERNIÕES (Rotações 3D sem Gimbal Lock)
+ * ========================================================================= */
+typedef struct { float x, y, z, w; } Quaternião;
+
+Quaternião criar_quaternião_identidade(void);
+Quaternião criar_quaternião_eixo_ângulo(Vetor3 eixo, float ângulo_radianos);
+Quaternião normalizar_quaternião(Quaternião q);
+Quaternião conjugar_quaternião(Quaternião q);
+Quaternião multiplicar_quaterniões(Quaternião a, Quaternião b);
+Vetor3 rodar_vetor3_com_quaternião(Vetor3 v, Quaternião q);
+Quaternião interpolar_esfericamente_quaterniões(Quaternião início, Quaternião fim, float fator);
+
 /* Matriz 4x4 em ordem de linhas (row-major): m[linha][coluna] */
 typedef struct {
     float m[4][4];
@@ -89,6 +106,7 @@ Matriz4 multiplicar_matrizes(Matriz4 a, Matriz4 b);
 Vetor4 multiplicar_vetor_por_matriz(Vetor4 v, Matriz4 m);
 Vetor3 transformar_ponto_por_matriz(Vetor3 ponto, Matriz4 m);
 Vetor3 transformar_direção_por_matriz(Vetor3 direção, Matriz4 m);
+Matriz4 converter_quaternião_para_matriz(Quaternião q);
 
 /* --- Transformações de Modelo (World Space) --- */
 Matriz4 criar_matriz_translação(Vetor3 deslocamento);
@@ -407,6 +425,66 @@ float calcular_tangente(float radianos) {
     return s / c;
 }
 
+float calcular_arco_seno(float x) {
+    /* Usa a identidade trigonométrica: arcsin(x) = PI/2 - arccos(x) */
+    return (PI * 0.5f) - calcular_arco_cosseno(x);
+}
+
+float calcular_arco_cosseno(float x) {
+    /* Aproximação polinomial de Abramowitz & Stegun sem depender de <math.h> */
+    const float negativo = (x < 0.0f) ? 1.0f : 0.0f;
+    float abs_x = calcular_valor_absoluto(x);
+    if (abs_x > 1.0f) abs_x = 1.0f;
+
+    float ret = -0.0187293f;
+    ret = ret * abs_x + 0.0742610f;
+    ret = ret * abs_x - 0.2121144f;
+    ret = ret * abs_x + 1.5707288f;
+    ret = ret * calcular_raiz_quadrada(1.0f - abs_x);
+    return negativo * PI + (1.0f - 2.0f * negativo) * ret;
+}
+
+float calcular_arco_tangente(float x) {
+    /* Aproximação racional/polinomial de alta precisão em [0, 1] com redução de domínio */
+    const float abs_x = calcular_valor_absoluto(x);
+    const bool maior_que_um = abs_x > 1.0f;
+    const float z = maior_que_um ? (1.0f / abs_x) : abs_x;
+
+    const float z2 = z * z;
+    /* Polinómio minimax para arctan(z) no intervalo [0, 1] */
+    float resultado = 0.0028662257f;
+    resultado = resultado * z2 - 0.0161657367f;
+    resultado = resultado * z2 + 0.0429096138f;
+    resultado = resultado * z2 - 0.0752896400f;
+    resultado = resultado * z2 + 0.1065626393f;
+    resultado = resultado * z2 - 0.1420889944f;
+    resultado = resultado * z2 + 0.1999355085f;
+    resultado = resultado * z2 - 0.3333314528f;
+    resultado = resultado * z2 * z + z;
+
+    if (maior_que_um) {
+        resultado = (PI * 0.5f) - resultado;
+    }
+
+    return (x < 0.0f) ? -resultado : resultado;
+}
+
+float calcular_arco_tangente2(float y, float x) {
+    if (x > 0.0f) {
+        return calcular_arco_tangente(y / x);
+    }
+    if (x < 0.0f) {
+        if (y >= 0.0f) {
+            return calcular_arco_tangente(y / x) + PI;
+        }
+        return calcular_arco_tangente(y / x) - PI;
+    }
+    /* Caso x == 0.0f */
+    if (y > 0.0f) return PI * 0.5f;
+    if (y < 0.0f) return -PI * 0.5f;
+    return 0.0f;
+}
+
 /* =========================================================================
  * VETOR 2D
  * ========================================================================= */
@@ -591,6 +669,94 @@ Vetor4 interpolar_vetores4(Vetor4 início, Vetor4 fim, float fator) {
 }
 
 /* =========================================================================
+ * QUATERNIÕES
+ * ========================================================================= */
+
+Quaternião criar_quaternião_identidade(void) {
+    return (Quaternião){ 0.0f, 0.0f, 0.0f, 1.0f };
+}
+
+Quaternião criar_quaternião_eixo_ângulo(Vetor3 eixo, float ângulo_radianos) {
+    const Vetor3 eixo_norm = normalizar_vetor3(eixo);
+    float s, c;
+    calcular_seno_cosseno(ângulo_radianos * 0.5f, &s, &c);
+
+    return (Quaternião){
+        .x = eixo_norm.x * s,
+        .y = eixo_norm.y * s,
+        .z = eixo_norm.z * s,
+        .w = c
+    };
+}
+
+Quaternião normalizar_quaternião(Quaternião q) {
+    const float comp_quad = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
+    if (comp_quad < ÉPSILON) return criar_quaternião_identidade();
+
+    const float inv_comp = calcular_inverso_raiz_quadrada(comp_quad);
+    return (Quaternião){
+        .x = q.x * inv_comp,
+        .y = q.y * inv_comp,
+        .z = q.z * inv_comp,
+        .w = q.w * inv_comp
+    };
+}
+
+Quaternião conjugar_quaternião(Quaternião q) {
+    return (Quaternião){ -q.x, -q.y, -q.z, q.w };
+}
+
+Quaternião multiplicar_quaterniões(Quaternião a, Quaternião b) {
+    return (Quaternião){
+        .x = a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+        .y = a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+        .z = a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+        .w = a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z
+    };
+}
+
+Vetor3 rodar_vetor3_com_quaternião(Vetor3 v, Quaternião q) {
+    const Vetor3 u = { q.x, q.y, q.z };
+    const Vetor3 uv = calcular_produto_vetorial3(u, v);
+    const Vetor3 uuv = calcular_produto_vetorial3(u, uv);
+
+    const Vetor3 termo1 = multiplicar_vetor3_escalar(uv, 2.0f * q.w);
+    const Vetor3 termo2 = multiplicar_vetor3_escalar(uuv, 2.0f);
+    return somar_vetores3(v, somar_vetores3(termo1, termo2));
+}
+
+Quaternião interpolar_esfericamente_quaterniões(Quaternião início, Quaternião fim, float fator) {
+    float dot = início.x * fim.x + início.y * fim.y + início.z * fim.z + início.w * fim.w;
+    Quaternião destino = fim;
+
+    if (dot < 0.0f) {
+        dot = -dot;
+        destino = (Quaternião){ -fim.x, -fim.y, -fim.z, -fim.w };
+    }
+
+    if (dot > 0.9995f) {
+        return normalizar_quaternião((Quaternião){
+            .x = interpolar_linearmente(início.x, destino.x, fator),
+            .y = interpolar_linearmente(início.y, destino.y, fator),
+            .z = interpolar_linearmente(início.z, destino.z, fator),
+            .w = interpolar_linearmente(início.w, destino.w, fator)
+        });
+    }
+
+    const float ângulo_total = calcular_arco_cosseno(dot);
+    const float seno_total = calcular_seno(ângulo_total);
+    const float peso_a = calcular_seno((1.0f - fator) * ângulo_total) / seno_total;
+    const float peso_b = calcular_seno(fator * ângulo_total) / seno_total;
+
+    return (Quaternião){
+        .x = peso_a * início.x + peso_b * destino.x,
+        .y = peso_a * início.y + peso_b * destino.y,
+        .z = peso_a * início.z + peso_b * destino.z,
+        .w = peso_a * início.w + peso_b * destino.w
+    };
+}
+
+/* =========================================================================
  * CONSTRUTORES E OPERAÇÕES FUNDAMENTAIS
  * ========================================================================= */
 
@@ -746,6 +912,27 @@ Matriz4 criar_matriz_rotação_eixo(Vetor3 eixo, float ângulo_radianos) {
             { 0.0f,                    0.0f,                    0.0f,                    1.0f }
         }
     };
+}
+
+Matriz4 converter_quaternião_para_matriz(Quaternião q) {
+    const Quaternião u = normalizar_quaternião(q);
+    const float xx = u.x * u.x, yy = u.y * u.y, zz = u.z * u.z;
+    const float xy = u.x * u.y, xz = u.x * u.z, yz = u.y * u.z;
+    const float wx = u.w * u.x, wy = u.w * u.y, wz = u.w * u.z;
+
+    Matriz4 m = criar_matriz_identidade();
+    m.m[0][0] = 1.0f - 2.0f * (yy + zz);
+    m.m[0][1] = 2.0f * (xy + wz);
+    m.m[0][2] = 2.0f * (xz - wy);
+
+    m.m[1][0] = 2.0f * (xy - wz);
+    m.m[1][1] = 1.0f - 2.0f * (xx + zz);
+    m.m[1][2] = 2.0f * (yz + wx);
+
+    m.m[2][0] = 2.0f * (xz + wy);
+    m.m[2][1] = 2.0f * (yz - wx);
+    m.m[2][2] = 1.0f - 2.0f * (xx + yy);
+    return m;
 }
 
 /* =========================================================================
