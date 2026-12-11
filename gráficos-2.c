@@ -170,8 +170,11 @@ void desenhar_linha_2d(Tela *tela, int x0, int y0, int x1, int y1, uint32_t cor_
 void desenhar_retângulo_preenchido(Tela *tela, int x, int y, int largura, int altura, uint32_t cor_rgba);
 void desenhar_triângulo_contorno(Tela *tela, int x0, int y0, int x1, int y1, int x2, int y2, uint32_t cor_rgba);
 
+/* Número máximo de vértices após recortar um triângulo contra os 6 planos do frustum */
+#define MÁXIMO_VÉRTICES_RECORTE 9
+
 /* --- Geometria e Recorte (Clip Space) --- */
-int recortar_triângulo_plano_próximo(const VérticeProjetado entrada[3], VérticeProjetado saída[4]);
+int recortar_triângulo_frustum(const VérticeProjetado entrada[3], VérticeProjetado saída[MÁXIMO_VÉRTICES_RECORTE]);
 VérticeEcrã mapear_para_ecrã(VérticeProjetado v, int largura_tela, int altura_tela);
 bool verificar_face_traseira(Vetor3 v0, Vetor3 v1, Vetor3 v2);
 
@@ -1126,32 +1129,127 @@ static VérticeProjetado interpolar_vértice_projetado(VérticeProjetado a, Vér
     };
 }
 
-int recortar_triângulo_plano_próximo(const VérticeProjetado entrada[3], VérticeProjetado saída[4]) {
-    /* Recorte de Sutherland-Hodgman contra o plano z >= 0 (padrão Vulkan/DirectX)
-     * Retorna o número de vértices resultantes: 0 (fora), 3 (1 triângulo) ou 4 (2 triângulos) */
-    int contagem = 0;
+typedef enum {
+    PLANO_ESQUERDA = 0,
+    PLANO_DIREITA,
+    PLANO_BAIXO,
+    PLANO_CIMA,
+    PLANO_PRÓXIMO,
+    PLANO_DISTANTE
+} PlanoFrustum;
 
-    for (int i = 0; i < 3; ++i) {
+static inline float avaliar_distância_plano(Vetor4 p, PlanoFrustum plano) {
+    /* Retorna >= 0 se o vértice estiver dentro do semi-espaço visível */
+    switch (plano) {
+        case PLANO_ESQUERDA: return p.w + p.x;
+        case PLANO_DIREITA:  return p.w - p.x;
+        case PLANO_BAIXO:    return p.w + p.y;
+        case PLANO_CIMA:     return p.w - p.y;
+        case PLANO_PRÓXIMO:  return p.z;
+        case PLANO_DISTANTE: return p.w - p.z;
+        default:             return 0.0f;
+    }
+}
+
+static int recortar_polígono_contra_plano(
+    const VérticeProjetado *entrada,
+    int contagem_entrada,
+    VérticeProjetado *saída,
+    PlanoFrustum plano
+) {
+    int contagem_saída = 0;
+
+    for (int i = 0; i < contagem_entrada; ++i) {
         const VérticeProjetado atual = entrada[i];
-        const VérticeProjetado anterior = entrada[(i + 2) % 3];
+        const VérticeProjetado anterior = entrada[(i + contagem_entrada - 1) % contagem_entrada];
 
-        const bool atual_dentro = (atual.posição_clip.z >= 0.0f);
-        const bool anterior_dentro = (anterior.posição_clip.z >= 0.0f);
+        const float dist_atual = avaliar_distância_plano(atual.posição_clip, plano);
+        const float dist_anterior = avaliar_distância_plano(anterior.posição_clip, plano);
+
+        const bool atual_dentro = (dist_atual >= 0.0f);
+        const bool anterior_dentro = (dist_anterior >= 0.0f);
 
         if (atual_dentro != anterior_dentro) {
-            const float denom = anterior.posição_clip.z - atual.posição_clip.z;
+            const float denom = dist_anterior - dist_atual;
             const float t = (calcular_valor_absoluto(denom) > ÉPSILON)
-                            ? (anterior.posição_clip.z / denom)
+                            ? (dist_anterior / denom)
                             : 0.0f;
-            saída[contagem++] = interpolar_vértice_projetado(anterior, atual, t);
+            saída[contagem_saída++] = interpolar_vértice_projetado(anterior, atual, t);
         }
 
         if (atual_dentro) {
-            saída[contagem++] = atual;
+            saída[contagem_saída++] = atual;
         }
     }
 
-    return contagem;
+    return contagem_saída;
+}
+
+static bool verificar_rejeição_trivial(const VérticeProjetado tri[3]) {
+    /* Se todos os 3 vértices estiverem fora do mesmo plano, o triângulo é invisível */
+    for (int plano = 0; plano < 6; ++plano) {
+        if (avaliar_distância_plano(tri[0].posição_clip, (PlanoFrustum)plano) < 0.0f &&
+            avaliar_distância_plano(tri[1].posição_clip, (PlanoFrustum)plano) < 0.0f &&
+            avaliar_distância_plano(tri[2].posição_clip, (PlanoFrustum)plano) < 0.0f) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool verificar_aceitação_trivial(const VérticeProjetado tri[3]) {
+    /* Se todos os 3 vértices estiverem dentro dos 6 planos, não precisa de recorte */
+    for (int i = 0; i < 3; ++i) {
+        const Vetor4 p = tri[i].posição_clip;
+        if (p.z < 0.0f || p.z > p.w ||
+            p.x < -p.w || p.x > p.w ||
+            p.y < -p.w || p.y > p.w) {
+            return false;
+        }
+    }
+    return true;
+}
+
+int recortar_triângulo_frustum(const VérticeProjetado entrada[3], VérticeProjetado saída[MÁXIMO_VÉRTICES_RECORTE]) {
+    /* 1. Caminho rápido: triângulo totalmente fora */
+    if (verificar_rejeição_trivial(entrada)) {
+        return 0;
+    }
+
+    /* 2. Caminho rápido: triângulo totalmente dentro do ecrã (90%+ dos casos) */
+    if (verificar_aceitação_trivial(entrada)) {
+        saída[0] = entrada[0];
+        saída[1] = entrada[1];
+        saída[2] = entrada[2];
+        return 3;
+    }
+
+    /* 3. Recorte iterativo pelos 6 planos usando dois buffers alternados na stack */
+    VérticeProjetado buffer_a[MÁXIMO_VÉRTICES_RECORTE];
+    VérticeProjetado buffer_b[MÁXIMO_VÉRTICES_RECORTE];
+
+    buffer_a[0] = entrada[0];
+    buffer_a[1] = entrada[1];
+    buffer_a[2] = entrada[2];
+    int contagem = 3;
+
+    contagem = recortar_polígono_contra_plano(buffer_a, contagem, buffer_b, PLANO_PRÓXIMO);
+    if (contagem < 3) return 0;
+
+    contagem = recortar_polígono_contra_plano(buffer_b, contagem, buffer_a, PLANO_DISTANTE);
+    if (contagem < 3) return 0;
+
+    contagem = recortar_polígono_contra_plano(buffer_a, contagem, buffer_b, PLANO_ESQUERDA);
+    if (contagem < 3) return 0;
+
+    contagem = recortar_polígono_contra_plano(buffer_b, contagem, buffer_a, PLANO_DIREITA);
+    if (contagem < 3) return 0;
+
+    contagem = recortar_polígono_contra_plano(buffer_a, contagem, buffer_b, PLANO_BAIXO);
+    if (contagem < 3) return 0;
+
+    contagem = recortar_polígono_contra_plano(buffer_b, contagem, saída, PLANO_CIMA);
+    return (contagem >= 3) ? contagem : 0;
 }
 
 VérticeEcrã mapear_para_ecrã(VérticeProjetado v, int largura_tela, int altura_tela) {
@@ -1988,9 +2086,9 @@ static void renderizar_malha(
             executar_shader_vértice(malha->vértices[tri.v2], matriz_modelo, matriz_mvp)
         };
 
-        /* 2. Clipping contra o plano próximo da câmara */
-        VérticeProjetado recortados[4];
-        const int num_vértices = recortar_triângulo_plano_próximo(tri_clip, recortados);
+        /* 2. Clipping completo nos 6 planos do frustum */
+        VérticeProjetado recortados[MÁXIMO_VÉRTICES_RECORTE];
+        const int num_vértices = recortar_triângulo_frustum(tri_clip, recortados);
         if (num_vértices < 3) continue;
 
         /* 3. Divisão perspetiva + Viewport + Backface Culling + Rasterização */
