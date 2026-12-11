@@ -1553,27 +1553,170 @@ uint32_t executar_shader_fragmento_phong(
  * RASTERIZADOR COMPLETO (TEXTURA + ILUMINAÇÃO POR PÍXEL)
  * ========================================================================= */
 
+#define TAMANHO_BLOCO_RASTER 8
+
+typedef struct {
+    float valor_inicial;
+    float passo_x;
+    float passo_y;
+} GradienteAresta;
+
+typedef struct {
+    float dz_dx, dz_dy;
+    float dinvw_dx, dinvw_dy;
+    float du_dx, du_dy;
+    float dv_dx, dv_dy;
+    float dnx_dx, dnx_dy;
+    float dny_dx, dny_dy;
+    float dnz_dx, dnz_dy;
+} DerivadasAtributos;
+
+typedef struct {
+    float z, invw, u, v;
+    float nx, ny, nz;
+} EstadoAtributos;
+
 static inline float calcular_aresta_tex(float ax, float ay, float bx, float by, float px, float py) {
     return (px - ax) * (by - ay) - (py - ay) * (bx - ax);
 }
 
-void rasterizar_triângulo_texturizado(
-    Tela *tela,
-    VérticeEcrã v0,
-    VérticeEcrã v1,
-    VérticeEcrã v2,
-    const Textura *textura,
-    LuzDirecional luz,
-    bool usar_filtro_bilinear
+static inline GradienteAresta criar_gradiente_aresta(
+    float ax, float ay, float bx, float by,
+    float x_início, float y_início
 ) {
-    const Vetor3 p0 = v0.posição_ecrã;
-    const Vetor3 p1 = v1.posição_ecrã;
-    const Vetor3 p2 = v2.posição_ecrã;
+    const float passo_x = by - ay;
+    const float passo_y = -(bx - ax);
+    return (GradienteAresta){
+        .valor_inicial = (x_início - ax) * passo_x + (y_início - ay) * passo_y,
+        .passo_x = passo_x,
+        .passo_y = passo_y
+    };
+}
 
+static inline bool bloco_fora_aresta(float c00, float c10, float c01, float c11, float sinal) {
+    return (sinal > 0.0f)
+        ? (c00 < 0.0f && c10 < 0.0f && c01 < 0.0f && c11 < 0.0f)
+        : (c00 > 0.0f && c10 > 0.0f && c01 > 0.0f && c11 > 0.0f);
+}
+
+static inline bool bloco_dentro_aresta(float c00, float c10, float c01, float c11, float sinal) {
+    return (sinal > 0.0f)
+        ? (c00 >= 0.0f && c10 >= 0.0f && c01 >= 0.0f && c11 >= 0.0f)
+        : (c00 <= 0.0f && c10 <= 0.0f && c01 <= 0.0f && c11 <= 0.0f);
+}
+
+static inline DerivadasAtributos calcular_derivadas_atributos(
+    GradienteAresta g0, GradienteAresta g1, GradienteAresta g2,
+    VérticeEcrã v0, VérticeEcrã v1, VérticeEcrã v2, float inv_área
+) {
+    const Vetor3 n0 = multiplicar_vetor3_escalar(v0.normal, v0.inverso_w);
+    const Vetor3 n1 = multiplicar_vetor3_escalar(v1.normal, v1.inverso_w);
+    const Vetor3 n2 = multiplicar_vetor3_escalar(v2.normal, v2.inverso_w);
+
+    return (DerivadasAtributos){
+        .dz_dx = (g0.passo_x * v0.posição_ecrã.z + g1.passo_x * v1.posição_ecrã.z + g2.passo_x * v2.posição_ecrã.z) * inv_área,
+        .dz_dy = (g0.passo_y * v0.posição_ecrã.z + g1.passo_y * v1.posição_ecrã.z + g2.passo_y * v2.posição_ecrã.z) * inv_área,
+        .dinvw_dx = (g0.passo_x * v0.inverso_w + g1.passo_x * v1.inverso_w + g2.passo_x * v2.inverso_w) * inv_área,
+        .dinvw_dy = (g0.passo_y * v0.inverso_w + g1.passo_y * v1.inverso_w + g2.passo_y * v2.inverso_w) * inv_área,
+        .du_dx = (g0.passo_x * v0.uv.x + g1.passo_x * v1.uv.x + g2.passo_x * v2.uv.x) * inv_área,
+        .du_dy = (g0.passo_y * v0.uv.x + g1.passo_y * v1.uv.x + g2.passo_y * v2.uv.x) * inv_área,
+        .dv_dx = (g0.passo_x * v0.uv.y + g1.passo_x * v1.uv.y + g2.passo_x * v2.uv.y) * inv_área,
+        .dv_dy = (g0.passo_y * v0.uv.y + g1.passo_y * v1.uv.y + g2.passo_y * v2.uv.y) * inv_área,
+        .dnx_dx = (g0.passo_x * n0.x + g1.passo_x * n1.x + g2.passo_x * n2.x) * inv_área,
+        .dnx_dy = (g0.passo_y * n0.x + g1.passo_y * n1.x + g2.passo_y * n2.x) * inv_área,
+        .dny_dx = (g0.passo_x * n0.y + g1.passo_x * n1.y + g2.passo_x * n2.y) * inv_área,
+        .dny_dy = (g0.passo_y * n0.y + g1.passo_y * n1.y + g2.passo_y * n2.y) * inv_área,
+        .dnz_dx = (g0.passo_x * n0.z + g1.passo_x * n1.z + g2.passo_x * n2.z) * inv_área,
+        .dnz_dy = (g0.passo_y * n0.z + g1.passo_y * n1.z + g2.passo_y * n2.z) * inv_área
+    };
+}
+
+static inline void avançar_atributos_x(EstadoAtributos *est, DerivadasAtributos d, float escala) {
+    est->z += d.dz_dx * escala;
+    est->invw += d.dinvw_dx * escala;
+    est->u += d.du_dx * escala;
+    est->v += d.dv_dx * escala;
+    est->nx += d.dnx_dx * escala;
+    est->ny += d.dny_dx * escala;
+    est->nz += d.dnz_dx * escala;
+}
+
+static inline void avançar_atributos_y(EstadoAtributos *est, DerivadasAtributos d, float escala) {
+    est->z += d.dz_dy * escala;
+    est->invw += d.dinvw_dy * escala;
+    est->u += d.du_dy * escala;
+    est->v += d.dv_dy * escala;
+    est->nx += d.dnx_dy * escala;
+    est->ny += d.dny_dy * escala;
+    est->nz += d.dnz_dy * escala;
+}
+
+static inline void desenhar_fragmento_bloco(
+    Tela *tela, size_t índice, EstadoAtributos est,
+    const Textura *textura, LuzDirecional luz, bool usar_bilinear
+) {
+    if (est.z >= tela->profundidade[índice]) return;
+
+    const float w_real = 1.0f / est.invw;
+    uint32_t cor_texel = COR_BRANCO;
+    if (textura && textura->píxeis) {
+        cor_texel = usar_bilinear
+            ? amostrar_textura_bilinear(textura, est.u * w_real, est.v * w_real)
+            : amostrar_textura_vizinho_próximo(textura, est.u * w_real, est.v * w_real);
+    }
+
+    if ((cor_texel & 0xFFu) != 0u) {
+        const Vetor3 normal = { est.nx * w_real, est.ny * w_real, est.nz * w_real };
+        const Vetor3 vista = { 0.0f, 0.0f, 1.0f };
+        tela->profundidade[índice] = est.z;
+        tela->píxeis[índice] = executar_shader_fragmento_phong(cor_texel, normal, vista, luz);
+    }
+}
+
+static inline void processar_bloco_8x8(
+    Tela *tela, int bx, int by, int min_x, int min_y, int max_x, int max_y,
+    float w0_b, float w1_b, float w2_b, float área_dupla, bool bloco_cheio,
+    GradienteAresta g0, GradienteAresta g1, GradienteAresta g2,
+    EstadoAtributos est_bloco, DerivadasAtributos d,
+    const Textura *textura, LuzDirecional luz, bool usar_bilinear
+) {
+    const int fim_y = (by + TAMANHO_BLOCO_RASTER < max_y) ? (by + TAMANHO_BLOCO_RASTER) : max_y;
+    const int fim_x = (bx + TAMANHO_BLOCO_RASTER < max_x) ? (bx + TAMANHO_BLOCO_RASTER) : max_x;
+
+    float w0_l = w0_b, w1_l = w1_b, w2_l = w2_b;
+    EstadoAtributos est_l = est_bloco;
+
+    for (int y = by; y < fim_y; ++y) {
+        const size_t linha_offset = (size_t)y * (size_t)tela->largura;
+        float w0 = w0_l, w1 = w1_l, w2 = w2_l;
+        EstadoAtributos est = est_l;
+
+        for (int x = bx; x < fim_x; ++x) {
+            if (bloco_cheio) {
+                desenhar_fragmento_bloco(tela, linha_offset + (size_t)x, est, textura, luz, usar_bilinear);
+            } else if (x >= min_x && y >= min_y) {
+                const bool dentro = (área_dupla > 0.0f)
+                    ? (w0 >= 0.0f && w1 >= 0.0f && w2 >= 0.0f)
+                    : (w0 <= 0.0f && w1 <= 0.0f && w2 <= 0.0f);
+                if (dentro) {
+                    desenhar_fragmento_bloco(tela, linha_offset + (size_t)x, est, textura, luz, usar_bilinear);
+                }
+            }
+            w0 += g0.passo_x; w1 += g1.passo_x; w2 += g2.passo_x;
+            avançar_atributos_x(&est, d, 1.0f);
+        }
+        w0_l += g0.passo_y; w1_l += g1.passo_y; w2_l += g2.passo_y;
+        avançar_atributos_y(&est_l, d, 1.0f);
+    }
+}
+
+void rasterizar_triângulo_texturizado(
+    Tela *tela, VérticeEcrã v0, VérticeEcrã v1, VérticeEcrã v2,
+    const Textura *textura, LuzDirecional luz, bool usar_filtro_bilinear
+) {
+    const Vetor3 p0 = v0.posição_ecrã, p1 = v1.posição_ecrã, p2 = v2.posição_ecrã;
     const float área_dupla = calcular_aresta_tex(p0.x, p0.y, p1.x, p1.y, p2.x, p2.y);
     if (calcular_valor_absoluto(área_dupla) < ÉPSILON) return;
-
-    const float inv_área = 1.0f / área_dupla;
 
     int min_x = (int)obter_mínimo(p0.x, obter_mínimo(p1.x, p2.x));
     int min_y = (int)obter_mínimo(p0.y, obter_mínimo(p1.y, p2.y));
@@ -1584,73 +1727,64 @@ void rasterizar_triângulo_texturizado(
     if (min_y < 0) min_y = 0;
     if (max_x > tela->largura) max_x = tela->largura;
     if (max_y > tela->altura) max_y = tela->altura;
+    if (min_x >= max_x || min_y >= max_y) return;
 
-    /* Direção aproximada da vista para o cálculo especular rápido */
-    const Vetor3 direção_vista = { 0.0f, 0.0f, 1.0f };
+    const float inv_área = 1.0f / área_dupla;
+    const int bloco_min_x = min_x & ~(TAMANHO_BLOCO_RASTER - 1);
+    const int bloco_min_y = min_y & ~(TAMANHO_BLOCO_RASTER - 1);
+    const float x_base = (float)bloco_min_x + 0.5f, y_base = (float)bloco_min_y + 0.5f;
 
-    for (int y = min_y; y < max_y; ++y) {
-        const float py = (float)y + 0.5f;
-        const size_t deslocamento_linha = (size_t)y * (size_t)tela->largura;
+    const GradienteAresta g0 = criar_gradiente_aresta(p1.x, p1.y, p2.x, p2.y, x_base, y_base);
+    const GradienteAresta g1 = criar_gradiente_aresta(p2.x, p2.y, p0.x, p0.y, x_base, y_base);
+    const GradienteAresta g2 = criar_gradiente_aresta(p0.x, p0.y, p1.x, p1.y, x_base, y_base);
+    const DerivadasAtributos d = calcular_derivadas_atributos(g0, g1, g2, v0, v1, v2, inv_área);
 
-        for (int x = min_x; x < max_x; ++x) {
-            const float px = (float)x + 0.5f;
+    const float b0 = g0.valor_inicial * inv_área, b1 = g1.valor_inicial * inv_área, b2 = g2.valor_inicial * inv_área;
+    const Vetor3 n0 = multiplicar_vetor3_escalar(v0.normal, v0.inverso_w);
+    const Vetor3 n1 = multiplicar_vetor3_escalar(v1.normal, v1.inverso_w);
+    const Vetor3 n2 = multiplicar_vetor3_escalar(v2.normal, v2.inverso_w);
 
-            const float w0 = calcular_aresta_tex(p1.x, p1.y, p2.x, p2.y, px, py);
-            const float w1 = calcular_aresta_tex(p2.x, p2.y, p0.x, p0.y, px, py);
-            const float w2 = calcular_aresta_tex(p0.x, p0.y, p1.x, p1.y, px, py);
+    EstadoAtributos est_linha = {
+        .z = b0 * p0.z + b1 * p1.z + b2 * p2.z,
+        .invw = b0 * v0.inverso_w + b1 * v1.inverso_w + b2 * v2.inverso_w,
+        .u = b0 * v0.uv.x + b1 * v1.uv.x + b2 * v2.uv.x,
+        .v = b0 * v0.uv.y + b1 * v1.uv.y + b2 * v2.uv.y,
+        .nx = b0 * n0.x + b1 * n1.x + b2 * n2.x,
+        .ny = b0 * n0.y + b1 * n1.y + b2 * n2.y,
+        .nz = b0 * n0.z + b1 * n1.z + b2 * n2.z
+    };
 
-            if ((w0 >= 0.0f && w1 >= 0.0f && w2 >= 0.0f && área_dupla > 0.0f) ||
-                (w0 <= 0.0f && w1 <= 0.0f && w2 <= 0.0f && área_dupla < 0.0f)) {
+    const float passo = (float)TAMANHO_BLOCO_RASTER, canto = (float)(TAMANHO_BLOCO_RASTER - 1);
+    float w0_l = g0.valor_inicial, w1_l = g1.valor_inicial, w2_l = g2.valor_inicial;
 
-                const float bar0 = w0 * inv_área;
-                const float bar1 = w1 * inv_área;
-                const float bar2 = w2 * inv_área;
+    for (int by = bloco_min_y; by < max_y; by += TAMANHO_BLOCO_RASTER) {
+        float w0_b = w0_l, w1_b = w1_l, w2_b = w2_l;
+        EstadoAtributos est_b = est_linha;
 
-                const float z = bar0 * p0.z + bar1 * p1.z + bar2 * p2.z;
-                const size_t índice = deslocamento_linha + (size_t)x;
+        for (int bx = bloco_min_x; bx < max_x; bx += TAMANHO_BLOCO_RASTER) {
+            const float w0_10 = w0_b + g0.passo_x * canto, w0_01 = w0_b + g0.passo_y * canto, w0_11 = w0_10 + g0.passo_y * canto;
+            const float w1_10 = w1_b + g1.passo_x * canto, w1_01 = w1_b + g1.passo_y * canto, w1_11 = w1_10 + g1.passo_y * canto;
+            const float w2_10 = w2_b + g2.passo_x * canto, w2_01 = w2_b + g2.passo_y * canto, w2_11 = w2_10 + g2.passo_y * canto;
 
-                if (z < tela->profundidade[índice]) {
-                    /* Correção de perspetiva: recupera w real a partir de 1/w */
-                    const float inv_w_interp = bar0 * v0.inverso_w + bar1 * v1.inverso_w + bar2 * v2.inverso_w;
-                    const float w_real = 1.0f / inv_w_interp;
+            if (!bloco_fora_aresta(w0_b, w0_10, w0_01, w0_11, área_dupla) &&
+                !bloco_fora_aresta(w1_b, w1_10, w1_01, w1_11, área_dupla) &&
+                !bloco_fora_aresta(w2_b, w2_10, w2_01, w2_11, área_dupla)) {
 
-                    /* Coordenadas UV corrigidas em perspetiva (lembrar que v.uv já está dividido por w) */
-                    const float u = (bar0 * v0.uv.x + bar1 * v1.uv.x + bar2 * v2.uv.x) * w_real;
-                    const float v = (bar0 * v0.uv.y + bar1 * v1.uv.y + bar2 * v2.uv.y) * w_real;
+                const bool cheio = (bx >= min_x && by >= min_y) &&
+                    bloco_dentro_aresta(w0_b, w0_10, w0_01, w0_11, área_dupla) &&
+                    bloco_dentro_aresta(w1_b, w1_10, w1_01, w1_11, área_dupla) &&
+                    bloco_dentro_aresta(w2_b, w2_10, w2_01, w2_11, área_dupla);
 
-                    uint32_t cor_texel = COR_BRANCO;
-                    if (textura && textura->píxeis) {
-                        cor_texel = usar_filtro_bilinear
-                                    ? amostrar_textura_bilinear(textura, u, v)
-                                    : amostrar_textura_vizinho_próximo(textura, u, v);
-                    }
-
-                    /* Recorte de transparência binária (Alpha Test) */
-                    if ((cor_texel & 0xFFu) == 0u) continue;
-
-                    /* Interpolação da normal com correção de perspetiva */
-                    const float p_bar0 = (bar0 * v0.inverso_w) * w_real;
-                    const float p_bar1 = (bar1 * v1.inverso_w) * w_real;
-                    const float p_bar2 = (bar2 * v2.inverso_w) * w_real;
-
-                    const Vetor3 normal_interp = {
-                        .x = p_bar0 * v0.normal.x + p_bar1 * v1.normal.x + p_bar2 * v2.normal.x,
-                        .y = p_bar0 * v0.normal.y + p_bar1 * v1.normal.y + p_bar2 * v2.normal.y,
-                        .z = p_bar0 * v0.normal.z + p_bar1 * v1.normal.z + p_bar2 * v2.normal.z
-                    };
-
-                    const uint32_t cor_final = executar_shader_fragmento_phong(
-                        cor_texel,
-                        normal_interp,
-                        direção_vista,
-                        luz
-                    );
-
-                    tela->profundidade[índice] = z;
-                    tela->píxeis[índice] = cor_final;
-                }
+                processar_bloco_8x8(
+                    tela, bx, by, min_x, min_y, max_x, max_y, w0_b, w1_b, w2_b, área_dupla,
+                    cheio, g0, g1, g2, est_b, d, textura, luz, usar_filtro_bilinear
+                );
             }
+            w0_b += g0.passo_x * passo; w1_b += g1.passo_x * passo; w2_b += g2.passo_x * passo;
+            avançar_atributos_x(&est_b, d, passo);
         }
+        w0_l += g0.passo_y * passo; w1_l += g1.passo_y * passo; w2_l += g2.passo_y * passo;
+        avançar_atributos_y(&est_linha, d, passo);
     }
 }
 
