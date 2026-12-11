@@ -72,7 +72,7 @@ bool hasNegativeCycle(const Graph *g);
 bool is_self_complementary(const Graph *g);
 bool is_chordal(const Graph *g);
 bool is_perfect(const Graph *g);
-bool isPlanar(const Graph *g);
+bool is_planar(const Graph *g);
 bool isOuterplanar(const Graph *g);
 bool is_self_centered(const Graph *g);
 bool is_distance_regular(const Graph *g);
@@ -361,6 +361,7 @@ unsigned *find_degeneracy_ordering(const Graph *g);
 unsigned *calculate_clique_peeling(const Graph *g);
 unsigned *calculate_unweighted_eccentricity_distribution(const Graph *g);
 unsigned *find_k_cores_distribution(const Graph *g);
+unsigned *find_tsp_tour(const Graph *g);
 unsigned *calculateUnweightedDistances(const Graph *g, unsigned v);
 unsigned *get_pre_order_sort(const Graph *g, unsigned v);
 unsigned *get_post_order_sort(const Graph *g, unsigned v);
@@ -406,6 +407,7 @@ double calculate_scattering_number(const Graph *g);
 double calculate_estrada_index(const Graph *g);
 double calculate_balaban_j_index(const Graph *g);
 double calculate_von_neumann_entropy(const Graph *g);
+double calculate_tsp_tour_weight(const Graph *g);
 double calculateWeightedEccentricity(const Graph *g, unsigned v);
 double getNormalizedInDegree(const Graph *g, unsigned v);
 double getNormalizedOutDegree(const Graph *g, unsigned v);
@@ -1040,53 +1042,46 @@ bool is_perfect(const Graph *g) {
   return true;
 }
 
-static bool holdsForbidden(unsigned n, bool adjacent[n][n], bool active[n]) {
-  for (unsigned a = 0; a < n; a++) if (active[a])
-  for (unsigned b = a + 1; b < n; b++) if (active[b] && adjacent[a][b])
-  for (unsigned c = b + 1; c < n; c++) if (active[c] && adjacent[a][c] && adjacent[b][c])
-  for (unsigned d = c + 1; d < n; d++) if (active[d] && adjacent[a][d] && adjacent[b][d] && adjacent[c][d])
-  for (unsigned e = d + 1; e < n; e++) if (active[e] && adjacent[a][e] && adjacent[b][e] && adjacent[c][e] && adjacent[d][e])
-    return true;
-  for (unsigned l1 = 0; l1 < n; l1++) if (active[l1])
-  for (unsigned r1 = 0; r1 < n; r1++) if (active[r1] && adjacent[l1][r1])
-  for (unsigned l2 = l1 + 1; l2 < n; l2++) if (active[l2] && adjacent[l2][r1])
-  for (unsigned r2 = r1 + 1; r2 < n; r2++) if (active[r2] && adjacent[l1][r2] && adjacent[l2][r2])
-  for (unsigned l3 = l2 + 1; l3 < n; l3++) if (active[l3] && adjacent[l3][r1] && adjacent[l3][r2])
-  for (unsigned r3 = r2 + 1; r3 < n; r3++) if (active[r3] && adjacent[l1][r3] && adjacent[l2][r3] && adjacent[l3][r3])
-    return true;
-  return false;
-}
-
-static bool checkMinors(unsigned n, bool adjacent[n][n], bool active[n]) {
-  if (holdsForbidden(n, adjacent, active)) return false;
-  for (unsigned u = 0; u < n; u++) if (active[u])
-    for (unsigned v = u + 1; v < n; v++) if (active[v] && adjacent[u][v]) {
-      adjacent[u][v] = adjacent[v][u] = false;
-      if (!checkMinors(n, adjacent, active)) return false;
-      adjacent[u][v] = adjacent[v][u] = true;
-
-      bool backup[n];
-      for (unsigned w = 0; w < n; w++) backup[w] = adjacent[u][w];
-      for (unsigned w = 0; w < n; w++) if (adjacent[v][w]) adjacent[u][w] = adjacent[w][u] = true;
-      adjacent[u][u] = false;
-      active[v] = false;
-      if (!checkMinors(n, adjacent, active)) return false;
-      active[v] = true;
-      for (unsigned w = 0; w < n; w++) adjacent[u][w] = adjacent[w][u] = backup[w];
+bool is_planar(const Graph *g) {
+  if (!is_valid(g)) return false;
+  if (g->size < 5) return true;
+  Graph *u = createUnderlying(g);
+  if (!u) return false;
+  Graph *k5 = createComplete(5);
+  Graph *k33 = create_graph(6);
+  for (unsigned i = 0; i < 3; i++)
+    for (unsigned j = 3; j < 6; j++)
+      add_undirected_edge(k33, i, j);
+  bool forbidden = has_induced_subgraph(k5, u) || has_induced_subgraph(k33, u);
+  destroy_graph(k5);
+  destroy_graph(k33);
+  if (forbidden) {
+    destroy_graph(u);
+    return false;
+  }
+  for (unsigned v = 0; v < u->size; v++)
+    if (u->edges[v]) {
+      unsigned w = u->edges[v]->destination;
+      Graph *del = copy_graph(u);
+      delete_first_undirected_edge(del, v, w);
+      bool ok = is_planar(del);
+      destroy_graph(del);
+      if (!ok) {
+        destroy_graph(u);
+        return false;
+      }
+      Graph *con = copy_graph(u);
+      contract_vertices(con, v, w);
+      ok = is_planar(con);
+      destroy_graph(con);
+      if (!ok) {
+        destroy_graph(u);
+        return false;
+      }
+      break;
     }
+  destroy_graph(u);
   return true;
-}
-
-bool isPlanar(const Graph *g) {
-  if (!g || !g->edges || g->size < 5) return true;
-  bool adjacent[g->size][g->size] = {};
-  for (unsigned v = 0; v < g->size; v++)
-    for (Edge *e = g->edges[v]; e; e = e->next)
-      if (v != e->destination && e->destination < g->size)
-        adjacent[v][e->destination] = adjacent[e->destination][v] = true;
-  bool active[g->size];
-  for (unsigned v = 0; v < g->size; v++) active[v] = true;
-  return checkMinors(g->size, adjacent, active);
 }
 
 bool isOuterplanar(const Graph *g) {
@@ -5587,6 +5582,50 @@ static void find_max_clique(
   return dist;
 }
 
+[[nodiscard]] unsigned *find_tsp_tour(const Graph *g) {
+  if (!is_valid(g) || g->size == 0) return nullptr;
+  unsigned n = g->size;
+  unsigned *best = malloc((n + 1) * sizeof(unsigned));
+  if (!best) return nullptr;
+  if (n == 1) {
+    if (!has_directed_edge(g, 0, 0)) {
+      free(best);
+      return nullptr;
+    }
+    best[0] = best[1] = 0;
+    return best;
+  }
+  unsigned p[n];
+  for (unsigned v = 0; v < n; v++) p[v] = v;
+  double min_weight = INFINITY;
+  do {
+    bool valid = true;
+    double weight = 0;
+    for (unsigned i = 0; i < n && valid; i++) {
+      unsigned u = p[i], v = p[(i + 1) % n];
+      if (!has_directed_edge(g, u, v)) {
+        valid = false;
+      } else {
+        double edge_min = INFINITY;
+        for (Edge *e = g->edges[u]; e; e = e->next)
+          if (e->destination == v && e->weight < edge_min)
+            edge_min = e->weight;
+        weight += edge_min;
+      }
+    }
+    if (valid && weight < min_weight) {
+      min_weight = weight;
+      for (unsigned i = 0; i < n; i++) best[i] = p[i];
+      best[n] = p[0];
+    }
+  } while (next_permutation(n - 1, p + 1));
+  if (min_weight == INFINITY) {
+    free(best);
+    return nullptr;
+  }
+  return best;
+}
+
 [[nodiscard]] unsigned *calculateUnweightedDistances(const Graph *g, unsigned v) {
   if (!is_valid(g) || v >= g->size) return nullptr;
   unsigned *distances = malloc(g->size * sizeof(unsigned));
@@ -6558,6 +6597,21 @@ double calculate_von_neumann_entropy(const Graph *g) {
     if (evals[u] > 1e-12)
       entropy -= evals[u] * log(evals[u]);
   return entropy;
+}
+
+double calculate_tsp_tour_weight(const Graph *g) {
+  unsigned *tour = find_tsp_tour(g);
+  if (!tour) return INFINITY;
+  double weight = 0;
+  for (unsigned i = 0; i < g->size; i++) {
+    double edge_min = INFINITY;
+    for (Edge *e = g->edges[tour[i]]; e; e = e->next)
+      if (e->destination == tour[i + 1] && e->weight < edge_min)
+        edge_min = e->weight;
+    weight += edge_min;
+  }
+  free(tour);
+  return weight;
 }
 
 double calculateWeightedEccentricity(const Graph *g, unsigned v) {
