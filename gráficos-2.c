@@ -337,6 +337,48 @@ FrustumCâmara extrair_frustum_de_matriz_row_major(Matriz4 vista_projeção);
 bool esfera_visível_no_frustum(const FrustumCâmara *frustum, EsferaEnvolvente esfera);
 
 /* =========================================================================
+ * MAPEAMENTO DE SOMBRAS (Shadow Mapping com PCF)
+ * ========================================================================= */
+typedef struct {
+    float *profundidade;     /* Buffer de profundidade no intervalo [0.0f, 1.0f] */
+    int largura;
+    int altura;
+    Matriz4 vista_projeção;  /* Matriz Vista * Projeção Ortográfica da luz */
+} MapaSombras;
+
+/* --- Ciclo de Vida e Limpeza --- */
+MapaSombras criar_mapa_sombras(int largura, int altura);
+void destruir_mapa_sombras(MapaSombras *mapa);
+void limpar_mapa_sombras(MapaSombras *mapa);
+void configurar_projeção_luz_direcional(
+    MapaSombras *mapa,
+    LuzDirecional luz,
+    Vetor3 centro_cena,
+    float raio_cena
+);
+
+/* --- Passagem de Profundidade (Depth Pass) --- */
+void rasterizar_triângulo_profundidade(
+    MapaSombras *mapa,
+    VérticeEcrã v0,
+    VérticeEcrã v1,
+    VérticeEcrã v2
+);
+void renderizar_malha_mapa_sombras(
+    MapaSombras *mapa,
+    const Malha *malha,
+    Matriz4 matriz_modelo
+);
+
+/* --- Amostragem e Cálculo de Sombra (PCF 3x3) --- */
+float calcular_fator_sombra_pcf(
+    const MapaSombras *mapa,
+    Vetor3 posição_mundo,
+    Vetor3 normal_mundo,
+    LuzDirecional luz
+);
+
+/* =========================================================================
  * FUNÇÕES ESCALARES BÁSICAS
  * ========================================================================= */
 
@@ -1854,7 +1896,7 @@ uint32_t amostrar_textura_bilinear(const Textura *textura, float u, float v) {
         return 0xFFFFFFFFu;
     }
 
-    /* Limita u e v a [0, 1] para evitar que as arestas do cubo misturem texels opostos */
+    /* Limita u e v a [0, 1] para evitar que as arestas do cubo misturem téxeis opostos */
     const float u_lim = limitar_valor(u, 0.0f, 1.0f);
     const float v_lim = limitar_valor(v, 0.0f, 1.0f);
 
@@ -2875,6 +2917,230 @@ bool esfera_visível_no_frustum(const FrustumCâmara *frustum, EsferaEnvolvente 
         }
     }
     return true;
+}
+
+/* =========================================================================
+ * IMPLEMENTAÇÃO DO MAPEAMENTO DE SOMBRAS
+ * ========================================================================= */
+
+MapaSombras criar_mapa_sombras(int largura, int altura) {
+    MapaSombras mapa = {
+        .profundidade = nullptr,
+        .largura = 0,
+        .altura = 0,
+        .vista_projeção = criar_matriz_identidade()
+    };
+
+    if (largura <= 0 || altura <= 0) {
+        return mapa;
+    }
+
+    const size_t total_téxeis = (size_t)largura * (size_t)altura;
+    mapa.profundidade = malloc(total_téxeis * sizeof(float));
+    if (!mapa.profundidade) {
+        return mapa;
+    }
+
+    mapa.largura = largura;
+    mapa.altura = altura;
+    limpar_mapa_sombras(&mapa);
+
+    return mapa;
+}
+
+void destruir_mapa_sombras(MapaSombras *mapa) {
+    if (!mapa) return;
+
+    free(mapa->profundidade);
+    mapa->profundidade = nullptr;
+    mapa->largura = 0;
+    mapa->altura = 0;
+    mapa->vista_projeção = criar_matriz_identidade();
+}
+
+void limpar_mapa_sombras(MapaSombras *mapa) {
+    if (!mapa || !mapa->profundidade) return;
+
+    const size_t total_téxeis = (size_t)mapa->largura * (size_t)mapa->altura;
+    float *restrict destino = mapa->profundidade;
+
+    for (size_t i = 0; i < total_téxeis; ++i) {
+        destino[i] = 1.0f;
+    }
+}
+
+void configurar_projeção_luz_direcional(
+    MapaSombras *mapa,
+    LuzDirecional luz,
+    Vetor3 centro_cena,
+    float raio_cena
+) {
+    if (!mapa) return;
+
+    /* Posiciona a câmara virtual da luz recuada na direção oposta aos raios */
+    const Vetor3 dir_luz = normalizar_vetor3(luz.direção);
+    const Vetor3 pos_luz = somar_vetores3(centro_cena, multiplicar_vetor3_escalar(dir_luz, raio_cena * 2.0f));
+
+    /* Evita bloqueio de cardan (gimbal lock) se a luz apontar exatamente na vertical */
+    const Vetor3 cima_ref = (calcular_valor_absoluto(dir_luz.y) > 0.99f)
+        ? (Vetor3){ 0.0f, 0.0f, 1.0f }
+        : (Vetor3){ 0.0f, 1.0f, 0.0f };
+
+    const Matriz4 vista_luz = criar_matriz_câmara(pos_luz, centro_cena, cima_ref);
+    const Matriz4 proj_luz = criar_matriz_projeção_ortográfica(
+        -raio_cena, raio_cena,
+        -raio_cena, raio_cena,
+        0.1f, raio_cena * 4.0f
+    );
+
+    mapa->vista_projeção = multiplicar_matrizes(vista_luz, proj_luz);
+}
+
+void rasterizar_triângulo_profundidade(
+    MapaSombras *mapa,
+    VérticeEcrã v0,
+    VérticeEcrã v1,
+    VérticeEcrã v2
+) {
+    const Vetor3 p0 = v0.posição_ecrã;
+    const Vetor3 p1 = v1.posição_ecrã;
+    const Vetor3 p2 = v2.posição_ecrã;
+
+    const float área_dupla = calcular_função_aresta(p0.x, p0.y, p1.x, p1.y, p2.x, p2.y);
+    if (calcular_valor_absoluto(área_dupla) < ÉPSILON) return;
+
+    const float inv_área = 1.0f / área_dupla;
+
+    int mín_x = (int)obter_mínimo(p0.x, obter_mínimo(p1.x, p2.x));
+    int mín_y = (int)obter_mínimo(p0.y, obter_mínimo(p1.y, p2.y));
+    int máx_x = (int)obter_máximo(p0.x, obter_máximo(p1.x, p2.x)) + 1;
+    int máx_y = (int)obter_máximo(p0.y, obter_máximo(p1.y, p2.y)) + 1;
+
+    if (mín_x < 0) mín_x = 0;
+    if (mín_y < 0) mín_y = 0;
+    if (máx_x > mapa->largura) máx_x = mapa->largura;
+    if (máx_y > mapa->altura) máx_y = mapa->altura;
+
+    for (int y = mín_y; y < máx_y; ++y) {
+        const float py = (float)y + 0.5f;
+        const size_t deslocamento_linha = (size_t)y * (size_t)mapa->largura;
+
+        for (int x = mín_x; x < máx_x; ++x) {
+            const float px = (float)x + 0.5f;
+
+            const float w0 = calcular_função_aresta(p1.x, p1.y, p2.x, p2.y, px, py);
+            const float w1 = calcular_função_aresta(p2.x, p2.y, p0.x, p0.y, px, py);
+            const float w2 = calcular_função_aresta(p0.x, p0.y, p1.x, p1.y, px, py);
+
+            if ((w0 >= 0.0f && w1 >= 0.0f && w2 >= 0.0f && área_dupla > 0.0f) ||
+                (w0 <= 0.0f && w1 <= 0.0f && w2 <= 0.0f && área_dupla < 0.0f)) {
+
+                const float b0 = w0 * inv_área;
+                const float b1 = w1 * inv_área;
+                const float b2 = w2 * inv_área;
+
+                /* Na projeção ortográfica da luz, Z é linear no espaço do ecrã */
+                const float z = b0 * p0.z + b1 * p1.z + b2 * p2.z;
+                const size_t índice = deslocamento_linha + (size_t)x;
+
+                if (z < mapa->profundidade[índice]) {
+                    mapa->profundidade[índice] = z;
+                }
+            }
+        }
+    }
+}
+
+void renderizar_malha_mapa_sombras(
+    MapaSombras *mapa,
+    const Malha *malha,
+    Matriz4 matriz_modelo
+) {
+    if (!mapa || !mapa->profundidade || !malha) return;
+
+    const Matriz4 mvp_luz = multiplicar_matrizes(matriz_modelo, mapa->vista_projeção);
+
+    for (size_t i = 0; i < malha->contagem_triângulos; ++i) {
+        const TriânguloÍndice tri = malha->triângulos[i];
+
+        VérticeProjetado tri_clip[3] = {
+            executar_shader_vértice(malha->vértices[tri.v0], matriz_modelo, mvp_luz),
+            executar_shader_vértice(malha->vértices[tri.v1], matriz_modelo, mvp_luz),
+            executar_shader_vértice(malha->vértices[tri.v2], matriz_modelo, mvp_luz)
+        };
+
+        VérticeProjetado recortados[MÁXIMO_VÉRTICES_RECORTE];
+        const int num_vértices = recortar_triângulo_frustum(tri_clip, recortados);
+        if (num_vértices < 3) continue;
+
+        const int num_subtriângulos = num_vértices - 2;
+        for (int t = 0; t < num_subtriângulos; ++t) {
+            const VérticeEcrã e0 = mapear_para_ecrã(recortados[0], mapa->largura, mapa->altura);
+            const VérticeEcrã e1 = mapear_para_ecrã(recortados[t + 1], mapa->largura, mapa->altura);
+            const VérticeEcrã e2 = mapear_para_ecrã(recortados[t + 2], mapa->largura, mapa->altura);
+
+            if (verificar_face_traseira(e0.posição_ecrã, e1.posição_ecrã, e2.posição_ecrã)) {
+                continue;
+            }
+
+            rasterizar_triângulo_profundidade(mapa, e0, e1, e2);
+        }
+    }
+}
+
+float calcular_fator_sombra_pcf(
+    const MapaSombras *mapa,
+    Vetor3 posição_mundo,
+    Vetor3 normal_mundo,
+    LuzDirecional luz
+) {
+    if (!mapa || !mapa->profundidade) return 1.0f;
+
+    /* Transforma a posição do mundo para o espaço de recorte da luz */
+    const Vetor4 pos_clip = multiplicar_vetor_por_matriz(
+        converter_vetor3_para_vetor4(posição_mundo, 1.0f),
+        mapa->vista_projeção
+    );
+
+    if (calcular_valor_absoluto(pos_clip.w) < ÉPSILON) return 1.0f;
+
+    const float inv_w = 1.0f / pos_clip.w;
+    const float ndc_x = pos_clip.x * inv_w;
+    const float ndc_y = pos_clip.y * inv_w;
+    const float prof_atual = pos_clip.z * inv_w;
+
+    /* Fora do volume ortográfico da luz não projeta sombra */
+    if (ndc_x < -1.0f || ndc_x > 1.0f ||
+        ndc_y < -1.0f || ndc_y > 1.0f ||
+        prof_atual < 0.0f || prof_atual > 1.0f) {
+        return 1.0f;
+    }
+
+    /* Converte NDC [-1, 1] para coordenadas de téxel do mapa de sombras */
+    const float u = (ndc_x + 1.0f) * 0.5f;
+    const float v = (1.0f - ndc_y) * 0.5f;
+    const int centro_x = (int)(u * (float)mapa->largura);
+    const int centro_y = (int)(v * (float)mapa->altura);
+
+    /* Viés dinâmico baseado no ângulo entre a normal e a luz para evitar shadow acne */
+    const float cos_ângulo = obter_máximo(calcular_produto_escalar3(normal_mundo, luz.direção), 0.0f);
+    const float viés = obter_máximo(0.005f * (1.0f - cos_ângulo), 0.0005f);
+
+    /* Filtro PCF 3x3 (9 amostras vizinhas para suavizar os contornos) */
+    float iluminação_acumulada = 0.0f;
+    for (int dy = -1; dy <= 1; ++dy) {
+        const int py = limitar_inteiro(centro_y + dy, 0, mapa->altura - 1);
+        const size_t linha = (size_t)py * (size_t)mapa->largura;
+
+        for (int dx = -1; dx <= 1; ++dx) {
+            const int px = limitar_inteiro(centro_x + dx, 0, mapa->largura - 1);
+            const float prof_mapa = mapa->profundidade[linha + (size_t)px];
+
+            iluminação_acumulada += ((prof_atual - viés) <= prof_mapa) ? 1.0f : 0.0f;
+        }
+    }
+
+    return iluminação_acumulada / 9.0f;
 }
 
 /* =========================================================================
