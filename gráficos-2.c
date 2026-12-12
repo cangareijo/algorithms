@@ -22,6 +22,7 @@ float interpolar_linearmente(float início, float fim, float fator);
 float calcular_raiz_quadrada(float valor);
 float calcular_inverso_raiz_quadrada(float valor);
 float calcular_potência_inteira(float base, int expoente);
+float calcular_log2_rápido(float x);
 
 /* --- Trigonometria (Radianos) --- */
 float normalizar_ângulo_radianos(float radianos);
@@ -120,6 +121,34 @@ Matriz4 criar_matriz_rotação_eixo(Vetor3 eixo, float ângulo_radianos);
 Matriz4 criar_matriz_câmara(Vetor3 posição, Vetor3 alvo, Vetor3 cima);
 Matriz4 criar_matriz_projeção_perspetiva(float campo_visão_rad, float aspeto, float plano_próximo, float plano_distante);
 Matriz4 criar_matriz_projeção_ortográfica(float esquerda, float direita, float baixo, float cima, float plano_próximo, float plano_distante);
+
+/* =========================================================================
+ * CÂMARA 3D (Livre FPS e Orbital com Quaterniões)
+ * ========================================================================= */
+typedef enum {
+    MODO_CÂMARA_LIVRE,
+    MODO_CÂMARA_ORBITAL
+} ModoCâmara;
+
+typedef struct {
+    ModoCâmara modo;
+    Vetor3 posição;
+    Vetor3 alvo;             /* Ponto de interesse para o modo orbital */
+    float distância_orbital; /* Raio da órbita em torno do alvo */
+    float guinada;           /* Yaw (rotação horizontal em radianos) */
+    float arfagem;           /* Pitch (rotação vertical em radianos) */
+    Quaternião orientação;
+    float velocidade_movimento;
+    float sensibilidade_rotação;
+} Câmara;
+
+Câmara criar_câmara_livre(Vetor3 posição, float guinada, float arfagem);
+Câmara criar_câmara_orbital(Vetor3 alvo, float distância, float guinada, float arfagem);
+void sincronizar_ângulos_de_quaternião_câmara(Câmara *câmara);
+void rodar_câmara(Câmara *câmara, float delta_guinada, float delta_arfagem);
+void mover_câmara_livre(Câmara *câmara, float avanço, float lateral, float vertical, float delta_tempo);
+void aproximar_câmara_orbital(Câmara *câmara, float delta_distância);
+Matriz4 obter_matriz_vista_câmara(const Câmara *câmara);
 
 /* Constantes de cores pré-definidas (0xRRGGBBAA) */
 #define COR_PRETO        0x000000FFu
@@ -227,6 +256,20 @@ void destruir_textura(Textura *textura);
 uint32_t amostrar_textura_vizinho_próximo(const Textura *textura, float u, float v);
 uint32_t amostrar_textura_bilinear(const Textura *textura, float u, float v);
 
+/* =========================================================================
+ * MIPMAPPING E AMOSTRAGEM TRILINEAR
+ * ========================================================================= */
+#define MÁX_NÍVEIS_MIPMAP 12
+
+typedef struct {
+    Textura níveis[MÁX_NÍVEIS_MIPMAP];
+    int num_níveis;
+} TexturaMipmap;
+
+TexturaMipmap criar_textura_mipmap(const Textura *base);
+void destruir_textura_mipmap(TexturaMipmap *mipmap);
+uint32_t amostrar_textura_trilinear(const TexturaMipmap *mipmap, float u, float v, float nível_lod);
+
 /* --- Shaders Programáveis por Software --- */
 VérticeProjetado executar_shader_vértice(
     VérticeEntrada entrada,
@@ -271,6 +314,28 @@ Malha carregar_malha_obj(const char *caminho_ficheiro);
 void destruir_malha(Malha *malha);
 
 /* =========================================================================
+ * RECORTE DE FRUSTUM POR ESFERA ENVOLVENTE (Frustum Culling)
+ * ========================================================================= */
+typedef struct {
+    Vetor3 normal;
+    float distância;
+} PlanoFrustum;
+
+typedef struct {
+    PlanoFrustum planos[6]; /* Esquerda, Direita, Inferior, Superior, Próximo, Distante */
+} FrustumCâmara;
+
+typedef struct {
+    Vetor3 centro;
+    float raio;
+} EsferaEnvolvente;
+
+EsferaEnvolvente calcular_esfera_envolvente_malha(const Malha *malha);
+EsferaEnvolvente transformar_esfera_envolvente(EsferaEnvolvente local, Matriz4 matriz_modelo);
+FrustumCâmara extrair_frustum_de_matriz_row_major(Matriz4 vista_projeção);
+bool esfera_visível_no_frustum(const FrustumCâmara *frustum, EsferaEnvolvente esfera);
+
+/* =========================================================================
  * FUNÇÕES ESCALARES BÁSICAS
  * ========================================================================= */
 
@@ -280,7 +345,7 @@ float calcular_valor_absoluto(float valor) {
         float f;
         uint32_t u;
     } conversor = { .f = valor };
-    
+
     conversor.u &= 0x7FFFFFFFu;
     return conversor.f;
 }
@@ -365,7 +430,7 @@ float calcular_potência_inteira(float base, int expoente) {
 float normalizar_ângulo_radianos(float radianos) {
     /* Reduz o ângulo para o intervalo [-PI, PI] sem usar fmod() */
     float ciclos = radianos * INV_DOIS_PI;
-    
+
     /* Arredondamento para o inteiro mais próximo sem roundf() */
     int32_t múltiplos = (int32_t)(ciclos + (ciclos >= 0.0f ? 0.5f : -0.5f));
     return radianos - (float)múltiplos * DOIS_PI;
@@ -399,7 +464,7 @@ void calcular_seno_cosseno(float radianos, float *seno, float *cosseno) {
     float xs = x;
     if (xs > MEIO_PI) xs = PI - xs;
     else if (xs < -MEIO_PI) xs = -PI - xs;
-    
+
     const float xs2 = xs * xs;
     *seno = xs * (1.0f - xs2 * (0.16666667f - xs2 * (0.0083333338f - xs2 * 0.0001984127f)));
 
@@ -754,6 +819,126 @@ Quaternião interpolar_esfericamente_quaterniões(Quaternião início, Quaterni�
         .z = peso_a * início.z + peso_b * destino.z,
         .w = peso_a * início.w + peso_b * destino.w
     };
+}
+
+/* =========================================================================
+ * IMPLEMENTAÇÃO DA CÂMARA 3D
+ * ========================================================================= */
+
+static inline Quaternião calcular_quaternião_de_ângulos(float guinada, float arfagem) {
+    /* Aplica primeiro a arfagem (eixo X local) e depois a guinada (eixo Y global) */
+    const Quaternião q_guinada = criar_quaternião_eixo_ângulo((Vetor3){ 0.0f, 1.0f, 0.0f }, guinada);
+    const Quaternião q_arfagem = criar_quaternião_eixo_ângulo((Vetor3){ 1.0f, 0.0f, 0.0f }, arfagem);
+    return normalizar_quaternião(multiplicar_quaterniões(q_guinada, q_arfagem));
+}
+
+void sincronizar_ângulos_de_quaternião_câmara(Câmara *câmara) {
+    const Quaternião q = normalizar_quaternião(câmara->orientação);
+
+    /* Extrai arfagem (pitch) com proteção contra imprecisões numéricas */
+    float sin_arfagem = 2.0f * (q.w * q.x - q.y * q.z);
+    if (sin_arfagem > 1.0f) sin_arfagem = 1.0f;
+    if (sin_arfagem < -1.0f) sin_arfagem = -1.0f;
+    câmara->arfagem = calcular_arco_seno(sin_arfagem);
+
+    /* Extrai guinada (yaw) nos 4 quadrantes usando arco-tangente2 */
+    const float sin_guinada = 2.0f * (q.w * q.y + q.x * q.z);
+    const float cos_guinada = 1.0f - 2.0f * (q.x * q.x + q.y * q.y);
+    câmara->guinada = calcular_arco_tangente2(sin_guinada, cos_guinada);
+}
+
+Câmara criar_câmara_livre(Vetor3 posição, float guinada, float arfagem) {
+    return (Câmara){
+        .modo = MODO_CÂMARA_LIVRE,
+        .posição = posição,
+        .alvo = { 0.0f, 0.0f, 0.0f },
+        .distância_orbital = 5.0f,
+        .guinada = guinada,
+        .arfagem = arfagem,
+        .orientação = calcular_quaternião_de_ângulos(guinada, arfagem),
+        .velocidade_movimento = 5.0f,
+        .sensibilidade_rotação = 0.003f
+    };
+}
+
+Câmara criar_câmara_orbital(Vetor3 alvo, float distância, float guinada, float arfagem) {
+    Câmara cam = {
+        .modo = MODO_CÂMARA_ORBITAL,
+        .posição = { 0.0f, 0.0f, 0.0f },
+        .alvo = alvo,
+        .distância_orbital = (distância > 0.1f) ? distância : 0.1f,
+        .guinada = guinada,
+        .arfagem = arfagem,
+        .orientação = calcular_quaternião_de_ângulos(guinada, arfagem),
+        .velocidade_movimento = 5.0f,
+        .sensibilidade_rotação = 0.003f
+    };
+
+    /* Recua ao longo de +Z local (oposto à direção de visão -Z) */
+    const Vetor3 recuo = rodar_vetor3_com_quaternião((Vetor3){ 0.0f, 0.0f, cam.distância_orbital }, cam.orientação);
+    cam.posição = somar_vetores3(cam.alvo, recuo);
+    return cam;
+}
+
+void rodar_câmara(Câmara *câmara, float delta_guinada, float delta_arfagem) {
+    const float limite_arfagem = (PI * 0.5f) - 0.01f;
+
+    câmara->guinada += delta_guinada;
+    câmara->arfagem += delta_arfagem;
+
+    if (câmara->arfagem > limite_arfagem) câmara->arfagem = limite_arfagem;
+    if (câmara->arfagem < -limite_arfagem) câmara->arfagem = -limite_arfagem;
+
+    câmara->orientação = calcular_quaternião_de_ângulos(câmara->guinada, câmara->arfagem);
+
+    if (câmara->modo == MODO_CÂMARA_ORBITAL) {
+        const Vetor3 recuo = rodar_vetor3_com_quaternião(
+            (Vetor3){ 0.0f, 0.0f, câmara->distância_orbital },
+            câmara->orientação
+        );
+        câmara->posição = somar_vetores3(câmara->alvo, recuo);
+    }
+}
+
+void mover_câmara_livre(Câmara *câmara, float avanço, float lateral, float vertical, float delta_tempo) {
+    if (câmara->modo != MODO_CÂMARA_LIVRE) return;
+
+    /* A câmara olha para -Z no espaço local da mão direita */
+    const Vetor3 frente = rodar_vetor3_com_quaternião((Vetor3){ 0.0f, 0.0f, -1.0f }, câmara->orientação);
+    const Vetor3 direita = rodar_vetor3_com_quaternião((Vetor3){ 1.0f, 0.0f, 0.0f }, câmara->orientação);
+    const Vetor3 cima = { 0.0f, 1.0f, 0.0f };
+
+    const float passo = câmara->velocidade_movimento * delta_tempo;
+    câmara->posição = somar_vetores3(câmara->posição, multiplicar_vetor3_escalar(frente, avanço * passo));
+    câmara->posição = somar_vetores3(câmara->posição, multiplicar_vetor3_escalar(direita, lateral * passo));
+    câmara->posição = somar_vetores3(câmara->posição, multiplicar_vetor3_escalar(cima, vertical * passo));
+}
+
+void aproximar_câmara_orbital(Câmara *câmara, float delta_distância) {
+    if (câmara->modo != MODO_CÂMARA_ORBITAL) return;
+
+    câmara->distância_orbital += delta_distância;
+    if (câmara->distância_orbital < 0.2f) câmara->distância_orbital = 0.2f;
+
+    rodar_câmara(câmara, 0.0f, 0.0f);
+}
+
+Matriz4 obter_matriz_vista_câmara(const Câmara *câmara) {
+    /* A matriz de vista é o inverso da transformação da câmara (conjugado do quaternião) */
+    const Quaternião rot_inversa = conjugar_quaternião(câmara->orientação);
+    Matriz4 vista = converter_quaternião_para_matriz(rot_inversa);
+
+    /* Eixos locais da câmara no espaço do mundo (linhas da matriz antes de transpor) */
+    const Vetor3 direita = { vista.m[0][0], vista.m[1][0], vista.m[2][0] };
+    const Vetor3 cima    = { vista.m[0][1], vista.m[1][1], vista.m[2][1] };
+    const Vetor3 frente  = { vista.m[0][2], vista.m[1][2], vista.m[2][2] };
+
+    /* Translação inversa na linha 3 (convenção row-major) */
+    vista.m[3][0] = -(direita.x * câmara->posição.x + direita.y * câmara->posição.y + direita.z * câmara->posição.z);
+    vista.m[3][1] = -(cima.x    * câmara->posição.x + cima.y    * câmara->posição.y + cima.z    * câmara->posição.z);
+    vista.m[3][2] = -(frente.x  * câmara->posição.x + frente.y  * câmara->posição.y + frente.z  * câmara->posição.z);
+
+    return vista;
 }
 
 /* =========================================================================
@@ -1323,9 +1508,9 @@ typedef enum {
     PLANO_CIMA,
     PLANO_PRÓXIMO,
     PLANO_DISTANTE
-} PlanoFrustum;
+} ÍndicePlanoFrustum;
 
-static inline float avaliar_distância_plano(Vetor4 p, PlanoFrustum plano) {
+static inline float avaliar_distância_plano(Vetor4 p, ÍndicePlanoFrustum plano) {
     /* Retorna >= 0 se o vértice estiver dentro do semi-espaço visível */
     switch (plano) {
         case PLANO_ESQUERDA: return p.w + p.x;
@@ -1342,7 +1527,7 @@ static int recortar_polígono_contra_plano(
     const VérticeProjetado *entrada,
     int contagem_entrada,
     VérticeProjetado *saída,
-    PlanoFrustum plano
+    ÍndicePlanoFrustum plano
 ) {
     int contagem_saída = 0;
 
@@ -1375,9 +1560,9 @@ static int recortar_polígono_contra_plano(
 static bool verificar_rejeição_trivial(const VérticeProjetado tri[3]) {
     /* Se todos os 3 vértices estiverem fora do mesmo plano, o triângulo é invisível */
     for (int plano = 0; plano < 6; ++plano) {
-        if (avaliar_distância_plano(tri[0].posição_clip, (PlanoFrustum)plano) < 0.0f &&
-            avaliar_distância_plano(tri[1].posição_clip, (PlanoFrustum)plano) < 0.0f &&
-            avaliar_distância_plano(tri[2].posição_clip, (PlanoFrustum)plano) < 0.0f) {
+        if (avaliar_distância_plano(tri[0].posição_clip, (ÍndicePlanoFrustum)plano) < 0.0f &&
+            avaliar_distância_plano(tri[1].posição_clip, (ÍndicePlanoFrustum)plano) < 0.0f &&
+            avaliar_distância_plano(tri[2].posição_clip, (ÍndicePlanoFrustum)plano) < 0.0f) {
             return true;
         }
     }
@@ -1493,21 +1678,21 @@ void rasterizar_triângulo_plano(Tela *tela, VérticeEcrã v0, VérticeEcrã v1,
     const float inv_área = 1.0f / área_dupla;
 
     /* Caixa envolvente (Bounding Box) recortada aos limites da tela */
-    int min_x = (int)obter_mínimo(p0.x, obter_mínimo(p1.x, p2.x));
-    int min_y = (int)obter_mínimo(p0.y, obter_mínimo(p1.y, p2.y));
-    int max_x = (int)obter_máximo(p0.x, obter_máximo(p1.x, p2.x)) + 1;
-    int max_y = (int)obter_máximo(p0.y, obter_máximo(p1.y, p2.y)) + 1;
+    int mín_x = (int)obter_mínimo(p0.x, obter_mínimo(p1.x, p2.x));
+    int mín_y = (int)obter_mínimo(p0.y, obter_mínimo(p1.y, p2.y));
+    int máx_x = (int)obter_máximo(p0.x, obter_máximo(p1.x, p2.x)) + 1;
+    int máx_y = (int)obter_máximo(p0.y, obter_máximo(p1.y, p2.y)) + 1;
 
-    if (min_x < 0) min_x = 0;
-    if (min_y < 0) min_y = 0;
-    if (max_x > tela->largura) max_x = tela->largura;
-    if (max_y > tela->altura) max_y = tela->altura;
+    if (mín_x < 0) mín_x = 0;
+    if (mín_y < 0) mín_y = 0;
+    if (máx_x > tela->largura) máx_x = tela->largura;
+    if (máx_y > tela->altura) máx_y = tela->altura;
 
-    for (int y = min_y; y < max_y; ++y) {
+    for (int y = mín_y; y < máx_y; ++y) {
         const float py = (float)y + 0.5f;
         const size_t deslocamento_linha = (size_t)y * (size_t)tela->largura;
 
-        for (int x = min_x; x < max_x; ++x) {
+        for (int x = mín_x; x < máx_x; ++x) {
             const float px = (float)x + 0.5f;
 
             /* Pesos baricêntricos não normalizados */
@@ -1554,21 +1739,21 @@ void rasterizar_triângulo_interpolado(Tela *tela, VérticeEcrã v0, VérticeEcr
     desempacotar_cor_rgba(v1.cor, &r1, &g1, &b1_cor, &a1);
     desempacotar_cor_rgba(v2.cor, &r2, &g2, &b2_cor, &a2);
 
-    int min_x = (int)obter_mínimo(p0.x, obter_mínimo(p1.x, p2.x));
-    int min_y = (int)obter_mínimo(p0.y, obter_mínimo(p1.y, p2.y));
-    int max_x = (int)obter_máximo(p0.x, obter_máximo(p1.x, p2.x)) + 1;
-    int max_y = (int)obter_máximo(p0.y, obter_máximo(p1.y, p2.y)) + 1;
+    int mín_x = (int)obter_mínimo(p0.x, obter_mínimo(p1.x, p2.x));
+    int mín_y = (int)obter_mínimo(p0.y, obter_mínimo(p1.y, p2.y));
+    int máx_x = (int)obter_máximo(p0.x, obter_máximo(p1.x, p2.x)) + 1;
+    int máx_y = (int)obter_máximo(p0.y, obter_máximo(p1.y, p2.y)) + 1;
 
-    if (min_x < 0) min_x = 0;
-    if (min_y < 0) min_y = 0;
-    if (max_x > tela->largura) max_x = tela->largura;
-    if (max_y > tela->altura) max_y = tela->altura;
+    if (mín_x < 0) mín_x = 0;
+    if (mín_y < 0) mín_y = 0;
+    if (máx_x > tela->largura) máx_x = tela->largura;
+    if (máx_y > tela->altura) máx_y = tela->altura;
 
-    for (int y = min_y; y < max_y; ++y) {
+    for (int y = mín_y; y < máx_y; ++y) {
         const float py = (float)y + 0.5f;
         const size_t deslocamento_linha = (size_t)y * (size_t)tela->largura;
 
-        for (int x = min_x; x < max_x; ++x) {
+        for (int x = mín_x; x < máx_x; ++x) {
             const float px = (float)x + 0.5f;
 
             const float w0 = calcular_função_aresta(p1.x, p1.y, p2.x, p2.y, px, py);
@@ -1685,6 +1870,108 @@ uint32_t amostrar_textura_bilinear(const Textura *textura, float u, float v) {
 }
 
 /* =========================================================================
+ * IMPLEMENTAÇÃO DE MIPMAPPING
+ * ========================================================================= */
+
+static inline uint32_t misturar_quatro_píxeis_rgba(uint32_t c00, uint32_t c10, uint32_t c01, uint32_t c11) {
+    const uint32_t r = (((c00 >> 24) & 0xFFu) + ((c10 >> 24) & 0xFFu) + ((c01 >> 24) & 0xFFu) + ((c11 >> 24) & 0xFFu) + 2u) >> 2;
+    const uint32_t g = (((c00 >> 16) & 0xFFu) + ((c10 >> 16) & 0xFFu) + ((c01 >> 16) & 0xFFu) + ((c11 >> 16) & 0xFFu) + 2u) >> 2;
+    const uint32_t b = (((c00 >>  8) & 0xFFu) + ((c10 >>  8) & 0xFFu) + ((c01 >>  8) & 0xFFu) + ((c11 >>  8) & 0xFFu) + 2u) >> 2;
+    const uint32_t a = ((c00 & 0xFFu) + (c10 & 0xFFu) + (c01 & 0xFFu) + (c11 & 0xFFu) + 2u) >> 2;
+
+    return (r << 24) | (g << 16) | (b << 8) | a;
+}
+
+TexturaMipmap criar_textura_mipmap(const Textura *base) {
+    TexturaMipmap mip = { .num_níveis = 0 };
+    if (!base || !base->píxeis || base->largura <= 0 || base->altura <= 0) return mip;
+
+    /* Nível 0: cópia da textura original */
+    const size_t total_base = (size_t)base->largura * (size_t)base->altura;
+    uint32_t *cópia = malloc(total_base * sizeof(uint32_t));
+    if (!cópia) return mip;
+
+    for (size_t i = 0; i < total_base; ++i) {
+        cópia[i] = base->píxeis[i];
+    }
+
+    mip.níveis[0] = (Textura){ .píxeis = cópia, .largura = base->largura, .altura = base->altura };
+    mip.num_níveis = 1;
+
+    /* Gera os níveis seguintes até atingir 1x1 ou o limite máximo */
+    while (mip.num_níveis < MÁX_NÍVEIS_MIPMAP) {
+        const Textura *ant = &mip.níveis[mip.num_níveis - 1];
+        if (ant->largura == 1 && ant->altura == 1) break;
+
+        const int nova_larg = (ant->largura > 1) ? (ant->largura >> 1) : 1;
+        const int nova_alt  = (ant->altura > 1)  ? (ant->altura >> 1)  : 1;
+
+        uint32_t *dados = malloc((size_t)nova_larg * (size_t)nova_alt * sizeof(uint32_t));
+        if (!dados) break;
+
+        for (int y = 0; y < nova_alt; ++y) {
+            const int y0 = y * 2;
+            const int y1 = (y0 + 1 < ant->altura) ? (y0 + 1) : y0;
+
+            for (int x = 0; x < nova_larg; ++x) {
+                const int x0 = x * 2;
+                const int x1 = (x0 + 1 < ant->largura) ? (x0 + 1) : x0;
+
+                const uint32_t c00 = ant->píxeis[(size_t)y0 * (size_t)ant->largura + (size_t)x0];
+                const uint32_t c10 = ant->píxeis[(size_t)y0 * (size_t)ant->largura + (size_t)x1];
+                const uint32_t c01 = ant->píxeis[(size_t)y1 * (size_t)ant->largura + (size_t)x0];
+                const uint32_t c11 = ant->píxeis[(size_t)y1 * (size_t)ant->largura + (size_t)x1];
+
+                dados[(size_t)y * (size_t)nova_larg + (size_t)x] = misturar_quatro_píxeis_rgba(c00, c10, c01, c11);
+            }
+        }
+
+        mip.níveis[mip.num_níveis++] = (Textura){ .píxeis = dados, .largura = nova_larg, .altura = nova_alt };
+    }
+
+    return mip;
+}
+
+void destruir_textura_mipmap(TexturaMipmap *mipmap) {
+    if (!mipmap) return;
+    for (int i = 0; i < mipmap->num_níveis; ++i) {
+        free(mipmap->níveis[i].píxeis);
+        mipmap->níveis[i].píxeis = nullptr;
+    }
+    mipmap->num_níveis = 0;
+}
+
+uint32_t amostrar_textura_trilinear(const TexturaMipmap *mipmap, float u, float v, float nível_lod) {
+    if (!mipmap || mipmap->num_níveis == 0) return COR_BRANCO;
+
+    const float lod_máx = (float)(mipmap->num_níveis - 1);
+    if (nível_lod <= 0.0f) {
+        return amostrar_textura_bilinear(&mipmap->níveis[0], u, v);
+    }
+    if (nível_lod >= lod_máx) {
+        return amostrar_textura_bilinear(&mipmap->níveis[mipmap->num_níveis - 1], u, v);
+    }
+
+    const int nível_base = (int)nível_lod;
+    const float fração = nível_lod - (float)nível_base;
+
+    const uint32_t cor_nível0 = amostrar_textura_bilinear(&mipmap->níveis[nível_base], u, v);
+    const uint32_t cor_nível1 = amostrar_textura_bilinear(&mipmap->níveis[nível_base + 1], u, v);
+
+    return interpolar_cores_rgba(cor_nível0, cor_nível1, fração);
+}
+
+float calcular_log2_rápido(float x) {
+    if (x <= 0.0f) return 0.0f;
+    union { float f; uint32_t u; } conv = { .f = x };
+    const float expoente = (float)((int)((conv.u >> 23) & 0xFFu) - 127);
+    conv.u = (conv.u & 0x007FFFFFu) | 0x3F800000u; /* Mantissa normalizada em [1, 2) */
+    /* Aproximação linear da mantissa: log2(1 + m) ≈ m - 0.344845 * m * (1 - m) */
+    const float m = conv.f - 1.0f;
+    return expoente + m + 0.344845f * m * (1.0f - m);
+}
+
+/* =========================================================================
  * SHADERS PROGRAMÁVEIS POR SOFTWARE
  * ========================================================================= */
 
@@ -1757,6 +2044,31 @@ typedef struct {
     float dny_dx, dny_dy;
     float dnz_dx, dnz_dy;
 } DerivadasAtributos;
+
+static inline float calcular_nível_lod_mipmap(
+    const TexturaMipmap *mipmap,
+    DerivadasAtributos d,
+    float inv_w
+) {
+    if (!mipmap || mipmap->num_níveis <= 1 || inv_w <= ÉPSILON) {
+        return 0.0f;
+    }
+
+    const float w_bloco = 1.0f / inv_w;
+    const float larg_tex = (float)mipmap->níveis[0].largura;
+    const float alt_tex  = (float)mipmap->níveis[0].altura;
+
+    const float dudx = d.du_dx * w_bloco * larg_tex;
+    const float dvdx = d.dv_dx * w_bloco * alt_tex;
+    const float dudy = d.du_dy * w_bloco * larg_tex;
+    const float dvdy = d.dv_dy * w_bloco * alt_tex;
+
+    const float rho_quad_x = dudx * dudx + dvdx * dvdx;
+    const float rho_quad_y = dudy * dudy + dvdy * dvdy;
+    const float rho_quad = obter_máximo(rho_quad_x, rho_quad_y);
+
+    return 0.5f * calcular_log2_rápido(rho_quad);
+}
 
 typedef struct {
     float z, invw, u, v;
@@ -1845,30 +2157,30 @@ static inline void desenhar_fragmento_bloco(
     if (est.z >= tela->profundidade[índice]) return;
 
     const float w_real = 1.0f / est.invw;
-    uint32_t cor_texel = COR_BRANCO;
+    uint32_t cor_téxel = COR_BRANCO;
     if (textura && textura->píxeis) {
-        cor_texel = usar_bilinear
+        cor_téxel = usar_bilinear
             ? amostrar_textura_bilinear(textura, est.u * w_real, est.v * w_real)
             : amostrar_textura_vizinho_próximo(textura, est.u * w_real, est.v * w_real);
     }
 
-    if ((cor_texel & 0xFFu) != 0u) {
+    if ((cor_téxel & 0xFFu) != 0u) {
         const Vetor3 normal = { est.nx * w_real, est.ny * w_real, est.nz * w_real };
         const Vetor3 vista = { 0.0f, 0.0f, 1.0f };
         tela->profundidade[índice] = est.z;
-        tela->píxeis[índice] = executar_shader_fragmento_phong(cor_texel, normal, vista, luz);
+        tela->píxeis[índice] = executar_shader_fragmento_phong(cor_téxel, normal, vista, luz);
     }
 }
 
 static inline void processar_bloco_8x8(
-    Tela *tela, int bx, int by, int min_x, int min_y, int max_x, int max_y,
+    Tela *tela, int bx, int by, int mín_x, int mín_y, int máx_x, int máx_y,
     float w0_b, float w1_b, float w2_b, float área_dupla, bool bloco_cheio,
     GradienteAresta g0, GradienteAresta g1, GradienteAresta g2,
     EstadoAtributos est_bloco, DerivadasAtributos d,
     const Textura *textura, LuzDirecional luz, bool usar_bilinear
 ) {
-    const int fim_y = (by + TAMANHO_BLOCO_RASTER < max_y) ? (by + TAMANHO_BLOCO_RASTER) : max_y;
-    const int fim_x = (bx + TAMANHO_BLOCO_RASTER < max_x) ? (bx + TAMANHO_BLOCO_RASTER) : max_x;
+    const int fim_y = (by + TAMANHO_BLOCO_RASTER < máx_y) ? (by + TAMANHO_BLOCO_RASTER) : máx_y;
+    const int fim_x = (bx + TAMANHO_BLOCO_RASTER < máx_x) ? (bx + TAMANHO_BLOCO_RASTER) : máx_x;
 
     float w0_l = w0_b, w1_l = w1_b, w2_l = w2_b;
     EstadoAtributos est_l = est_bloco;
@@ -1881,7 +2193,7 @@ static inline void processar_bloco_8x8(
         for (int x = bx; x < fim_x; ++x) {
             if (bloco_cheio) {
                 desenhar_fragmento_bloco(tela, linha_offset + (size_t)x, est, textura, luz, usar_bilinear);
-            } else if (x >= min_x && y >= min_y) {
+            } else if (x >= mín_x && y >= mín_y) {
                 const bool dentro = (área_dupla > 0.0f)
                     ? (w0 >= 0.0f && w1 >= 0.0f && w2 >= 0.0f)
                     : (w0 <= 0.0f && w1 <= 0.0f && w2 <= 0.0f);
@@ -1905,21 +2217,21 @@ void rasterizar_triângulo_texturizado(
     const float área_dupla = calcular_aresta_tex(p0.x, p0.y, p1.x, p1.y, p2.x, p2.y);
     if (calcular_valor_absoluto(área_dupla) < ÉPSILON) return;
 
-    int min_x = (int)obter_mínimo(p0.x, obter_mínimo(p1.x, p2.x));
-    int min_y = (int)obter_mínimo(p0.y, obter_mínimo(p1.y, p2.y));
-    int max_x = (int)obter_máximo(p0.x, obter_máximo(p1.x, p2.x)) + 1;
-    int max_y = (int)obter_máximo(p0.y, obter_máximo(p1.y, p2.y)) + 1;
+    int mín_x = (int)obter_mínimo(p0.x, obter_mínimo(p1.x, p2.x));
+    int mín_y = (int)obter_mínimo(p0.y, obter_mínimo(p1.y, p2.y));
+    int máx_x = (int)obter_máximo(p0.x, obter_máximo(p1.x, p2.x)) + 1;
+    int máx_y = (int)obter_máximo(p0.y, obter_máximo(p1.y, p2.y)) + 1;
 
-    if (min_x < 0) min_x = 0;
-    if (min_y < 0) min_y = 0;
-    if (max_x > tela->largura) max_x = tela->largura;
-    if (max_y > tela->altura) max_y = tela->altura;
-    if (min_x >= max_x || min_y >= max_y) return;
+    if (mín_x < 0) mín_x = 0;
+    if (mín_y < 0) mín_y = 0;
+    if (máx_x > tela->largura) máx_x = tela->largura;
+    if (máx_y > tela->altura) máx_y = tela->altura;
+    if (mín_x >= máx_x || mín_y >= máx_y) return;
 
     const float inv_área = 1.0f / área_dupla;
-    const int bloco_min_x = min_x & ~(TAMANHO_BLOCO_RASTER - 1);
-    const int bloco_min_y = min_y & ~(TAMANHO_BLOCO_RASTER - 1);
-    const float x_base = (float)bloco_min_x + 0.5f, y_base = (float)bloco_min_y + 0.5f;
+    const int bloco_mín_x = mín_x & ~(TAMANHO_BLOCO_RASTER - 1);
+    const int bloco_mín_y = mín_y & ~(TAMANHO_BLOCO_RASTER - 1);
+    const float x_base = (float)bloco_mín_x + 0.5f, y_base = (float)bloco_mín_y + 0.5f;
 
     const GradienteAresta g0 = criar_gradiente_aresta(p1.x, p1.y, p2.x, p2.y, x_base, y_base);
     const GradienteAresta g1 = criar_gradiente_aresta(p2.x, p2.y, p0.x, p0.y, x_base, y_base);
@@ -1944,11 +2256,11 @@ void rasterizar_triângulo_texturizado(
     const float passo = (float)TAMANHO_BLOCO_RASTER, canto = (float)(TAMANHO_BLOCO_RASTER - 1);
     float w0_l = g0.valor_inicial, w1_l = g1.valor_inicial, w2_l = g2.valor_inicial;
 
-    for (int by = bloco_min_y; by < max_y; by += TAMANHO_BLOCO_RASTER) {
+    for (int by = bloco_mín_y; by < máx_y; by += TAMANHO_BLOCO_RASTER) {
         float w0_b = w0_l, w1_b = w1_l, w2_b = w2_l;
         EstadoAtributos est_b = est_linha;
 
-        for (int bx = bloco_min_x; bx < max_x; bx += TAMANHO_BLOCO_RASTER) {
+        for (int bx = bloco_mín_x; bx < máx_x; bx += TAMANHO_BLOCO_RASTER) {
             const float w0_10 = w0_b + g0.passo_x * canto, w0_01 = w0_b + g0.passo_y * canto, w0_11 = w0_10 + g0.passo_y * canto;
             const float w1_10 = w1_b + g1.passo_x * canto, w1_01 = w1_b + g1.passo_y * canto, w1_11 = w1_10 + g1.passo_y * canto;
             const float w2_10 = w2_b + g2.passo_x * canto, w2_01 = w2_b + g2.passo_y * canto, w2_11 = w2_10 + g2.passo_y * canto;
@@ -1957,13 +2269,13 @@ void rasterizar_triângulo_texturizado(
                 !bloco_fora_aresta(w1_b, w1_10, w1_01, w1_11, área_dupla) &&
                 !bloco_fora_aresta(w2_b, w2_10, w2_01, w2_11, área_dupla)) {
 
-                const bool cheio = (bx >= min_x && by >= min_y) &&
+                const bool cheio = (bx >= mín_x && by >= mín_y) &&
                     bloco_dentro_aresta(w0_b, w0_10, w0_01, w0_11, área_dupla) &&
                     bloco_dentro_aresta(w1_b, w1_10, w1_01, w1_11, área_dupla) &&
                     bloco_dentro_aresta(w2_b, w2_10, w2_01, w2_11, área_dupla);
 
                 processar_bloco_8x8(
-                    tela, bx, by, min_x, min_y, max_x, max_y, w0_b, w1_b, w2_b, área_dupla,
+                    tela, bx, by, mín_x, mín_y, máx_x, máx_y, w0_b, w1_b, w2_b, área_dupla,
                     cheio, g0, g1, g2, est_b, d, textura, luz, usar_filtro_bilinear
                 );
             }
@@ -2436,6 +2748,119 @@ static void renderizar_malha(
             }
         }
     }
+}
+
+/* =========================================================================
+ * IMPLEMENTAÇÃO DO RECORTE DE FRUSTUM (FRUSTUM CULLING)
+ * ========================================================================= */
+
+EsferaEnvolvente calcular_esfera_envolvente_malha(const Malha *malha) {
+    if (!malha || !malha->vértices || malha->contagem_vértices == 0) {
+        return (EsferaEnvolvente){ .centro = { 0.0f, 0.0f, 0.0f }, .raio = 0.0f };
+    }
+
+    Vetor3 soma = { 0.0f, 0.0f, 0.0f };
+    for (size_t i = 0; i < malha->contagem_vértices; ++i) {
+        soma = somar_vetores3(soma, malha->vértices[i].posição);
+    }
+    const Vetor3 centro = multiplicar_vetor3_escalar(soma, 1.0f / (float)malha->contagem_vértices);
+
+    float raio_quadrado_máx = 0.0f;
+    for (size_t i = 0; i < malha->contagem_vértices; ++i) {
+        const Vetor3 diff = subtrair_vetores3(malha->vértices[i].posição, centro);
+        const float dist_quad = diff.x * diff.x + diff.y * diff.y + diff.z * diff.z;
+        if (dist_quad > raio_quadrado_máx) {
+            raio_quadrado_máx = dist_quad;
+        }
+    }
+
+    return (EsferaEnvolvente){
+        .centro = centro,
+        .raio = calcular_raiz_quadrada(raio_quadrado_máx)
+    };
+}
+
+EsferaEnvolvente transformar_esfera_envolvente(EsferaEnvolvente local, Matriz4 m) {
+    /* Transforma o centro (w = 1.0f) pela matriz row-major */
+    const Vetor3 centro_mundo = {
+        .x = local.centro.x * m.m[0][0] + local.centro.y * m.m[1][0] + local.centro.z * m.m[2][0] + m.m[3][0],
+        .y = local.centro.x * m.m[0][1] + local.centro.y * m.m[1][1] + local.centro.z * m.m[2][1] + m.m[3][1],
+        .z = local.centro.x * m.m[0][2] + local.centro.y * m.m[1][2] + local.centro.z * m.m[2][2] + m.m[3][2]
+    };
+
+    /* Extrai o fator de escala máximo dos 3 eixos (linhas 0, 1 e 2) */
+    const float esc_x2 = m.m[0][0] * m.m[0][0] + m.m[0][1] * m.m[0][1] + m.m[0][2] * m.m[0][2];
+    const float esc_y2 = m.m[1][0] * m.m[1][0] + m.m[1][1] * m.m[1][1] + m.m[1][2] * m.m[1][2];
+    const float esc_z2 = m.m[2][0] * m.m[2][0] + m.m[2][1] * m.m[2][1] + m.m[2][2] * m.m[2][2];
+
+    const float esc_máx2 = obter_máximo(esc_x2, obter_máximo(esc_y2, esc_z2));
+
+    return (EsferaEnvolvente){
+        .centro = centro_mundo,
+        .raio = local.raio * calcular_raiz_quadrada(esc_máx2)
+    };
+}
+
+static inline PlanoFrustum normalizar_plano_frustum(float a, float b, float c, float d) {
+    const float comp_quad = a * a + b * b + c * c;
+    if (comp_quad < ÉPSILON) {
+        return (PlanoFrustum){ .normal = { 0.0f, 0.0f, 0.0f }, .distância = 0.0f };
+    }
+    const float inv_comp = calcular_inverso_raiz_quadrada(comp_quad);
+    return (PlanoFrustum){
+        .normal = { a * inv_comp, b * inv_comp, c * inv_comp },
+        .distância = d * inv_comp
+    };
+}
+
+FrustumCâmara extrair_frustum_de_matriz_row_major(Matriz4 vp) {
+    FrustumCâmara f;
+
+    f.planos[0] = normalizar_plano_frustum(
+        vp.m[0][3] + vp.m[0][0], vp.m[1][3] + vp.m[1][0],
+        vp.m[2][3] + vp.m[2][0], vp.m[3][3] + vp.m[3][0]
+    );
+    f.planos[1] = normalizar_plano_frustum(
+        vp.m[0][3] - vp.m[0][0], vp.m[1][3] - vp.m[1][0],
+        vp.m[2][3] - vp.m[2][0], vp.m[3][3] - vp.m[3][0]
+    );
+    f.planos[2] = normalizar_plano_frustum(
+        vp.m[0][3] + vp.m[0][1], vp.m[1][3] + vp.m[1][1],
+        vp.m[2][3] + vp.m[2][1], vp.m[3][3] + vp.m[3][1]
+    );
+    f.planos[3] = normalizar_plano_frustum(
+        vp.m[0][3] - vp.m[0][1], vp.m[1][3] - vp.m[1][1],
+        vp.m[2][3] - vp.m[2][1], vp.m[3][3] - vp.m[3][1]
+    );
+
+    /* Plano Próximo para Z em [0, 1]: apenas Coluna 2 (z >= 0) */
+    f.planos[4] = normalizar_plano_frustum(
+        vp.m[0][2], vp.m[1][2], vp.m[2][2], vp.m[3][2]
+    );
+
+    f.planos[5] = normalizar_plano_frustum(
+        vp.m[0][3] - vp.m[0][2], vp.m[1][3] - vp.m[1][2],
+        vp.m[2][3] - vp.m[2][2], vp.m[3][3] - vp.m[3][2]
+    );
+
+    return f;
+}
+
+bool esfera_visível_no_frustum(const FrustumCâmara *frustum, EsferaEnvolvente esfera) {
+    for (int i = 0; i < 6; ++i) {
+        const PlanoFrustum p = frustum->planos[i];
+        const float distância_assinada =
+            p.normal.x * esfera.centro.x +
+            p.normal.y * esfera.centro.y +
+            p.normal.z * esfera.centro.z +
+            p.distância;
+
+        /* Se estiver completamente atrás de qualquer plano, o objeto está fora do ecrã */
+        if (distância_assinada < -esfera.raio) {
+            return false;
+        }
+    }
+    return true;
 }
 
 /* =========================================================================
