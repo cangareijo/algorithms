@@ -16,12 +16,15 @@ bool next_permutation(unsigned n, unsigned *p);
 bool **allocateFalseMatrix(unsigned m, unsigned n);
 
 void swap_unsigned(unsigned *a, unsigned *b);
+bool is_valid_permutation(unsigned n, const unsigned p[n]);
 bool equal_unsigned_arrays(unsigned n, const unsigned *a, const unsigned *b);
 unsigned unsignedMinimum(unsigned a, unsigned b);
 unsigned unsignedMaximum(unsigned a, unsigned b);
 
 void jacobi_eigenvalues(unsigned n, double A[n][n], double eigenvalues[n]);
 void qr_real_eigenvalues(unsigned n, const double A[n][n], double evals[n]);
+bool solve_linear_system(unsigned n, const double A[n][n], const double b[n], double x[n]);
+void multiply_matrices(unsigned n, const double A[n][n], const double B[n][n], double C[n][n]);
 void qr_eigenvalues(unsigned n, const double complex A[n][n], double complex evals[n]);
 void freeMatrix(double **matrix, unsigned m);
 double calculateEuclideanNorm(double *a, unsigned n);
@@ -465,6 +468,8 @@ double **create_undirected_normalized_laplacian_matrix(const Graph *g);
 double **create_seidel_adjacency_matrix(const Graph *g);
 double **calculate_cosine_similarity_matrix(const Graph *g);
 double **calculate_lewis_weights(const Graph *g);
+double **create_weighted_adjacency_matrix(const Graph *g);
+double **create_laplacian_matrix(const Graph *g);
 
 double complex *calculate_adjacency_spectrum(const Graph *g);
 double complex *calculate_ihara_zeta_function_poles(const Graph *g, unsigned *count);
@@ -514,6 +519,19 @@ void swap_unsigned(unsigned *a, unsigned *b) {
   unsigned t = *a;
   *a = *b;
   *b = t;
+}
+
+bool is_valid_permutation(unsigned n, const unsigned p[n]) {
+  if (n == 0) return true;
+  if (!p) return false;
+
+  bool seen[n] = {};
+
+  for (unsigned i = 0; i < n; i++) {
+    if (p[i] >= n || seen[p[i]]) return false;
+    seen[p[i]] = true;
+  }
+  return true;
 }
 
 bool equal_unsigned_arrays(unsigned n, const unsigned *a, const unsigned *b) {
@@ -615,6 +633,84 @@ void qr_real_eigenvalues(unsigned n, const double A[n][n], double evals[n]) {
         evals[i] = evals[j];
         evals[j] = t;
       }
+}
+
+bool solve_linear_system(unsigned n, const double A[n][n], const double b[n], double x[n]) {
+  if (n == 0) {
+    return true;
+  }
+
+  // Build the augmented matrix [A | b]
+  double M[n][n + 1];
+  for (unsigned i = 0; i < n; i++) {
+    for (unsigned j = 0; j < n; j++) {
+      M[i][j] = A[i][j];
+    }
+    M[i][n] = b[i];
+  }
+
+  // Forward elimination with partial pivoting
+  for (unsigned col = 0; col < n; col++) {
+    unsigned pivot_row = col;
+    for (unsigned row = col + 1; row < n; row++) {
+      if (fabs(M[row][col]) > fabs(M[pivot_row][col])) {
+        pivot_row = row;
+      }
+    }
+
+    // Check if the matrix is singular
+    if (fabs(M[pivot_row][col]) < 1e-12) {
+      return false;
+    }
+
+    // Swap current row with pivot row
+    if (pivot_row != col) {
+      for (unsigned j = col; j <= n; j++) {
+        double temp = M[col][j];
+        M[col][j] = M[pivot_row][j];
+        M[pivot_row][j] = temp;
+      }
+    }
+
+    // Eliminate entries below the pivot
+    for (unsigned row = col + 1; row < n; row++) {
+      double factor = M[row][col] / M[col][col];
+      for (unsigned j = col; j <= n; j++) {
+        M[row][j] -= factor * M[col][j];
+      }
+    }
+  }
+
+  // Back substitution
+  for (unsigned i = n; i-- > 0;) {
+    double sum = M[i][n];
+    for (unsigned j = i + 1; j < n; j++) {
+      sum -= M[i][j] * x[j];
+    }
+    x[i] = sum / M[i][i];
+  }
+
+  return true;
+}
+
+void multiply_matrices(unsigned n, const double A[n][n], const double B[n][n], double C[n][n]) {
+  double temp[n][n];
+
+  for (unsigned i = 0; i < n; i++) {
+    for (unsigned j = 0; j < n; j++) {
+      double sum = 0.0;
+      for (unsigned k = 0; k < n; k++) {
+        sum += A[i][k] * B[k][j];
+      }
+      temp[i][j] = sum;
+    }
+  }
+
+  for (unsigned i = 0; i < n; i++) {
+    for (unsigned j = 0; j < n; j++) {
+      C[i][j] = temp[i][j];
+    }
+  }
 }
 
 void freeMatrix(double **matrix, unsigned m) {
@@ -7743,6 +7839,32 @@ double calculatePathWeight(const Graph *g, const unsigned *path, unsigned length
   return w;
 }
 
+[[nodiscard]] double **create_weighted_adjacency_matrix(const Graph *g) {
+  if (!g || !g->edges) return nullptr;
+  double **matrix = allocate_zero_matrix(g->size, g->size);
+  if (!matrix) return nullptr;
+  for (unsigned v = 0; v < g->size; v++)
+    for (Edge *e = g->edges[v]; e; e = e->next)
+      if (e->destination < g->size)
+        matrix[v][e->destination] += e->weight;
+  return matrix;
+}
+
+[[nodiscard]] double **create_laplacian_matrix(const Graph *g) {
+  if (!g || !g->edges) return nullptr;
+  double **matrix = allocate_zero_matrix(g->size, g->size);
+  if (!matrix) return nullptr;
+
+  for (unsigned v = 0; v < g->size; v++) {
+    for (Edge *e = g->edges[v]; e; e = e->next) {
+      if (e->destination < g->size) {
+        matrix[v][v] += e->weight;
+        matrix[v][e->destination] -= e->weight;
+      }
+    }
+  }
+  return matrix;
+}
 
 
 
