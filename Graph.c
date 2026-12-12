@@ -11,15 +11,18 @@
 #define M_PI 3.14159265358979323846
 #endif
 
+void free_unsigned_matrix(unsigned rows, unsigned **matrix);
 void swap_unsigned(unsigned *a, unsigned *b);
 bool next_subset(unsigned n, bool *s);
 bool next_permutation(unsigned n, unsigned *p);
 bool is_valid_permutation(unsigned n, const unsigned *p);
 bool equal_unsigned_arrays(unsigned n, const unsigned *a, const unsigned *b);
+bool uf_union(unsigned parent[], unsigned i, unsigned j);
 bool **allocateFalseMatrix(unsigned m, unsigned n);
 unsigned count_subset_elements(unsigned n, const bool *set);
 unsigned unsignedMinimum(unsigned a, unsigned b);
 unsigned unsignedMaximum(unsigned a, unsigned b);
+unsigned uf_find(unsigned parent[], unsigned i);
 
 void jacobi_eigenvalues(unsigned n, double A[n][n], double eigenvalues[n]);
 void qr_real_eigenvalues(unsigned n, const double A[n][n], double evals[n]);
@@ -476,6 +479,15 @@ int main();
 
 
 
+void free_unsigned_matrix(unsigned rows, unsigned **matrix) {
+  if (!matrix) return;
+
+  for (unsigned i = 0; i < rows; i++) {
+    free(matrix[i]);
+  }
+  free(matrix);
+}
+
 void swap_unsigned(unsigned *a, unsigned *b) {
   if (!a || !b) return;
   unsigned t = *a;
@@ -525,6 +537,18 @@ bool equal_unsigned_arrays(unsigned n, const unsigned *a, const unsigned *b) {
   return true;
 }
 
+bool uf_union(unsigned parent[], unsigned i, unsigned j) {
+  unsigned root_i = uf_find(parent, i);
+  unsigned root_j = uf_find(parent, j);
+
+  if (root_i == root_j) {
+    return false;
+  }
+
+  parent[root_i] = root_j;
+  return true;
+}
+
 [[nodiscard]] bool **allocateFalseMatrix(unsigned m, unsigned n) {
   bool **matrix = malloc(m * sizeof(bool *));
   if (!matrix) return nullptr;
@@ -554,6 +578,13 @@ unsigned unsignedMinimum(unsigned a, unsigned b) {
 
 unsigned unsignedMaximum(unsigned a, unsigned b) {
   return a >= b ? a : b;
+}
+
+unsigned uf_find(unsigned parent[], unsigned i) {
+  if (parent[i] != i) {
+    parent[i] = uf_find(parent, parent[i]);
+  }
+  return parent[i];
 }
 
 
@@ -693,6 +724,69 @@ bool solve_linear_system(unsigned n, const double A[n][n], const double b[n], do
       sum -= M[i][j] * x[j];
     }
     x[i] = sum / M[i][i];
+  }
+
+  return true;
+}
+
+bool invert_matrix(unsigned n, const double A[n][n], double inv[n][n]) {
+  if (n == 0) {
+    return true;
+  }
+
+  // Build the augmented matrix [A | I]
+  double M[n][2 * n];
+  for (unsigned i = 0; i < n; i++) {
+    for (unsigned j = 0; j < n; j++) {
+      M[i][j] = A[i][j];
+      M[i][n + j] = (i == j) ? 1.0 : 0.0;
+    }
+  }
+
+  // Gauss-Jordan elimination with partial pivoting
+  for (unsigned col = 0; col < n; col++) {
+    unsigned pivot_row = col;
+    for (unsigned row = col + 1; row < n; row++) {
+      if (fabs(M[row][col]) > fabs(M[pivot_row][col])) {
+        pivot_row = row;
+      }
+    }
+
+    if (fabs(M[pivot_row][col]) < 1e-12) {
+      return false;
+    }
+
+    // Swap current row with pivot row
+    if (pivot_row != col) {
+      for (unsigned j = 0; j < 2 * n; j++) {
+        double temp = M[col][j];
+        M[col][j] = M[pivot_row][j];
+        M[pivot_row][j] = temp;
+      }
+    }
+
+    // Scale pivot row so the pivot element becomes 1.0
+    double pivot = M[col][col];
+    for (unsigned j = 0; j < 2 * n; j++) {
+      M[col][j] /= pivot;
+    }
+
+    // Eliminate all other entries in this column
+    for (unsigned row = 0; row < n; row++) {
+      if (row != col) {
+        double factor = M[row][col];
+        for (unsigned j = 0; j < 2 * n; j++) {
+          M[row][j] -= factor * M[col][j];
+        }
+      }
+    }
+  }
+
+  // Copy the right half [I | A^-1] into inv
+  for (unsigned i = 0; i < n; i++) {
+    for (unsigned j = 0; j < n; j++) {
+      inv[i][j] = M[i][n + j];
+    }
   }
 
   return true;
@@ -2587,7 +2681,7 @@ static void graph_to_canonical_string_recursive(const Graph *g, unsigned *permut
         edges[k] = swap;
       }
     }
-  size_t length = 3;
+  unsigned length = 3;
   for (unsigned j = 0; j < total_edges; j++) {
     const char *format = j == 0 ? "(%u, %u, %g)" : ", (%u, %u, %g)";
     length += snprintf(nullptr, 0, format, edges[j].mapped_source, edges[j].mapped_dest, edges[j].weight);
