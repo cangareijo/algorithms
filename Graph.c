@@ -11,13 +11,13 @@
 #define M_PI 3.14159265358979323846
 #endif
 
+void swap_unsigned(unsigned *a, unsigned *b);
 bool next_subset(unsigned n, bool *s);
 bool next_permutation(unsigned n, unsigned *p);
-bool **allocateFalseMatrix(unsigned m, unsigned n);
-
-void swap_unsigned(unsigned *a, unsigned *b);
-bool is_valid_permutation(unsigned n, const unsigned p[n]);
+bool is_valid_permutation(unsigned n, const unsigned *p);
 bool equal_unsigned_arrays(unsigned n, const unsigned *a, const unsigned *b);
+bool **allocateFalseMatrix(unsigned m, unsigned n);
+unsigned count_subset_size(unsigned n, const bool *set);
 unsigned unsignedMinimum(unsigned a, unsigned b);
 unsigned unsignedMaximum(unsigned a, unsigned b);
 
@@ -26,7 +26,7 @@ void qr_real_eigenvalues(unsigned n, const double A[n][n], double evals[n]);
 bool solve_linear_system(unsigned n, const double A[n][n], const double b[n], double x[n]);
 void multiply_matrices(unsigned n, const double A[n][n], const double B[n][n], double C[n][n]);
 void qr_eigenvalues(unsigned n, const double complex A[n][n], double complex evals[n]);
-void freeMatrix(double **matrix, unsigned m);
+void free_matrix(unsigned m, double **matrix);
 double calculateEuclideanNorm(double *a, unsigned n);
 double **allocate_zero_matrix(unsigned m, unsigned n);
 
@@ -333,8 +333,6 @@ unsigned countSimpleCyclesThroughEdge(const Graph *g, unsigned u, unsigned v);
 unsigned count_matching_weighted_edges(const Graph *g, unsigned u, unsigned v, double weight);
 unsigned get_unweighted_edge_occurrence(const Graph *g, unsigned v, const Edge *e);
 unsigned get_weighted_edge_occurrence(const Graph *g, unsigned v, const Edge *e);
-unsigned get_subset_size(const Graph *g, const bool *set);
-unsigned get_first_vertex_in_subset(const Graph *g, const bool *set);
 unsigned calculate_cut_size(const Graph *g, const bool *set);
 unsigned calculateBandwidth(const Graph *g, const unsigned *ordering);
 unsigned calculate_layout_pathwidth(const Graph *g, const unsigned *ordering);
@@ -478,6 +476,13 @@ int main();
 
 
 
+void swap_unsigned(unsigned *a, unsigned *b) {
+  if (!a || !b) return;
+  unsigned t = *a;
+  *a = *b;
+  *b = t;
+}
+
 bool next_subset(unsigned n, bool *s) {
   if (!s) return false;
   for (unsigned i = 0; i < n; i++)
@@ -487,7 +492,7 @@ bool next_subset(unsigned n, bool *s) {
 }
 
 bool next_permutation(unsigned n, unsigned *p) {
-  if (!p || n < 2) return false;
+  if (n < 2 || !p) return false;
   unsigned i = n - 1;
   while (i > 0 && p[i - 1] >= p[i]) i--;
   if (i == 0) return false;
@@ -498,30 +503,7 @@ bool next_permutation(unsigned n, unsigned *p) {
   return true;
 }
 
-[[nodiscard]] bool **allocateFalseMatrix(unsigned m, unsigned n) {
-  bool **matrix = malloc(m * sizeof(bool *));
-  if (!matrix) return nullptr;
-  for (unsigned i = 0; i < m; i++) {
-    matrix[i] = calloc(n, sizeof(bool));
-    if (!matrix[i]) {
-      for (unsigned j = 0; j < i; j++) free(matrix[j]);
-      free(matrix);
-      return nullptr;
-    }
-  }
-  return matrix;
-}
-
-
-
-void swap_unsigned(unsigned *a, unsigned *b) {
-  if (!a || !b) return;
-  unsigned t = *a;
-  *a = *b;
-  *b = t;
-}
-
-bool is_valid_permutation(unsigned n, const unsigned p[n]) {
+bool is_valid_permutation(unsigned n, const unsigned *p) {
   if (n == 0) return true;
   if (!p) return false;
 
@@ -541,6 +523,29 @@ bool equal_unsigned_arrays(unsigned n, const unsigned *a, const unsigned *b) {
     if (a[i] != b[i])
       return false;
   return true;
+}
+
+[[nodiscard]] bool **allocateFalseMatrix(unsigned m, unsigned n) {
+  bool **matrix = malloc(m * sizeof(bool *));
+  if (!matrix) return nullptr;
+  for (unsigned i = 0; i < m; i++) {
+    matrix[i] = calloc(n, sizeof(bool));
+    if (!matrix[i]) {
+      for (unsigned j = 0; j < i; j++) free(matrix[j]);
+      free(matrix);
+      return nullptr;
+    }
+  }
+  return matrix;
+}
+
+unsigned count_subset_size(unsigned n, const bool *set) {
+  if (n == 0 || !set) return 0;
+  unsigned size = 0;
+  for (unsigned i = 0; i < n; i++)
+    if (set[i])
+      size++;
+  return size;
 }
 
 unsigned unsignedMinimum(unsigned a, unsigned b) {
@@ -713,7 +718,7 @@ void multiply_matrices(unsigned n, const double A[n][n], const double B[n][n], d
   }
 }
 
-void freeMatrix(double **matrix, unsigned m) {
+void free_matrix(unsigned m, double **matrix) {
   if (!matrix) return;
   for (unsigned i = 0; i < m; i++) free(matrix[i]);
   free(matrix);
@@ -1567,7 +1572,7 @@ bool is_maximal_clique(const Graph *g, const bool *set) {
 }
 
 bool is_maximum_clique(const Graph *g, const bool *set) {
-  return is_clique(g, set) && get_subset_size(g, set) == calculate_clique_number(g);
+  return is_clique(g, set) && count_subset_size(g->size, set) == calculate_clique_number(g);
 }
 
 bool isIndependentSet(const Graph *g, const bool *set) {
@@ -2007,7 +2012,7 @@ bool is_isomorphism(const Graph *g1, const Graph *g2, const unsigned *mapping) {
   bool current[g->size] = {};
   unsigned best_size = 0;
   while (next_subset(g->size, current)) {
-    unsigned size = get_subset_size(g, current);
+    unsigned size = count_subset_size(g->size, current);
     if (size > best_size && is_clique(g, current)) {
       best_size = size;
       for (unsigned v = 0; v < g->size; v++) maximum[v] = current[v];
@@ -2089,7 +2094,7 @@ bool is_isomorphism(const Graph *g1, const Graph *g2, const unsigned *mapping) {
   bool current[g->size] = {};
   unsigned best_size = g->size + 1;
   do {
-    unsigned size = get_subset_size(g, current);
+    unsigned size = count_subset_size(g->size, current);
     if (size < best_size && isVertexCover(g, current)) {
       best_size = size;
       for (unsigned v = 0; v < g->size; v++) best[v] = current[v];
@@ -2181,7 +2186,7 @@ bool is_isomorphism(const Graph *g1, const Graph *g2, const unsigned *mapping) {
   bool kept[g->size] = {};
   unsigned min_removed = g->size + 1;
   do {
-    unsigned removed = g->size - get_subset_size(g, kept);
+    unsigned removed = g->size - count_subset_size(g->size, kept);
     if (removed < min_removed) {
       Graph *subgraph = create_induced_subgraph(g, kept);
       bool cyclic = subgraph && has_directed_cycle(subgraph);
@@ -2215,7 +2220,7 @@ bool is_isomorphism(const Graph *g1, const Graph *g2, const unsigned *mapping) {
   bool current[g->size] = {};
   unsigned min_size = g->size + 1;
   do {
-    unsigned size = get_subset_size(g, current);
+    unsigned size = count_subset_size(g->size, current);
     if (size < min_size && is_dominating_set(g, current)) {
       min_size = size;
       for (unsigned v = 0; v < g->size; v++) best[v] = current[v];
@@ -2231,7 +2236,7 @@ bool is_isomorphism(const Graph *g1, const Graph *g2, const unsigned *mapping) {
   bool current[g->size] = {};
   unsigned best_size = g->size + 1;
   while (next_subset(g->size, current)) {
-    unsigned size = get_subset_size(g, current);
+    unsigned size = count_subset_size(g->size, current);
     if (size < best_size && is_total_dominating_set(g, current)) {
       best_size = size;
       for (unsigned v = 0; v < g->size; v++) best[v] = current[v];
@@ -2249,7 +2254,7 @@ bool is_isomorphism(const Graph *g1, const Graph *g2, const unsigned *mapping) {
   bool current[g->size] = {};
   unsigned best_size = g->size + 1;
   while (next_subset(g->size, current)) {
-    unsigned size = get_subset_size(g, current);
+    unsigned size = count_subset_size(g->size, current);
     if (size < best_size && is_dominating_set(g, current)) {
       Graph *sub = create_induced_subgraph(g, current);
       bool connected = sub && is_weakly_connected(sub);
@@ -4103,7 +4108,7 @@ unsigned calculate_clique_number(const Graph *g) {
   if (!g) return 0;
   bool *clique = find_maximum_clique(g);
   if (!clique) return 0;
-  unsigned size = get_subset_size(g, clique);
+  unsigned size = count_subset_size(g->size, clique);
   free(clique);
   return size;
 }
@@ -4200,7 +4205,7 @@ unsigned calculate_vertex_connectivity(const Graph *g) {
   unsigned min_cut = g->size - 1;
   bool kept[g->size] = {};
   while (next_subset(g->size, kept)) {
-    unsigned removed = g->size - get_subset_size(g, kept);
+    unsigned removed = g->size - count_subset_size(g->size, kept);
     if (removed >= min_cut) continue;
     Graph *sub = create_induced_subgraph(g, kept);
     bool disconnected = !sub || !is_weakly_connected(sub);
@@ -4236,7 +4241,7 @@ unsigned calculate_vertex_frustration_number(const Graph *g) {
   bool kept[g->size] = {};
   unsigned minimum = g->size;
   do {
-    unsigned removed = g->size - get_subset_size(g, kept);
+    unsigned removed = g->size - count_subset_size(g->size, kept);
     if (removed < minimum) {
       Graph *sub = create_induced_subgraph(g, kept);
       if (!sub) return g->size;
@@ -4267,7 +4272,7 @@ unsigned calculate_edge_frustration_number(const Graph *g) {
 unsigned calculate_independence_number(const Graph *g) {
   bool *set = find_maximum_independent_set(g);
   if (!set) return 0;
-  unsigned n = get_subset_size(g, set);
+  unsigned n = count_subset_size(g->size, set);
   free(set);
   return n;
 }
@@ -4441,7 +4446,7 @@ unsigned calculate_feedback_vertex_set_number(const Graph *g) {
   if (!g || g->size == 0) return 0;
   bool *fvs = find_feedback_vertex_set(g);
   if (!fvs) return 0;
-  unsigned count = get_subset_size(g, fvs);
+  unsigned count = count_subset_size(g->size, fvs);
   free(fvs);
   return count;
 }
@@ -4482,7 +4487,7 @@ unsigned calculate_graph_integrity(const Graph *g) {
   do {
     Graph *sub = create_induced_subgraph(g, kept);
     if (!sub) continue;
-    unsigned score = g->size - get_subset_size(g, kept) + calculate_maximum_component_size(sub);
+    unsigned score = g->size - count_subset_size(g->size, kept) + calculate_maximum_component_size(sub);
     destroy_graph(sub);
     if (score < minimum) minimum = score;
   } while (next_subset(g->size, kept));
@@ -4900,23 +4905,6 @@ unsigned get_weighted_edge_occurrence(const Graph *g, unsigned v, const Edge *e)
     if (e2->destination == e->destination && e2->weight == e->weight)
       occurrence++;
   return occurrence;
-}
-
-unsigned get_subset_size(const Graph *g, const bool *set) {
-  if (!g || g->size == 0 || !g->edges || !set) return UINT_MAX;
-  unsigned size = 0;
-  for (unsigned v = 0; v < g->size; v++)
-    if (set[v])
-      size++;
-  return size;
-}
-
-unsigned get_first_vertex_in_subset(const Graph *g, const bool *set) {
-  if (!g || g->size == 0 || !g->edges || !set) return UINT_MAX;
-  for (unsigned v = 0; v < g->size; v++)
-    if (set[v])
-      return v;
-  return UINT_MAX;
 }
 
 unsigned calculate_cut_size(const Graph *g, const bool *set) {
@@ -6130,7 +6118,7 @@ double calculate_directed_weighted_girth(const Graph *g) {
     for (Edge *e = g->edges[u]; e; e = e->next)
       if (e->destination < g->size)
         girth = fmin(girth, e->weight + d[e->destination][u]);
-  freeMatrix(d, g->size);
+  free_matrix(g->size, d);
   return girth < 0 ? -INFINITY : girth;
 }
 
@@ -6228,7 +6216,7 @@ double calculate_brute_force_min_cut(const Graph *g) {
   double minimum = INFINITY;
   bool side[g->size] = {};
   while (next_subset(g->size, side)) {
-    if (get_subset_size(g, side) == g->size) break;
+    if (count_subset_size(g->size, side) == g->size) break;
     double cut = 0;
     for (unsigned u = 0; u < g->size; u++)
       for (Edge *e = g->edges[u]; e; e = e->next)
@@ -6298,7 +6286,7 @@ double calculate_global_efficiency(const Graph *g) {
     for (unsigned v = 0; v < g->size; v++)
       if (u != v)
         sum += 1 / distance[u][v];
-  freeMatrix(distance, g->size);
+  free_matrix(g->size, distance);
   return sum / g->size / (g->size - 1);
 }
 
@@ -6546,16 +6534,16 @@ double calculate_vulnerability_index(const Graph *g) {
   return maximum;
 }
 
-double calculate_graph_tenacity(const Graph *graph) {
-  if (!graph || graph->size == 0 || !graph->edges) return 0;
-  bool kept[graph->size] = {};
+double calculate_graph_tenacity(const Graph *g) {
+  if (!g || g->size == 0 || !g->edges) return 0;
+  bool kept[g->size] = {};
   double minimum = INFINITY;
-  while (next_subset(graph->size, kept)) {
-    Graph *sub = create_induced_subgraph(graph, kept);
+  while (next_subset(g->size, kept)) {
+    Graph *sub = create_induced_subgraph(g, kept);
     if (!sub) continue;
     unsigned components = count_components(sub);
     if (components > 1) {
-      unsigned removed = graph->size - get_subset_size(graph, kept);
+      unsigned removed = g->size - count_subset_size(g->size, kept);
       double score = ((double)removed + calculate_maximum_component_size(sub)) / components;
       if (score < minimum) minimum = score;
     }
@@ -6574,7 +6562,7 @@ double calculate_scattering_number(const Graph *g) {
     unsigned components = count_components(sub);
     destroy_graph(sub);
     if (components > 1) {
-      double score = (double)components - (g->size - get_subset_size(g, kept));
+      double score = (double)components - (g->size - count_subset_size(g->size, kept));
       if (score > scattering) scattering = score;
     }
   }
@@ -6603,7 +6591,7 @@ double calculate_balaban_j_index(const Graph *g) {
   for (unsigned u = 0; u < g->size; u++)
     for (unsigned v = 0; v < g->size; v++)
       D[u] += d[u][v];
-  freeMatrix(d, g->size);
+  free_matrix(g->size, d);
   for (unsigned u = 0; u < g->size; u++)
     for (Edge *e = g->edges[u]; e; e = e->next)
       if (u < e->destination && e->destination < g->size) {
@@ -7016,7 +7004,7 @@ double calculatePathWeight(const Graph *g, const unsigned *path, unsigned length
   double **distance = calculate_all_pairs_weighted_distances(g);
   double *centrality = calloc(g->size, sizeof(double));
   if (!distance || !centrality) {
-    freeMatrix(distance, g->size);
+    free_matrix(g->size, distance);
     free(centrality);
     return nullptr;
   }
@@ -7033,7 +7021,7 @@ double calculatePathWeight(const Graph *g, const unsigned *path, unsigned length
     else
       centrality[u] = 0;
   }
-  freeMatrix(distance, g->size);
+  free_matrix(g->size, distance);
   return centrality;
 }
 
@@ -7079,7 +7067,7 @@ double calculatePathWeight(const Graph *g, const unsigned *path, unsigned length
   double **distance = calculate_all_pairs_weighted_distances(g);
   double *centrality = calloc(g->size, sizeof(double));
   if (!distance || !centrality) {
-    freeMatrix(distance, g->size);
+    free_matrix(g->size, distance);
     free(centrality);
     return nullptr;
   }
@@ -7087,7 +7075,7 @@ double calculatePathWeight(const Graph *g, const unsigned *path, unsigned length
     for (unsigned v = 0; v < g->size; v++)
       if (u != v)
         centrality[u] += 1 / distance[u][v];
-  freeMatrix(distance, g->size);
+  free_matrix(g->size, distance);
   return centrality;
 }
 
@@ -7393,7 +7381,7 @@ double calculatePathWeight(const Graph *g, const unsigned *path, unsigned length
         LD[u][u] += D[u][v];
         LD[u][v] = -D[u][v];
       }
-  freeMatrix(D, g->size);
+  free_matrix(g->size, D);
   jacobi_eigenvalues(g->size, LD, spectrum);
   return spectrum;
 }
@@ -7619,7 +7607,7 @@ double calculatePathWeight(const Graph *g, const unsigned *path, unsigned length
   for (unsigned v = 0; v < g->size; v++) {
     distances[v] = calculateBellmanFord(g, v);
     if (!distances[v]) {
-      freeMatrix(distances, v);
+      free_matrix(v, distances);
       return nullptr;
     }
   }
@@ -7672,8 +7660,8 @@ double calculatePathWeight(const Graph *g, const unsigned *path, unsigned length
   double **curvature = allocate_zero_matrix(g->size, g->size);
   double **distances = calculate_all_pairs_weighted_distances(g);
   if (!curvature || !distances) {
-    freeMatrix(curvature, g->size);
-    freeMatrix(distances, g->size);
+    free_matrix(g->size, curvature);
+    free_matrix(g->size, distances);
     return nullptr;
   }
   double mu[g->size][g->size] = {};
@@ -7705,7 +7693,7 @@ double calculatePathWeight(const Graph *g, const unsigned *path, unsigned length
             }
         curvature[u][e->destination] = 1 - cost / distances[u][e->destination];
       }
-  freeMatrix(distances, g->size);
+  free_matrix(g->size, distances);
   return curvature;
 }
 
