@@ -12,6 +12,7 @@
 #define ÉPSILON 1e-6f
 
 /* --- Funções Escalares Básicas --- */
+float calcular_chão(float x);
 float calcular_valor_absoluto(float valor);
 float obter_mínimo(float a, float b);
 float obter_máximo(float a, float b);
@@ -1837,36 +1838,49 @@ uint32_t amostrar_textura_vizinho_próximo(const Textura *textura, float u, floa
     return textura->píxeis[(size_t)y * (size_t)textura->largura + (size_t)x];
 }
 
+static inline int limitar_inteiro(int valor, int mínimo, int máximo) {
+    if (valor < mínimo) return mínimo;
+    if (valor > máximo) return máximo;
+    return valor;
+}
+
+float calcular_chão(float x) {
+    const int i = (int)x;
+    return (x < (float)i) ? (float)(i - 1) : (float)i;
+}
+
 uint32_t amostrar_textura_bilinear(const Textura *textura, float u, float v) {
-    if (!textura || !textura->píxeis) return COR_MAGENTA;
+    if (!textura || !textura->píxeis || textura->largura <= 0 || textura->altura <= 0) {
+        return 0xFFFFFFFFu;
+    }
 
-    const float u_rep = repetir_coordenada_uv(u);
-    const float v_rep = repetir_coordenada_uv(v);
+    /* Limita u e v a [0, 1] para evitar que as arestas do cubo misturem texels opostos */
+    const float u_lim = limitar_valor(u, 0.0f, 1.0f);
+    const float v_lim = limitar_valor(v, 0.0f, 1.0f);
 
-    const float tex_x = u_rep * (float)textura->largura - 0.5f;
-    const float tex_y = v_rep * (float)textura->altura - 0.5f;
+    const float fx = u_lim * (float)textura->largura - 0.5f;
+    const float fy = v_lim * (float)textura->altura - 0.5f;
 
-    int x0 = (int)tex_x - (tex_x < 0.0f ? 1 : 0);
-    int y0 = (int)tex_y - (tex_y < 0.0f ? 1 : 0);
+    const int x0_base = (int)calcular_chão(fx);
+    const int y0_base = (int)calcular_chão(fy);
 
-    const float frac_x = tex_x - (float)x0;
-    const float frac_y = tex_y - (float)y0;
+    const float tx = fx - (float)x0_base;
+    const float ty = fy - (float)y0_base;
 
-    /* Envolve as coordenadas nos limites da textura (wrap) */
-    const int x0_wrap = ((x0 % textura->largura) + textura->largura) % textura->largura;
-    const int y0_wrap = ((y0 % textura->altura) + textura->altura) % textura->altura;
-    const int x1_wrap = (x0_wrap + 1) % textura->largura;
-    const int y1_wrap = (y0_wrap + 1) % textura->altura;
+    /* Clamp-to-Edge: não faz wrap entre a borda esquerda (branca) e direita (azul) */
+    const int x0 = limitar_inteiro(x0_base, 0, textura->largura - 1);
+    const int y0 = limitar_inteiro(y0_base, 0, textura->altura - 1);
+    const int x1 = limitar_inteiro(x0_base + 1, 0, textura->largura - 1);
+    const int y1 = limitar_inteiro(y0_base + 1, 0, textura->altura - 1);
 
-    const uint32_t c00 = textura->píxeis[(size_t)y0_wrap * (size_t)textura->largura + (size_t)x0_wrap];
-    const uint32_t c10 = textura->píxeis[(size_t)y0_wrap * (size_t)textura->largura + (size_t)x1_wrap];
-    const uint32_t c01 = textura->píxeis[(size_t)y1_wrap * (size_t)textura->largura + (size_t)x0_wrap];
-    const uint32_t c11 = textura->píxeis[(size_t)y1_wrap * (size_t)textura->largura + (size_t)x1_wrap];
+    const uint32_t c00 = textura->píxeis[(size_t)y0 * (size_t)textura->largura + (size_t)x0];
+    const uint32_t c10 = textura->píxeis[(size_t)y0 * (size_t)textura->largura + (size_t)x1];
+    const uint32_t c01 = textura->píxeis[(size_t)y1 * (size_t)textura->largura + (size_t)x0];
+    const uint32_t c11 = textura->píxeis[(size_t)y1 * (size_t)textura->largura + (size_t)x1];
 
-    const uint32_t topo = interpolar_cores_rgba(c00, c10, frac_x);
-    const uint32_t base = interpolar_cores_rgba(c01, c11, frac_x);
-
-    return interpolar_cores_rgba(topo, base, frac_y);
+    const uint32_t topo = interpolar_cores_rgba(c00, c10, tx);
+    const uint32_t base = interpolar_cores_rgba(c01, c11, tx);
+    return interpolar_cores_rgba(topo, base, ty);
 }
 
 /* =========================================================================
