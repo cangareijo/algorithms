@@ -17,7 +17,7 @@ bool next_permutation(unsigned n, unsigned *p);
 bool is_valid_permutation(unsigned n, const unsigned *p);
 bool equal_unsigned_arrays(unsigned n, const unsigned *a, const unsigned *b);
 bool **allocateFalseMatrix(unsigned m, unsigned n);
-unsigned count_subset_size(unsigned n, const bool *set);
+unsigned count_subset_elements(unsigned n, const bool *set);
 unsigned unsignedMinimum(unsigned a, unsigned b);
 unsigned unsignedMaximum(unsigned a, unsigned b);
 
@@ -539,7 +539,7 @@ bool equal_unsigned_arrays(unsigned n, const unsigned *a, const unsigned *b) {
   return matrix;
 }
 
-unsigned count_subset_size(unsigned n, const bool *set) {
+unsigned count_subset_elements(unsigned n, const bool *set) {
   if (n == 0 || !set) return 0;
   unsigned size = 0;
   for (unsigned i = 0; i < n; i++)
@@ -1572,7 +1572,7 @@ bool is_maximal_clique(const Graph *g, const bool *set) {
 }
 
 bool is_maximum_clique(const Graph *g, const bool *set) {
-  return is_clique(g, set) && count_subset_size(g->size, set) == calculate_clique_number(g);
+  return is_clique(g, set) && count_subset_elements(g->size, set) == calculate_clique_number(g);
 }
 
 bool isIndependentSet(const Graph *g, const bool *set) {
@@ -2012,7 +2012,7 @@ bool is_isomorphism(const Graph *g1, const Graph *g2, const unsigned *mapping) {
   bool current[g->size] = {};
   unsigned best_size = 0;
   while (next_subset(g->size, current)) {
-    unsigned size = count_subset_size(g->size, current);
+    unsigned size = count_subset_elements(g->size, current);
     if (size > best_size && is_clique(g, current)) {
       best_size = size;
       for (unsigned v = 0; v < g->size; v++) maximum[v] = current[v];
@@ -2094,7 +2094,7 @@ bool is_isomorphism(const Graph *g1, const Graph *g2, const unsigned *mapping) {
   bool current[g->size] = {};
   unsigned best_size = g->size + 1;
   do {
-    unsigned size = count_subset_size(g->size, current);
+    unsigned size = count_subset_elements(g->size, current);
     if (size < best_size && isVertexCover(g, current)) {
       best_size = size;
       for (unsigned v = 0; v < g->size; v++) best[v] = current[v];
@@ -2186,7 +2186,7 @@ bool is_isomorphism(const Graph *g1, const Graph *g2, const unsigned *mapping) {
   bool kept[g->size] = {};
   unsigned min_removed = g->size + 1;
   do {
-    unsigned removed = g->size - count_subset_size(g->size, kept);
+    unsigned removed = g->size - count_subset_elements(g->size, kept);
     if (removed < min_removed) {
       Graph *subgraph = create_induced_subgraph(g, kept);
       bool cyclic = subgraph && has_directed_cycle(subgraph);
@@ -2220,7 +2220,7 @@ bool is_isomorphism(const Graph *g1, const Graph *g2, const unsigned *mapping) {
   bool current[g->size] = {};
   unsigned min_size = g->size + 1;
   do {
-    unsigned size = count_subset_size(g->size, current);
+    unsigned size = count_subset_elements(g->size, current);
     if (size < min_size && is_dominating_set(g, current)) {
       min_size = size;
       for (unsigned v = 0; v < g->size; v++) best[v] = current[v];
@@ -2236,7 +2236,7 @@ bool is_isomorphism(const Graph *g1, const Graph *g2, const unsigned *mapping) {
   bool current[g->size] = {};
   unsigned best_size = g->size + 1;
   while (next_subset(g->size, current)) {
-    unsigned size = count_subset_size(g->size, current);
+    unsigned size = count_subset_elements(g->size, current);
     if (size < best_size && is_total_dominating_set(g, current)) {
       best_size = size;
       for (unsigned v = 0; v < g->size; v++) best[v] = current[v];
@@ -2254,7 +2254,7 @@ bool is_isomorphism(const Graph *g1, const Graph *g2, const unsigned *mapping) {
   bool current[g->size] = {};
   unsigned best_size = g->size + 1;
   while (next_subset(g->size, current)) {
-    unsigned size = count_subset_size(g->size, current);
+    unsigned size = count_subset_elements(g->size, current);
     if (size < best_size && is_dominating_set(g, current)) {
       Graph *sub = create_induced_subgraph(g, current);
       bool connected = sub && is_weakly_connected(sub);
@@ -4108,7 +4108,7 @@ unsigned calculate_clique_number(const Graph *g) {
   if (!g) return 0;
   bool *clique = find_maximum_clique(g);
   if (!clique) return 0;
-  unsigned size = count_subset_size(g->size, clique);
+  unsigned size = count_subset_elements(g->size, clique);
   free(clique);
   return size;
 }
@@ -4205,7 +4205,7 @@ unsigned calculate_vertex_connectivity(const Graph *g) {
   unsigned min_cut = g->size - 1;
   bool kept[g->size] = {};
   while (next_subset(g->size, kept)) {
-    unsigned removed = g->size - count_subset_size(g->size, kept);
+    unsigned removed = g->size - count_subset_elements(g->size, kept);
     if (removed >= min_cut) continue;
     Graph *sub = create_induced_subgraph(g, kept);
     bool disconnected = !sub || !is_weakly_connected(sub);
@@ -4241,7 +4241,7 @@ unsigned calculate_vertex_frustration_number(const Graph *g) {
   bool kept[g->size] = {};
   unsigned minimum = g->size;
   do {
-    unsigned removed = g->size - count_subset_size(g->size, kept);
+    unsigned removed = g->size - count_subset_elements(g->size, kept);
     if (removed < minimum) {
       Graph *sub = create_induced_subgraph(g, kept);
       if (!sub) return g->size;
@@ -4272,7 +4272,7 @@ unsigned calculate_edge_frustration_number(const Graph *g) {
 unsigned calculate_independence_number(const Graph *g) {
   bool *set = find_maximum_independent_set(g);
   if (!set) return 0;
-  unsigned n = count_subset_size(g->size, set);
+  unsigned n = count_subset_elements(g->size, set);
   free(set);
   return n;
 }
@@ -4446,7 +4446,7 @@ unsigned calculate_feedback_vertex_set_number(const Graph *g) {
   if (!g || g->size == 0) return 0;
   bool *fvs = find_feedback_vertex_set(g);
   if (!fvs) return 0;
-  unsigned count = count_subset_size(g->size, fvs);
+  unsigned count = count_subset_elements(g->size, fvs);
   free(fvs);
   return count;
 }
@@ -4487,7 +4487,7 @@ unsigned calculate_graph_integrity(const Graph *g) {
   do {
     Graph *sub = create_induced_subgraph(g, kept);
     if (!sub) continue;
-    unsigned score = g->size - count_subset_size(g->size, kept) + calculate_maximum_component_size(sub);
+    unsigned score = g->size - count_subset_elements(g->size, kept) + calculate_maximum_component_size(sub);
     destroy_graph(sub);
     if (score < minimum) minimum = score;
   } while (next_subset(g->size, kept));
@@ -6216,7 +6216,7 @@ double calculate_brute_force_min_cut(const Graph *g) {
   double minimum = INFINITY;
   bool side[g->size] = {};
   while (next_subset(g->size, side)) {
-    if (count_subset_size(g->size, side) == g->size) break;
+    if (count_subset_elements(g->size, side) == g->size) break;
     double cut = 0;
     for (unsigned u = 0; u < g->size; u++)
       for (Edge *e = g->edges[u]; e; e = e->next)
@@ -6543,7 +6543,7 @@ double calculate_graph_tenacity(const Graph *g) {
     if (!sub) continue;
     unsigned components = count_components(sub);
     if (components > 1) {
-      unsigned removed = g->size - count_subset_size(g->size, kept);
+      unsigned removed = g->size - count_subset_elements(g->size, kept);
       double score = ((double)removed + calculate_maximum_component_size(sub)) / components;
       if (score < minimum) minimum = score;
     }
@@ -6562,7 +6562,7 @@ double calculate_scattering_number(const Graph *g) {
     unsigned components = count_components(sub);
     destroy_graph(sub);
     if (components > 1) {
-      double score = (double)components - (g->size - count_subset_size(g->size, kept));
+      double score = (double)components - (g->size - count_subset_elements(g->size, kept));
       if (score > scattering) scattering = score;
     }
   }
