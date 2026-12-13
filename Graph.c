@@ -77,6 +77,7 @@ bool has_undirected_cycle(const Graph *g);
 bool hasNegativeCycle(const Graph *g);
 bool is_self_complementary(const Graph *g);
 bool is_chordal(const Graph *g);
+bool is_strongly_chordal(const Graph *g);
 bool is_perfect(const Graph *g);
 bool is_planar(const Graph *g);
 bool isOuterplanar(const Graph *g);
@@ -89,6 +90,8 @@ bool has_sources(const Graph *g);
 bool has_sinks(const Graph *g);
 bool is_panconnected(const Graph *g);
 bool is_cactus(const Graph *g);
+bool is_split_graph(const Graph *g);
+bool is_cograph(const Graph *g);
 bool isKRegular(const Graph *g, unsigned k);
 bool is_k_connected(const Graph *g, unsigned k);
 bool is_proper_coloring(const Graph *g, const unsigned *coloring);
@@ -105,6 +108,7 @@ bool is_undirected_leaf(const Graph *g, unsigned v);
 bool can_reach_all(const Graph *g, unsigned v);
 bool isArticulationVertex(const Graph *g, unsigned v);
 bool is_simplicial(const Graph *g, unsigned v);
+bool is_simple_vertex(const Graph *g, unsigned v);
 bool has_directed_edge(const Graph *g, unsigned u, unsigned v);
 bool has_undirected_edge(const Graph *g, unsigned u, unsigned v);
 bool has_path(const Graph *g, unsigned u, unsigned v);
@@ -1229,6 +1233,23 @@ bool is_chordal(const Graph *g) {
   return true;
 }
 
+bool is_strongly_chordal(const Graph *g) {
+  if (!is_valid(g) || !isUndirected(g)) return false;
+  Graph *copy = copy_graph(g);
+  if (!copy) return false;
+  while (copy->size > 0) {
+    unsigned v = 0;
+    while (v < copy->size && !is_simple_vertex(copy, v)) v++;
+    if (v == copy->size) {
+      destroy_graph(copy);
+      return false;
+    }
+    deleteVertex(copy, v);
+  }
+  destroy_graph(copy);
+  return true;
+}
+
 bool is_perfect(const Graph *g) {
   if (!is_valid(g)) return false;
   if (g->size == 0) return true;
@@ -1479,6 +1500,53 @@ bool is_cactus(const Graph *g) {
   return count_simple_cycles(g) == count_undirected_edges(g) + 1 - g->size;
 }
 
+bool is_split_graph(const Graph *g) {
+  if (!is_valid(g) || !isUndirected(g)) return false;
+  if (has_self_loops(g) || has_parallel_edges(g)) return false;
+  unsigned n = g->size;
+  if (n <= 2) return true;
+
+  unsigned d[n] = {};
+  for (unsigned v = 0; v < n; v++)
+    for (Edge *e = g->edges[v]; e; e = e->next)
+      d[v]++;
+
+  for (unsigned i = 0; i < n; i++)
+    for (unsigned j = i + 1; j < n; j++)
+      if (d[j] > d[i]) {
+        unsigned temp = d[i];
+        d[i] = d[j];
+        d[j] = temp;
+      }
+
+  unsigned m = 0;
+  while (m < n && d[m] >= m) m++;
+
+  unsigned left_sum = 0, right_sum = 0;
+  for (unsigned i = 0; i < m; i++) left_sum += d[i];
+  for (unsigned i = m; i < n; i++) right_sum += d[i];
+
+  return left_sum == m * (m - 1) + right_sum;
+}
+
+bool is_cograph(const Graph *g) {
+  if (!is_valid(g) || !isUndirected(g)) return false;
+  unsigned n = g->size;
+  for (unsigned a = 0; a < n; a++)
+    for (unsigned b = 0; b < n; b++) {
+      if (b == a || !has_directed_edge(g, a, b)) continue;
+      for (unsigned c = 0; c < n; c++) {
+        if (c == a || c == b || !has_directed_edge(g, b, c) || has_directed_edge(g, a, c)) continue;
+        for (unsigned d = 0; d < n; d++) {
+          if (d == a || d == b || d == c) continue;
+          if (has_directed_edge(g, c, d) && !has_directed_edge(g, a, d) && !has_directed_edge(g, b, d))
+            return false;
+        }
+      }
+    }
+  return true;
+}
+
 bool isKRegular(const Graph *g, unsigned k) {
   if (!g) return true;
   for (unsigned v = 0; v < g->size; v++)
@@ -1582,6 +1650,24 @@ bool is_simplicial(const Graph *g, unsigned v) {
   bool simplicial = is_clique(g, neighbors);
   free(neighbors);
   return simplicial;
+}
+
+bool is_simple_vertex(const Graph *g, unsigned v) {
+  if (!is_valid(g) || !isUndirected(g) || v >= g->size) return false;
+  for (unsigned x = 0; x < g->size; x++)
+    if (x == v || has_directed_edge(g, v, x))
+      for (unsigned y = 0; y < g->size; y++)
+        if (y == v || has_directed_edge(g, v, y)) {
+          bool x_sub_y = true, y_sub_x = true;
+          for (unsigned z = 0; z < g->size; z++) {
+            bool xz = (z == x) || has_directed_edge(g, x, z);
+            bool yz = (z == y) || has_directed_edge(g, y, z);
+            if (xz && !yz) x_sub_y = false;
+            if (yz && !xz) y_sub_x = false;
+          }
+          if (!x_sub_y && !y_sub_x) return false;
+        }
+  return true;
 }
 
 bool has_directed_edge(const Graph *g, unsigned u, unsigned v) {
