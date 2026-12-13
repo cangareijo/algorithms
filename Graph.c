@@ -368,6 +368,7 @@ unsigned *calculate_clique_peeling(const Graph *g);
 unsigned *calculate_unweighted_eccentricity_distribution(const Graph *g);
 unsigned *find_k_cores_distribution(const Graph *g);
 unsigned *find_tsp_tour(const Graph *g);
+unsigned *get_condensation_dag_ordering(const Graph *g);
 unsigned *calculateUnweightedDistances(const Graph *g, unsigned v);
 unsigned *get_pre_order_sort(const Graph *g, unsigned v);
 unsigned *get_post_order_sort(const Graph *g, unsigned v);
@@ -5785,6 +5786,15 @@ static void find_max_clique(
     return nullptr;
   }
   return best;
+}
+
+[[nodiscard]] unsigned *get_condensation_dag_ordering(const Graph *g) {
+  if (!is_valid(g)) return nullptr;
+  Graph *condensation = create_strongly_connected_components_quotient(g);
+  if (!condensation) return nullptr;
+  unsigned *ordering = get_topological_sort(condensation);
+  destroy_graph(condensation);
+  return ordering;
 }
 
 [[nodiscard]] unsigned *calculateUnweightedDistances(const Graph *g, unsigned v) {
