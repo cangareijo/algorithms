@@ -352,6 +352,7 @@ unsigned *find_optimal_vertex_coloring(const Graph *g);
 unsigned *find_welch_powell_graph_coloring(const Graph *g);
 unsigned *find_greedy_edge_coloring(const Graph *g);
 unsigned *find_optimal_edge_coloring(const Graph *g);
+unsigned *get_weakly_connected_components(const Graph *g);
 unsigned *get_strongly_connected_components(const Graph *g);
 unsigned *get_topological_sort(const Graph *g);
 unsigned *find_maximum_bipartite_matching(const Graph *g);
@@ -458,6 +459,7 @@ double *calculateWeightedDistances(const Graph *g, unsigned v);
 double (*calculateGraphLayout(const Graph *g, unsigned iterations))[2];
 
 double **calculate_all_pairs_weighted_distances(const Graph *g);
+double **calculate_all_pairs_weighted_distances_by_johnson(const Graph *g);
 double **calculate_jaccard_coefficient_matrix(const Graph *g);
 double **calculate_adamic_adar_index(const Graph *g);
 double **calculate_preferential_attachment(const Graph *g);
@@ -5285,6 +5287,38 @@ static bool find_optimal_edge_coloring_recursive(const Graph *g, unsigned *color
   return nullptr;
 }
 
+[[nodiscard]] unsigned *get_weakly_connected_components(const Graph *g) {
+  if (!is_valid(g)) return nullptr;
+  unsigned *components = malloc(g->size * sizeof(unsigned));
+  if (g->size == 0 || !components) return components;
+
+  Graph *underlying = createUnderlying(g);
+  if (!underlying) {
+    free(components);
+    return nullptr;
+  }
+
+  bool visited[g->size] = {};
+  for (unsigned v = 0; v < g->size; v++) {
+    if (visited[v]) continue;
+    bool *reachable = getVerticesReachableFrom(underlying, v);
+    if (!reachable) {
+      destroy_graph(underlying);
+      free(components);
+      return nullptr;
+    }
+    for (unsigned u = 0; u < g->size; u++)
+      if (reachable[u]) {
+        visited[u] = true;
+        components[u] = v;
+      }
+    free(reachable);
+  }
+
+  destroy_graph(underlying);
+  return components;
+}
+
 [[nodiscard]] unsigned *get_strongly_connected_components(const Graph *g) {
   if (!is_valid(g)) return nullptr;
   unsigned *components = malloc(g->size * sizeof(unsigned));
@@ -7705,6 +7739,61 @@ double calculatePathWeight(const Graph *g, const unsigned *path, unsigned length
       return nullptr;
     }
   }
+  return distances;
+}
+
+[[nodiscard]] double **calculate_all_pairs_weighted_distances_by_johnson(const Graph *g) {
+  if (!is_valid(g) || g->size == 0) return nullptr;
+  unsigned n = g->size;
+
+  // Step 1: Run Bellman-Ford from a virtual source connected to all vertices with weight 0.
+  double h[n] = {};
+  for (unsigned i = 0; i < n; i++)
+    for (unsigned u = 0; u < n; u++)
+      for (Edge *e = g->edges[u]; e; e = e->next)
+        if (e->destination < n && h[u] + e->weight < h[e->destination])
+          h[e->destination] = h[u] + e->weight;
+
+  // Check for negative-weight cycles
+  for (unsigned u = 0; u < n; u++)
+    for (Edge *e = g->edges[u]; e; e = e->next)
+      if (e->destination < n && h[u] + e->weight < h[e->destination])
+        return nullptr;
+
+  double **distances = allocate_zero_matrix(n, n);
+  if (!distances) return nullptr;
+
+  // Step 2: Run Dijkstra from every vertex using reweighted edges w'(u, v) = w(u, v) + h[u] - h[v]
+  for (unsigned s = 0; s < n; s++) {
+    bool visited[n] = {};
+    for (unsigned v = 0; v < n; v++) distances[s][v] = INFINITY;
+    distances[s][s] = 0;
+
+    while (true) {
+      unsigned u = n;
+      double minimum = INFINITY;
+      for (unsigned v = 0; v < n; v++)
+        if (!visited[v] && distances[s][v] < minimum) {
+          minimum = distances[s][v];
+          u = v;
+        }
+      if (u == n) break;
+      visited[u] = true;
+
+      for (Edge *e = g->edges[u]; e; e = e->next)
+        if (e->destination < n) {
+          double reweighted = e->weight + h[u] - h[e->destination];
+          if (!visited[e->destination] && distances[s][u] + reweighted < distances[s][e->destination])
+            distances[s][e->destination] = distances[s][u] + reweighted;
+        }
+    }
+
+    // Step 3: Restore original path weights d(s, v) = d'(s, v) - h[s] + h[v]
+    for (unsigned v = 0; v < n; v++)
+      if (isfinite(distances[s][v]))
+        distances[s][v] += h[v] - h[s];
+  }
+
   return distances;
 }
 
