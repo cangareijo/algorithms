@@ -220,6 +220,9 @@ Graph *createDualHypergraphProjection(const Graph *g);
 Graph *create_clique_graph(const Graph *g);
 Graph *create_gomory_hu_tree(const Graph *g);
 Graph *create_tree_decomposition(const Graph *g);
+Graph *create_block_cut_tree(const Graph *g);
+Graph *find_directed_bridges(const Graph *g);
+Graph *find_undirected_bridges(const Graph *g);
 Graph *createPower(const Graph *g, unsigned k);
 Graph *createVertexSubgraph(const Graph *g, const bool *set);
 Graph *createEdgeSubgraph(const Graph *g, const bool *set);
@@ -380,7 +383,6 @@ unsigned *get_shortest_path(const Graph *g, unsigned u, unsigned v);
 unsigned *find_isomorphic_mapping(const Graph *g1, const Graph *g2);
 
 unsigned **calculate_all_pairs_unweighted_distances(const Graph *g);
-unsigned **getBridges(const Graph *g);
 unsigned **find_minimal_automorphism_generators(const Graph *g);
 
 double getMinimumWeight(const Graph *g);
@@ -3386,6 +3388,128 @@ static void createCactusGraphDfs(
     if (parent[u] != g->size)
       add_undirected_edge(decomposition, u, parent[u]);
   return decomposition;
+}
+
+[[nodiscard]] Graph *create_block_cut_tree(const Graph *g) {
+  if (!is_valid(g)) return nullptr;
+  if (g->size == 0) return create_graph(0);
+
+  Graph *u = createUnderlying(g);
+  if (!u) return nullptr;
+
+  unsigned n = u->size;
+  bool is_cut[n] = {};
+  for (unsigned v = 0; v < n; v++)
+    is_cut[v] = isArticulationVertex(u, v);
+
+  // Build G - A (the graph with all cut vertices removed)
+  bool non_cut[n];
+  for (unsigned v = 0; v < n; v++) non_cut[v] = !is_cut[v];
+  Graph *without_cuts = createVertexSubgraph(u, non_cut);
+  if (!without_cuts) {
+    destroy_graph(u);
+    return nullptr;
+  }
+
+  // Group edges into biconnected components (blocks):
+  // 1. Each connected component of G - A with at least one edge (or isolated non-cut vertex) forms a block.
+  // 2. Each edge between two cut vertices forms its own 2-vertex block.
+  unsigned max_blocks = n + count_undirected_edges(u);
+  bool block_has_vertex[max_blocks ? max_blocks : 1][n] = {};
+  bool visited_non_cut[n] = {};
+  unsigned block_count = 0;
+
+  for (unsigned v = 0; v < n; v++) {
+    if (is_cut[v] || visited_non_cut[v]) continue;
+    bool *comp = getVerticesReachableFrom(without_cuts, v);
+    if (!comp) {
+      destroy_graph(without_cuts);
+      destroy_graph(u);
+      return nullptr;
+    }
+    for (unsigned w = 0; w < n; w++)
+      if (!is_cut[w] && comp[w]) {
+        visited_non_cut[w] = true;
+        block_has_vertex[block_count][w] = true;
+        // Include all adjacent cut vertices in this block
+        for (Edge *e = u->edges[w]; e; e = e->next)
+          if (e->destination < n && is_cut[e->destination])
+            block_has_vertex[block_count][e->destination] = true;
+      }
+    free(comp);
+    block_count++;
+  }
+
+  // Add a 2-vertex block for every edge between two cut vertices
+  for (unsigned v = 0; v < n; v++)
+    if (is_cut[v])
+      for (Edge *e = u->edges[v]; e; e = e->next)
+        if (e->destination < n && is_cut[e->destination] && v < e->destination) {
+          block_has_vertex[block_count][v] = true;
+          block_has_vertex[block_count][e->destination] = true;
+          block_count++;
+        }
+
+  destroy_graph(without_cuts);
+  destroy_graph(u);
+
+  // Assign indices: [0 .. block_count - 1] for blocks, followed by cut vertices
+  unsigned cut_index[n];
+  unsigned total_vertices = block_count;
+  for (unsigned v = 0; v < n; v++)
+    if (is_cut[v])
+      cut_index[v] = total_vertices++;
+
+  Graph *bct = create_graph(total_vertices);
+  if (!bct) return nullptr;
+
+  // Connect each cut vertex to every block containing it
+  for (unsigned b = 0; b < block_count; b++)
+    for (unsigned v = 0; v < n; v++)
+      if (is_cut[v] && block_has_vertex[b][v])
+        add_undirected_edge(bct, b, cut_index[v]);
+
+  return bct;
+}
+
+[[nodiscard]] Graph *find_directed_bridges(const Graph *g) {
+  if (!is_valid(g)) return nullptr;
+  Graph *bridges = create_graph(g->size);
+  if (!bridges) return nullptr;
+
+  bool added[g->size ? g->size : 1][g->size ? g->size : 1] = {};
+
+  for (unsigned u = 0; u < g->size; u++)
+    for (Edge *e = g->edges[u]; e; e = e->next) {
+      unsigned v = e->destination;
+      if (e->destination >= g->size || u == v || added[u][v]) continue;
+      if (isDirectedBridge(g, u, v)) {
+        add_weighted_directed_edge(bridges, u, v, e->weight);
+        added[u][v] = true;
+      }
+    }
+
+  return bridges;
+}
+
+[[nodiscard]] Graph *find_undirected_bridges(const Graph *g) {
+  if (!is_valid(g)) return nullptr;
+  Graph *bridges = create_graph(g->size);
+  if (!bridges) return nullptr;
+
+  bool added[g->size ? g->size : 1][g->size ? g->size : 1] = {};
+
+  for (unsigned u = 0; u < g->size; u++)
+    for (Edge *e = g->edges[u]; e; e = e->next) {
+      unsigned v = e->destination;
+      if (e->destination >= g->size || u == v || added[u][v]) continue;
+      if (is_undirected_bridge(g, u, v)) {
+        add_weighted_undirected_edge(bridges, u, v, e->weight);
+        added[u][v] = added[v][u] = true;
+      }
+    }
+
+  return bridges;
 }
 
 [[nodiscard]] Graph *createPower(const Graph *g, unsigned k) {

@@ -5,127 +5,58 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#define PI 3.14159265358979323846f
-#define DOIS_PI 6.28318530717958647692f
-#define MEIO_PI 1.57079632679489661923f
-#define INV_DOIS_PI 0.15915494309189533577f
-#define ÉPSILON 1e-6f
+/* =========================================================================
+ * CONSTANTES GLOBAIS E CORES (0xRRGGBBAA)
+ * ========================================================================= */
+#define PI                      3.14159265358979323846f
+#define DOIS_PI                 6.28318530717958647692f
+#define MEIO_PI                 1.57079632679489661923f
+#define INV_DOIS_PI             0.15915494309189533577f
+#define ÉPSILON                 1e-6f
 
-/* --- Funções Escalares Básicas --- */
-float calcular_chão(float x);
-float calcular_valor_absoluto(float valor);
-float obter_mínimo(float a, float b);
-float obter_máximo(float a, float b);
-float limitar_valor(float valor, float mínimo, float máximo);
-float interpolar_linearmente(float início, float fim, float fator);
+#define MÁXIMO_VÉRTICES_RECORTE 9
+#define MÁX_NÍVEIS_MIPMAP       12
 
-/* --- Raízes e Potências --- */
-float calcular_raiz_quadrada(float valor);
-float calcular_inverso_raiz_quadrada(float valor);
-float calcular_potência_inteira(float base, int expoente);
-float calcular_log2_rápido(float x);
-
-/* --- Trigonometria (Radianos) --- */
-float normalizar_ângulo_radianos(float radianos);
-float calcular_seno(float radianos);
-float calcular_cosseno(float radianos);
-void calcular_seno_cosseno(float radianos, float *seno, float *cosseno);
-float calcular_tangente(float radianos);
-float calcular_arco_seno(float x);
-float calcular_arco_cosseno(float x);
-float calcular_arco_tangente(float x);
-float calcular_arco_tangente2(float y, float x);
+#define COR_PRETA               0x000000FFu
+#define COR_BRANCA              0xFFFFFFFFu
+#define COR_VERMELHA            0xFF0000FFu
+#define COR_VERDE               0x00FF00FFu
+#define COR_AZUL                0x0000FFFFu
+#define COR_AMARELA             0xFFFF00FFu
+#define COR_CIANO               0x00FFFFFFu
+#define COR_MAGENTA             0xFF00FFFFu
+#define COR_TRANSPARENTE        0x00000000u
 
 /* =========================================================================
- * VETOR 2D (Coordenadas de ecrã, UVs)
+ * 1. ESTRUTURAS E ENUMERAÇÕES (ORDEM DE DEPENDÊNCIA)
  * ========================================================================= */
-typedef struct { float x, y; } Vetor2;
-Vetor2 criar_vetor2(float x, float y);
-Vetor2 somar_vetores2(Vetor2 a, Vetor2 b);
-Vetor2 subtrair_vetores2(Vetor2 a, Vetor2 b);
-Vetor2 multiplicar_vetor2_escalar(Vetor2 v, float escalar);
-float calcular_produto_escalar2(Vetor2 a, Vetor2 b);
-float calcular_produto_vetorial2(Vetor2 a, Vetor2 b); /* Determinante 2D (área com sinal) */
-float calcular_comprimento2(Vetor2 v);
-Vetor2 normalizar_vetor2(Vetor2 v);
-Vetor2 interpolar_vetores2(Vetor2 início, Vetor2 fim, float fator);
 
-/* =========================================================================
- * VETOR 3D (Posições, Normais, Direções)
- * ========================================================================= */
-typedef struct { float x, y, z; } Vetor3;
-Vetor3 criar_vetor3(float x, float y, float z);
-Vetor3 somar_vetores3(Vetor3 a, Vetor3 b);
-Vetor3 subtrair_vetores3(Vetor3 a, Vetor3 b);
-Vetor3 negar_vetor3(Vetor3 v);
-Vetor3 multiplicar_vetor3_escalar(Vetor3 v, float escalar);
-Vetor3 multiplicar_vetores3_componente(Vetor3 a, Vetor3 b); /* Produto de Hadamard (útil para cores/luz) */
-float calcular_produto_escalar3(Vetor3 a, Vetor3 b);
-Vetor3 calcular_produto_vetorial3(Vetor3 a, Vetor3 b);
-float calcular_comprimento_quadrado3(Vetor3 v);
-float calcular_comprimento3(Vetor3 v);
-Vetor3 normalizar_vetor3(Vetor3 v);
-Vetor3 interpolar_vetores3(Vetor3 início, Vetor3 fim, float fator);
-Vetor3 refletir_vetor3(Vetor3 incidência, Vetor3 normal);
-
-/* =========================================================================
- * VETOR 4D (Coordenadas Homogéneas e Clip Space)
- * ========================================================================= */
-typedef struct { float x, y, z, w; } Vetor4;
-Vetor4 criar_vetor4(float x, float y, float z, float w);
-Vetor4 converter_vetor3_para_vetor4(Vetor3 v, float w);
-Vetor3 converter_vetor4_para_vetor3(Vetor4 v); /* Apenas descarta w */
-Vetor3 dividir_perspetiva_vetor4(Vetor4 v);    /* Divide x, y, z por w (NDC) */
-Vetor4 somar_vetores4(Vetor4 a, Vetor4 b);
-Vetor4 subtrair_vetores4(Vetor4 a, Vetor4 b);
-Vetor4 multiplicar_vetor4_escalar(Vetor4 v, float escalar);
-float calcular_produto_escalar4(Vetor4 a, Vetor4 b);
-Vetor4 interpolar_vetores4(Vetor4 início, Vetor4 fim, float fator);
-
-/* =========================================================================
- * QUATERNIÕES (Rotações 3D sem Gimbal Lock)
- * ========================================================================= */
-typedef struct { float x, y, z, w; } Quaternião;
-
-Quaternião criar_quaternião_identidade(void);
-Quaternião criar_quaternião_eixo_ângulo(Vetor3 eixo, float ângulo_radianos);
-Quaternião normalizar_quaternião(Quaternião q);
-Quaternião conjugar_quaternião(Quaternião q);
-Quaternião multiplicar_quaterniões(Quaternião a, Quaternião b);
-Vetor3 rodar_vetor3_com_quaternião(Vetor3 v, Quaternião q);
-Quaternião interpolar_esfericamente_quaterniões(Quaternião início, Quaternião fim, float fator);
-
-/* Matriz 4x4 em ordem de linhas (row-major): m[linha][coluna] */
+/* --- Matemática (Vetores, Quaterniões e Matrizes Row-Major) --- */
 typedef struct {
-    float m[4][4];
+    float x, y;
+} Vetor2;
+
+typedef struct {
+    float x, y, z;
+} Vetor3;
+
+typedef struct {
+    float x, y, z, w;
+} Vetor4;
+
+typedef struct {
+    float x, y, z, w;
+} Quaternião;
+
+typedef struct {
+    float m[3][3]; /* m[linha][coluna] - Espaço Tangente (TBN) */
+} Matriz3;
+
+typedef struct {
+    float m[4][4]; /* m[linha][coluna] - Transformações 3D */
 } Matriz4;
 
-/* --- Construtores e Operações Fundamentais --- */
-Matriz4 criar_matriz_nula(void);
-Matriz4 criar_matriz_identidade(void);
-Matriz4 transpor_matriz(Matriz4 m);
-Matriz4 multiplicar_matrizes(Matriz4 a, Matriz4 b);
-Vetor4 multiplicar_vetor_por_matriz(Vetor4 v, Matriz4 m);
-Vetor3 transformar_ponto_por_matriz(Vetor3 ponto, Matriz4 m);
-Vetor3 transformar_direção_por_matriz(Vetor3 direção, Matriz4 m);
-Matriz4 converter_quaternião_para_matriz(Quaternião q);
-
-/* --- Transformações de Modelo (World Space) --- */
-Matriz4 criar_matriz_translação(Vetor3 deslocamento);
-Matriz4 criar_matriz_escala(Vetor3 escala);
-Matriz4 criar_matriz_rotação_x(float ângulo_radianos);
-Matriz4 criar_matriz_rotação_y(float ângulo_radianos);
-Matriz4 criar_matriz_rotação_z(float ângulo_radianos);
-Matriz4 criar_matriz_rotação_eixo(Vetor3 eixo, float ângulo_radianos);
-
-/* --- Câmara e Projeção (View & Clip Space) --- */
-Matriz4 criar_matriz_câmara(Vetor3 posição, Vetor3 alvo, Vetor3 cima);
-Matriz4 criar_matriz_projeção_perspetiva(float campo_visão_rad, float aspeto, float plano_próximo, float plano_distante);
-Matriz4 criar_matriz_projeção_ortográfica(float esquerda, float direita, float baixo, float cima, float plano_próximo, float plano_distante);
-
-/* =========================================================================
- * CÂMARA 3D (Livre FPS e Orbital com Quaterniões)
- * ========================================================================= */
+/* --- Câmara 3D --- */
 typedef enum {
     MODO_CÂMARA_LIVRE,
     MODO_CÂMARA_ORBITAL
@@ -143,92 +74,13 @@ typedef struct {
     float sensibilidade_rotação;
 } Câmara;
 
-Câmara criar_câmara_livre(Vetor3 posição, float guinada, float arfagem);
-Câmara criar_câmara_orbital(Vetor3 alvo, float distância, float guinada, float arfagem);
-void sincronizar_ângulos_de_quaternião_câmara(Câmara *câmara);
-void rodar_câmara(Câmara *câmara, float delta_guinada, float delta_arfagem);
-void mover_câmara_livre(Câmara *câmara, float avanço, float lateral, float vertical, float delta_tempo);
-void aproximar_câmara_orbital(Câmara *câmara, float delta_distância);
-Matriz4 obter_matriz_vista_câmara(const Câmara *câmara);
-
-/* Constantes de cores pré-definidas (0xRRGGBBAA) */
-#define COR_PRETO        0x000000FFu
-#define COR_BRANCO       0xFFFFFFFFu
-#define COR_VERMELHO     0xFF0000FFu
-#define COR_VERDE        0x00FF00FFu
-#define COR_AZUL         0x0000FFFFu
-#define COR_AMARELO      0xFFFF00FFu
-#define COR_CIANO        0x00FFFFFFu
-#define COR_MAGENTA      0xFF00FFFFu
-#define COR_TRANSPARENTE 0x00000000u
-
-/* --- Empacotamento e Desempacotamento --- */
-uint32_t empacotar_cor_rgba(uint8_t r, uint8_t g, uint8_t b, uint8_t a);
-uint32_t empacotar_cor_normalizada(float r, float g, float b, float a);
-void desempacotar_cor_rgba(uint32_t cor, uint8_t *r, uint8_t *g, uint8_t *b, uint8_t *a);
-Vetor4 desempacotar_cor_normalizada(uint32_t cor);
-
-/* --- Operações Rápidas por Píxel (Aritmética Inteira) --- */
-uint32_t multiplicar_cor_por_intensidade(uint32_t cor, float intensidade);
-uint32_t modular_cores_rgba(uint32_t cor_base, uint32_t cor_luz);
-uint32_t somar_cores_saturadas(uint32_t cor_a, uint32_t cor_b);
-uint32_t misturar_cores_alfa(uint32_t cor_fundo, uint32_t cor_frente);
-uint32_t interpolar_cores_rgba(uint32_t início, uint32_t fim, float fator);
-
+/* --- Framebuffer e Texturas --- */
 typedef struct {
     uint32_t *píxeis;
-    float *profundidade; /* Z-buffer no intervalo [0.0f, 1.0f] */
+    float *profundidade;     /* Z-buffer no intervalo [0.0f, 1.0f] */
     int largura;
     int altura;
 } Tela;
-
-/* --- Ciclo de Vida e Memória --- */
-Tela criar_tela(int largura, int altura);
-void destruir_tela(Tela *tela);
-bool redimensionar_tela(Tela *tela, int nova_largura, int nova_altura);
-
-/* --- Limpeza Rápida de Buffers --- */
-void limpar_tela(Tela *tela, uint32_t cor_rgba);
-void limpar_profundidade(Tela *tela, float profundidade_máxima);
-void limpar_tela_e_profundidade(Tela *tela, uint32_t cor_rgba);
-
-/* --- Escrita e Leitura de Píxeis --- */
-void desenhar_píxel(Tela *tela, int x, int y, uint32_t cor_rgba);
-void desenhar_píxel_seguro(Tela *tela, int x, int y, uint32_t cor_rgba);
-bool desenhar_píxel_com_profundidade(Tela *tela, int x, int y, float z, uint32_t cor_rgba);
-uint32_t obter_cor_píxel(const Tela *tela, int x, int y);
-
-typedef struct {
-    Vetor4 posição_clip; /* Coordenadas homogéneas antes da divisão por w */
-    Vetor3 normal;
-    Vetor2 uv;
-    uint32_t cor;
-} VérticeProjetado;
-
-typedef struct {
-    Vetor3 posição_ecrã; /* x, y em píxeis; z no intervalo [0.0, 1.0] */
-    float inverso_w;     /* 1.0f / w para interpolação com correção de perspetiva */
-    Vetor3 normal;
-    Vetor2 uv;           /* Já dividido por w (u/w, v/w) */
-    uint32_t cor;
-} VérticeEcrã;
-
-/* --- Primitivas 2D (HUD, Debug e Wireframe) --- */
-void desenhar_linha_2d(Tela *tela, int x0, int y0, int x1, int y1, uint32_t cor_rgba);
-void desenhar_retângulo_preenchido(Tela *tela, int x, int y, int largura, int altura, uint32_t cor_rgba);
-void desenhar_triângulo_contorno(Tela *tela, int x0, int y0, int x1, int y1, int x2, int y2, uint32_t cor_rgba);
-
-/* Número máximo de vértices após recortar um triângulo contra os 6 planos do frustum */
-#define MÁXIMO_VÉRTICES_RECORTE 9
-
-/* --- Geometria e Recorte (Clip Space) --- */
-int recortar_triângulo_frustum(const VérticeProjetado entrada[3], VérticeProjetado saída[MÁXIMO_VÉRTICES_RECORTE]);
-VérticeEcrã mapear_para_ecrã(VérticeProjetado v, int largura_tela, int altura_tela);
-bool verificar_face_traseira(Vetor3 v0, Vetor3 v1, Vetor3 v2);
-
-/* --- Rasterização 3D (Triângulos Preenchidos) --- */
-void rasterizar_triângulo_plano(Tela *tela, VérticeEcrã v0, VérticeEcrã v1, VérticeEcrã v2, uint32_t cor_rgba);
-void rasterizar_triângulo_interpolado(Tela *tela, VérticeEcrã v0, VérticeEcrã v1, VérticeEcrã v2);
 
 typedef struct {
     uint32_t *píxeis;
@@ -237,64 +89,35 @@ typedef struct {
 } Textura;
 
 typedef struct {
+    Textura níveis[MÁX_NÍVEIS_MIPMAP];
+    int num_níveis;
+} TexturaMipmap;
+
+/* --- Geometria, Vértices e Malhas --- */
+typedef struct {
     Vetor3 posição;
     Vetor3 normal;
+    Vetor3 tangente;         /* Vetor tangente alinhado com o eixo U da textura */
     Vetor2 uv;
     uint32_t cor;
 } VérticeEntrada;
 
 typedef struct {
-    Vetor3 direção;         /* Vetor normalizado a apontar PARA a fonte de luz */
-    uint32_t cor_luz;       /* Cor da luz (0xRRGGBBAA) */
-    float intensidade_ambiente;
-    float força_especular;
-    float brilho_especular; /* Expoente de Phong (ex: 16.0f, 32.0f) */
-} LuzDirecional;
-
-/* --- Gestão e Amostragem de Texturas --- */
-Textura criar_textura_vazia(int largura, int altura);
-void destruir_textura(Textura *textura);
-uint32_t amostrar_textura_vizinho_próximo(const Textura *textura, float u, float v);
-uint32_t amostrar_textura_bilinear(const Textura *textura, float u, float v);
-
-/* =========================================================================
- * MIPMAPPING E AMOSTRAGEM TRILINEAR
- * ========================================================================= */
-#define MÁX_NÍVEIS_MIPMAP 12
+    Vetor4 posição_clip;     /* Coordenadas homogéneas antes da divisão por w */
+    Vetor3 normal;
+    Vetor3 tangente;
+    Vetor2 uv;
+    uint32_t cor;
+} VérticeProjetado;
 
 typedef struct {
-    Textura níveis[MÁX_NÍVEIS_MIPMAP];
-    int num_níveis;
-} TexturaMipmap;
-
-TexturaMipmap criar_textura_mipmap(const Textura *base);
-void destruir_textura_mipmap(TexturaMipmap *mipmap);
-uint32_t amostrar_textura_trilinear(const TexturaMipmap *mipmap, float u, float v, float nível_lod);
-
-/* --- Shaders Programáveis por Software --- */
-VérticeProjetado executar_shader_vértice(
-    VérticeEntrada entrada,
-    Matriz4 matriz_modelo,
-    Matriz4 matriz_mvp
-);
-
-uint32_t executar_shader_fragmento_phong(
-    uint32_t cor_base,
-    Vetor3 normal_interpolada,
-    Vetor3 direção_vista,
-    LuzDirecional luz
-);
-
-/* --- Rasterizador Completo (Textura + Iluminação por Píxel) --- */
-void rasterizar_triângulo_texturizado(
-    Tela *tela,
-    VérticeEcrã v0,
-    VérticeEcrã v1,
-    VérticeEcrã v2,
-    const Textura *textura,
-    LuzDirecional luz,
-    bool usar_filtro_bilinear
-);
+    Vetor3 posição_ecrã;     /* x, y em píxeis; z no intervalo [0.0, 1.0] */
+    float inverso_w;         /* 1.0f / w para correção de perspetiva */
+    Vetor3 normal;
+    Vetor3 tangente;
+    Vetor2 uv;               /* Já dividido por w (u/w, v/w) */
+    uint32_t cor;
+} VérticeEcrã;
 
 typedef struct {
     uint32_t v0, v1, v2;
@@ -307,38 +130,15 @@ typedef struct {
     size_t contagem_triângulos;
 } Malha;
 
-/* --- Carregamento de Texturas (.tga sem compressão, 24 ou 32 bits) --- */
-Textura carregar_textura_tga(const char *caminho_ficheiro);
-
-/* --- Carregamento e Libertação de Malhas (.obj Wavefront) --- */
-Malha carregar_malha_obj(const char *caminho_ficheiro);
-void destruir_malha(Malha *malha);
-
-/* =========================================================================
- * RECORTE DE FRUSTUM POR ESFERA ENVOLVENTE (Frustum Culling)
- * ========================================================================= */
+/* --- Iluminação e Sombras --- */
 typedef struct {
-    Vetor3 normal;
-    float distância;
-} PlanoFrustum;
+    Vetor3 direção;          /* Vetor normalizado a apontar PARA a fonte de luz */
+    uint32_t cor_luz;        /* Cor da luz (0xRRGGBBAA) */
+    float intensidade_ambiente;
+    float força_especular;
+    float brilho_especular;  /* Expoente de Phong (ex: 16.0f, 32.0f) */
+} LuzDirecional;
 
-typedef struct {
-    PlanoFrustum planos[6]; /* Esquerda, Direita, Inferior, Superior, Próximo, Distante */
-} FrustumCâmara;
-
-typedef struct {
-    Vetor3 centro;
-    float raio;
-} EsferaEnvolvente;
-
-EsferaEnvolvente calcular_esfera_envolvente_malha(const Malha *malha);
-EsferaEnvolvente transformar_esfera_envolvente(EsferaEnvolvente local, Matriz4 matriz_modelo);
-FrustumCâmara extrair_frustum_de_matriz_row_major(Matriz4 vista_projeção);
-bool esfera_visível_no_frustum(const FrustumCâmara *frustum, EsferaEnvolvente esfera);
-
-/* =========================================================================
- * MAPEAMENTO DE SOMBRAS (Shadow Mapping com PCF)
- * ========================================================================= */
 typedef struct {
     float *profundidade;     /* Buffer de profundidade no intervalo [0.0f, 1.0f] */
     int largura;
@@ -346,37 +146,229 @@ typedef struct {
     Matriz4 vista_projeção;  /* Matriz Vista * Projeção Ortográfica da luz */
 } MapaSombras;
 
-/* --- Ciclo de Vida e Limpeza --- */
+/* --- Recorte de Frustum (Frustum Culling) --- */
+typedef struct {
+    Vetor3 normal;
+    float distância;
+} PlanoFrustum;
+
+typedef struct {
+    PlanoFrustum planos[6];  /* Esquerda, Direita, Inferior, Superior, Próximo, Distante */
+} FrustumCâmara;
+
+typedef struct {
+    Vetor3 centro;
+    float raio;
+} EsferaEnvolvente;
+
+/* =========================================================================
+ * 2. PROTÓTIPOS DE FUNÇÕES POR MÓDULO
+ * ========================================================================= */
+
+/* --- Matemática Escalar e Trigonometria --- */
+float calcular_chão(float x);
+float calcular_valor_absoluto(float valor);
+float obter_mínimo(float a, float b);
+float obter_máximo(float a, float b);
+float limitar_valor(float valor, float mínimo, float máximo);
+float interpolar_linearmente(float início, float fim, float fator);
+
+float calcular_raiz_quadrada(float valor);
+float calcular_inverso_raiz_quadrada(float valor);
+float calcular_potência_inteira(float base, int expoente);
+float calcular_log2_rápido(float x);
+
+float normalizar_ângulo_radianos(float radianos);
+float calcular_seno(float radianos);
+float calcular_cosseno(float radianos);
+void calcular_seno_cosseno(float radianos, float *seno, float *cosseno);
+float calcular_tangente(float radianos);
+float calcular_arco_seno(float x);
+float calcular_arco_cosseno(float x);
+float calcular_arco_tangente(float x);
+float calcular_arco_tangente2(float y, float x);
+
+/* --- Vetores 2D, 3D e 4D --- */
+Vetor2 criar_vetor2(float x, float y);
+Vetor2 somar_vetores2(Vetor2 a, Vetor2 b);
+Vetor2 subtrair_vetores2(Vetor2 a, Vetor2 b);
+Vetor2 multiplicar_vetor2_escalar(Vetor2 v, float escalar);
+float calcular_produto_escalar2(Vetor2 a, Vetor2 b);
+float calcular_produto_vetorial2(Vetor2 a, Vetor2 b);
+float calcular_comprimento2(Vetor2 v);
+Vetor2 normalizar_vetor2(Vetor2 v);
+Vetor2 interpolar_vetores2(Vetor2 início, Vetor2 fim, float fator);
+
+Vetor3 criar_vetor3(float x, float y, float z);
+Vetor3 somar_vetores3(Vetor3 a, Vetor3 b);
+Vetor3 subtrair_vetores3(Vetor3 a, Vetor3 b);
+Vetor3 negar_vetor3(Vetor3 v);
+Vetor3 multiplicar_vetor3_escalar(Vetor3 v, float escalar);
+Vetor3 multiplicar_vetores3_componente(Vetor3 a, Vetor3 b);
+float calcular_produto_escalar3(Vetor3 a, Vetor3 b);
+Vetor3 calcular_produto_vetorial3(Vetor3 a, Vetor3 b);
+float calcular_comprimento_quadrado3(Vetor3 v);
+float calcular_comprimento3(Vetor3 v);
+Vetor3 normalizar_vetor3(Vetor3 v);
+Vetor3 interpolar_vetores3(Vetor3 início, Vetor3 fim, float fator);
+Vetor3 refletir_vetor3(Vetor3 incidência, Vetor3 normal);
+
+Vetor4 criar_vetor4(float x, float y, float z, float w);
+Vetor4 converter_vetor3_para_vetor4(Vetor3 v, float w);
+Vetor3 converter_vetor4_para_vetor3(Vetor4 v);
+Vetor3 dividir_perspetiva_vetor4(Vetor4 v);
+Vetor4 somar_vetores4(Vetor4 a, Vetor4 b);
+Vetor4 subtrair_vetores4(Vetor4 a, Vetor4 b);
+Vetor4 multiplicar_vetor4_escalar(Vetor4 v, float escalar);
+float calcular_produto_escalar4(Vetor4 a, Vetor4 b);
+Vetor4 interpolar_vetores4(Vetor4 início, Vetor4 fim, float fator);
+
+/* --- Quaterniões e Matrizes --- */
+Quaternião criar_quaternião_identidade(void);
+Quaternião criar_quaternião_eixo_ângulo(Vetor3 eixo, float ângulo_radianos);
+Quaternião normalizar_quaternião(Quaternião q);
+Quaternião conjugar_quaternião(Quaternião q);
+Quaternião multiplicar_quaterniões(Quaternião a, Quaternião b);
+Vetor3 rodar_vetor3_com_quaternião(Vetor3 v, Quaternião q);
+Quaternião interpolar_esfericamente_quaterniões(Quaternião início, Quaternião fim, float fator);
+
+Matriz4 criar_matriz_nula(void);
+Matriz4 criar_matriz_identidade(void);
+Matriz4 transpor_matriz(Matriz4 m);
+Matriz4 multiplicar_matrizes(Matriz4 a, Matriz4 b);
+Vetor4 multiplicar_vetor_por_matriz(Vetor4 v, Matriz4 m);
+Vetor3 transformar_ponto_por_matriz(Vetor3 ponto, Matriz4 m);
+Vetor3 transformar_direção_por_matriz(Vetor3 direção, Matriz4 m);
+Matriz4 converter_quaternião_para_matriz(Quaternião q);
+
+Matriz4 criar_matriz_translação(Vetor3 deslocamento);
+Matriz4 criar_matriz_escala(Vetor3 escala);
+Matriz4 criar_matriz_rotação_x(float ângulo_radianos);
+Matriz4 criar_matriz_rotação_y(float ângulo_radianos);
+Matriz4 criar_matriz_rotação_z(float ângulo_radianos);
+Matriz4 criar_matriz_rotação_eixo(Vetor3 eixo, float ângulo_radianos);
+
+Matriz4 criar_matriz_câmara(Vetor3 posição, Vetor3 alvo, Vetor3 cima);
+Matriz4 criar_matriz_projeção_perspetiva(float campo_visão_rad, float aspeto, float plano_próximo, float plano_distante);
+Matriz4 criar_matriz_projeção_ortográfica(float esquerda, float direita, float baixo, float cima, float plano_próximo, float plano_distante);
+
+/* --- Câmara 3D --- */
+Câmara criar_câmara_livre(Vetor3 posição, float guinada, float arfagem);
+Câmara criar_câmara_orbital(Vetor3 alvo, float distância, float guinada, float arfagem);
+void sincronizar_ângulos_de_quaternião_câmara(Câmara *câmara);
+void rodar_câmara(Câmara *câmara, float delta_guinada, float delta_arfagem);
+void mover_câmara_livre(Câmara *câmara, float avanço, float lateral, float vertical, float delta_tempo);
+void aproximar_câmara_orbital(Câmara *câmara, float delta_distância);
+Matriz4 obter_matriz_vista_câmara(const Câmara *câmara);
+
+/* --- Cores e Operações por Píxel --- */
+uint32_t empacotar_cor_rgba(uint8_t r, uint8_t g, uint8_t b, uint8_t a);
+uint32_t empacotar_cor_normalizada(float r, float g, float b, float a);
+void desempacotar_cor_rgba(uint32_t cor, uint8_t *r, uint8_t *g, uint8_t *b, uint8_t *a);
+Vetor4 desempacotar_cor_normalizada(uint32_t cor);
+
+uint32_t multiplicar_cor_por_intensidade(uint32_t cor, float intensidade);
+uint32_t modular_cores_rgba(uint32_t cor_base, uint32_t cor_luz);
+uint32_t somar_cores_saturadas(uint32_t cor_a, uint32_t cor_b);
+uint32_t misturar_cores_alfa(uint32_t cor_fundo, uint32_t cor_frente);
+uint32_t interpolar_cores_rgba(uint32_t início, uint32_t fim, float fator);
+
+/* --- Tela (Framebuffer & Z-Buffer) e Primitivas 2D --- */
+Tela criar_tela(int largura, int altura);
+void destruir_tela(Tela *tela);
+bool redimensionar_tela(Tela *tela, int nova_largura, int nova_altura);
+void limpar_tela(Tela *tela, uint32_t cor_rgba);
+void limpar_profundidade(Tela *tela, float profundidade_máxima);
+void limpar_tela_e_profundidade(Tela *tela, uint32_t cor_rgba);
+void desenhar_píxel(Tela *tela, int x, int y, uint32_t cor_rgba);
+void desenhar_píxel_seguro(Tela *tela, int x, int y, uint32_t cor_rgba);
+bool desenhar_píxel_com_profundidade(Tela *tela, int x, int y, float z, uint32_t cor_rgba);
+uint32_t obter_cor_píxel(const Tela *tela, int x, int y);
+void desenhar_linha_2d(Tela *tela, int x0, int y0, int x1, int y1, uint32_t cor_rgba);
+void desenhar_retângulo_preenchido(Tela *tela, int x, int y, int largura, int altura, uint32_t cor_rgba);
+void desenhar_triângulo_contorno(Tela *tela, int x0, int y0, int x1, int y1, int x2, int y2, uint32_t cor_rgba);
+
+/* --- Texturas e Mipmapping --- */
+Textura criar_textura_vazia(int largura, int altura);
+void destruir_textura(Textura *textura);
+Textura carregar_textura_tga(const char *caminho_ficheiro);
+uint32_t amostrar_textura_vizinho_próximo(const Textura *textura, float u, float v);
+uint32_t amostrar_textura_bilinear(const Textura *textura, float u, float v);
+TexturaMipmap criar_textura_mipmap(const Textura *base);
+void destruir_textura_mipmap(TexturaMipmap *mipmap);
+uint32_t amostrar_textura_trilinear(const TexturaMipmap *mipmap, float u, float v, float nível_lod);
+
+/* --- Malhas, Espaço Tangente e Frustum Culling --- */
+Malha carregar_malha_obj(const char *caminho_ficheiro);
+void destruir_malha(Malha *malha);
+void calcular_tangentes_malha(Malha *malha);
+Matriz3 construir_matriz_tbn(Vetor3 tangente, Vetor3 normal);
+Vetor3 multiplicar_vetor3_por_matriz3(Vetor3 v, Matriz3 m);
+Vetor3 amostrar_mapa_normais(const Textura *mapa_normais, float u, float v, bool usar_bilinear);
+EsferaEnvolvente calcular_esfera_envolvente_malha(const Malha *malha);
+EsferaEnvolvente transformar_esfera_envolvente(EsferaEnvolvente local, Matriz4 matriz_modelo);
+FrustumCâmara extrair_frustum_de_matriz_row_major(Matriz4 vista_projeção);
+bool esfera_visível_no_frustum(const FrustumCâmara *frustum, EsferaEnvolvente esfera);
+
+/* --- Pipeline 3D, Shaders e Rasterização --- */
+int recortar_triângulo_frustum(const VérticeProjetado entrada[3], VérticeProjetado saída[MÁXIMO_VÉRTICES_RECORTE]);
+VérticeEcrã mapear_para_ecrã(VérticeProjetado v, int largura_tela, int altura_tela);
+bool verificar_face_traseira(Vetor3 v0, Vetor3 v1, Vetor3 v2);
+VérticeProjetado executar_shader_vértice(VérticeEntrada entrada, Matriz4 matriz_modelo, Matriz4 matriz_mvp);
+uint32_t executar_shader_fragmento_phong(uint32_t cor_base, Vetor3 normal_interpolada, Vetor3 direção_vista, LuzDirecional luz);
+void rasterizar_triângulo_plano(Tela *tela, VérticeEcrã v0, VérticeEcrã v1, VérticeEcrã v2, uint32_t cor_rgba);
+void rasterizar_triângulo_interpolado(Tela *tela, VérticeEcrã v0, VérticeEcrã v1, VérticeEcrã v2);
+void rasterizar_triângulo_texturizado(
+    Tela *tela,
+    VérticeEcrã v0,
+    VérticeEcrã v1,
+    VérticeEcrã v2,
+    const Textura *textura,
+    LuzDirecional luz,
+    bool usar_filtro_bilinear
+);
+
+/* --- Mapeamento de Sombras (Shadow Mapping com PCF) --- */
 MapaSombras criar_mapa_sombras(int largura, int altura);
 void destruir_mapa_sombras(MapaSombras *mapa);
 void limpar_mapa_sombras(MapaSombras *mapa);
-void configurar_projeção_luz_direcional(
-    MapaSombras *mapa,
-    LuzDirecional luz,
-    Vetor3 centro_cena,
-    float raio_cena
-);
+void configurar_projeção_luz_direcional(MapaSombras *mapa, LuzDirecional luz, Vetor3 centro_cena, float raio_cena);
+void rasterizar_triângulo_profundidade(MapaSombras *mapa, VérticeEcrã v0, VérticeEcrã v1, VérticeEcrã v2);
+void renderizar_malha_mapa_sombras(MapaSombras *mapa, const Malha *malha, Matriz4 matriz_modelo);
+float calcular_fator_sombra_pcf(const MapaSombras *mapa, Vetor3 posição_mundo, Vetor3 normal_mundo, LuzDirecional luz);
 
-/* --- Passagem de Profundidade (Depth Pass) --- */
-void rasterizar_triângulo_profundidade(
-    MapaSombras *mapa,
-    VérticeEcrã v0,
-    VérticeEcrã v1,
-    VérticeEcrã v2
-);
-void renderizar_malha_mapa_sombras(
-    MapaSombras *mapa,
-    const Malha *malha,
-    Matriz4 matriz_modelo
-);
 
-/* --- Amostragem e Cálculo de Sombra (PCF 3x3) --- */
-float calcular_fator_sombra_pcf(
-    const MapaSombras *mapa,
-    Vetor3 posição_mundo,
-    Vetor3 normal_mundo,
-    LuzDirecional luz
-);
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 /* =========================================================================
  * FUNÇÕES ESCALARES BÁSICAS
@@ -1998,7 +1990,7 @@ void destruir_textura_mipmap(TexturaMipmap *mipmap) {
 }
 
 uint32_t amostrar_textura_trilinear(const TexturaMipmap *mipmap, float u, float v, float nível_lod) {
-    if (!mipmap || mipmap->num_níveis == 0) return COR_BRANCO;
+    if (!mipmap || mipmap->num_níveis == 0) return COR_BRANCA;
 
     const float lod_máx = (float)(mipmap->num_níveis - 1);
     if (nível_lod <= 0.0f) {
@@ -2213,7 +2205,7 @@ static inline void desenhar_fragmento_bloco(
     if (est.z >= tela->profundidade[índice]) return;
 
     const float w_real = 1.0f / est.invw;
-    uint32_t cor_téxel = COR_BRANCO;
+    uint32_t cor_téxel = COR_BRANCA;
     if (textura && textura->píxeis) {
         cor_téxel = usar_bilinear
             ? amostrar_textura_bilinear(textura, est.u * w_real, est.v * w_real)
@@ -2641,7 +2633,7 @@ Malha carregar_malha_obj(const char *caminho_ficheiro) {
                     .posição = (p_i < idx_pos) ? posições[p_i] : (Vetor3){ 0.0f, 0.0f, 0.0f },
                     .uv      = (ivt != 0 && t_i < idx_uv) ? uvs[t_i] : (Vetor2){ 0.0f, 0.0f },
                     .normal  = (ivn != 0 && n_i < idx_norm) ? normais[n_i] : (Vetor3){ 0.0f, 1.0f, 0.0f },
-                    .cor     = COR_BRANCO
+                    .cor     = COR_BRANCA
                 };
             }
 
@@ -2739,7 +2731,7 @@ static Malha criar_cubo_procedural(void) {
                 .posição = posições[faces[f][canto]],
                 .normal  = normais[f],
                 .uv      = uvs[canto],
-                .cor     = COR_BRANCO
+                .cor     = COR_BRANCA
             };
         }
 
@@ -3144,6 +3136,121 @@ float calcular_fator_sombra_pcf(
 }
 
 /* =========================================================================
+ * ESPAÇO TANGENTE E MAPEAMENTO DE NORMAIS (NORMAL MAPPING)
+ * ========================================================================= */
+
+void calcular_tangentes_malha(Malha *malha) {
+    if (!malha || !malha->vértices || !malha->triângulos ||
+        malha->contagem_vértices == 0 || malha->contagem_triângulos == 0) {
+        return;
+    }
+
+    /* 1. Zera os acumuladores de tangentes em todos os vértices */
+    for (size_t i = 0; i < malha->contagem_vértices; ++i) {
+        malha->vértices[i].tangente = (Vetor3){ 0.0f, 0.0f, 0.0f };
+    }
+
+    /* 2. Calcula a tangente de cada triângulo e acumula nos seus 3 vértices */
+    for (size_t i = 0; i < malha->contagem_triângulos; ++i) {
+        const TriânguloÍndice tri = malha->triângulos[i];
+
+        VérticeEntrada *v0 = &malha->vértices[tri.v0];
+        VérticeEntrada *v1 = &malha->vértices[tri.v1];
+        VérticeEntrada *v2 = &malha->vértices[tri.v2];
+
+        /* Arestas no espaço do objeto */
+        const Vetor3 aresta1 = subtrair_vetores3(v1->posição, v0->posição);
+        const Vetor3 aresta2 = subtrair_vetores3(v2->posição, v0->posição);
+
+        /* Diferenças nas coordenadas de textura (UV) */
+        const Vetor2 delta_uv1 = subtrair_vetores2(v1->uv, v0->uv);
+        const Vetor2 delta_uv2 = subtrair_vetores2(v2->uv, v0->uv);
+
+        /* Determinante do sistema 2x2 de coordenadas UV */
+        const float determinante = delta_uv1.x * delta_uv2.y - delta_uv2.x * delta_uv1.y;
+
+        Vetor3 tangente_triângulo;
+        if (calcular_valor_absoluto(determinante) > ÉPSILON) {
+            const float inv_det = 1.0f / determinante;
+            tangente_triângulo = (Vetor3){
+                .x = inv_det * (delta_uv2.y * aresta1.x - delta_uv1.y * aresta2.x),
+                .y = inv_det * (delta_uv2.y * aresta1.y - delta_uv1.y * aresta2.y),
+                .z = inv_det * (delta_uv2.y * aresta1.z - delta_uv1.y * aresta2.z)
+            };
+        } else {
+            /* Fallback caso o triângulo tenha UVs degeneradas ou colineares */
+            tangente_triângulo = (Vetor3){ 1.0f, 0.0f, 0.0f };
+        }
+
+        v0->tangente = somar_vetores3(v0->tangente, tangente_triângulo);
+        v1->tangente = somar_vetores3(v1->tangente, tangente_triângulo);
+        v2->tangente = somar_vetores3(v2->tangente, tangente_triângulo);
+    }
+
+    /* 3. Ortogonalização de Gram-Schmidt e normalização por vértice */
+    for (size_t i = 0; i < malha->contagem_vértices; ++i) {
+        const Vetor3 n = normalizar_vetor3(malha->vértices[i].normal);
+        const Vetor3 t = malha->vértices[i].tangente;
+
+        /* T' = normalize(T - N * dot(N, T)) */
+        const float projeção = calcular_produto_escalar3(n, t);
+        const Vetor3 t_ortogonal = subtrair_vetores3(t, multiplicar_vetor3_escalar(n, projeção));
+
+        if (calcular_comprimento_quadrado3(t_ortogonal) > ÉPSILON) {
+            malha->vértices[i].tangente = normalizar_vetor3(t_ortogonal);
+        } else {
+            /* Gera um eixo perpendicular arbitrário se a tangente coincidir com a normal */
+            const Vetor3 eixo_ref = (calcular_valor_absoluto(n.x) < 0.9f)
+                ? (Vetor3){ 1.0f, 0.0f, 0.0f }
+                : (Vetor3){ 0.0f, 1.0f, 0.0f };
+            malha->vértices[i].tangente = normalizar_vetor3(calcular_produto_vetorial3(n, eixo_ref));
+        }
+    }
+}
+
+Matriz3 construir_matriz_tbn(Vetor3 tangente, Vetor3 normal) {
+    /* Garante ortogonalidade após interpolação baricêntrica */
+    const Vetor3 n = normalizar_vetor3(normal);
+    const float proj = calcular_produto_escalar3(n, tangente);
+    const Vetor3 t = normalizar_vetor3(subtrair_vetores3(tangente, multiplicar_vetor3_escalar(n, proj)));
+    const Vetor3 b = calcular_produto_vetorial3(n, t);
+
+    /* Matriz row-major: cada linha é um eixo da base TBN no espaço do mundo */
+    return (Matriz3){
+        .m = {
+            { t.x, t.y, t.z },
+            { b.x, b.y, b.z },
+            { n.x, n.y, n.z }
+        }
+    };
+}
+
+Vetor3 multiplicar_vetor3_por_matriz3(Vetor3 v, Matriz3 m) {
+    /* Multiplicação vetor-linha à esquerda (row-major): v * TBN */
+    return (Vetor3){
+        .x = v.x * m.m[0][0] + v.y * m.m[1][0] + v.z * m.m[2][0],
+        .y = v.x * m.m[0][1] + v.y * m.m[1][1] + v.z * m.m[2][1],
+        .z = v.x * m.m[0][2] + v.y * m.m[1][2] + v.z * m.m[2][2]
+    };
+}
+
+Vetor3 amostrar_mapa_normais(const Textura *mapa_normais, float u, float v, bool usar_bilinear) {
+    const uint32_t cor = usar_bilinear
+        ? amostrar_textura_bilinear(mapa_normais, u, v)
+        : amostrar_textura_vizinho_próximo(mapa_normais, u, v);
+
+    /* Desempacota RGB [0..255] e remapeia para [-1.0, 1.0] */
+    const float inv_127_5 = 2.0f / 255.0f;
+    const Vetor3 normal_tangente = {
+        .x = (float)((cor >> 24) & 0xFFu) * inv_127_5 - 1.0f,
+        .y = (float)((cor >> 16) & 0xFFu) * inv_127_5 - 1.0f,
+        .z = (float)((cor >> 8)  & 0xFFu) * inv_127_5 - 1.0f
+    };
+
+    return normalizar_vetor3(normal_tangente);
+}
+
+/* =========================================================================
  * PONTO DE ENTRADA E CICLO PRINCIPAL (SDL3)
  * ========================================================================= */
 
@@ -3209,7 +3316,7 @@ int main(int argc, char *argv[]) {
     /* Configuração da iluminação e estado da cena */
     LuzDirecional luz = {
         .direção              = normalizar_vetor3((Vetor3){ 0.6f, 0.8f, 0.7f }),
-        .cor_luz              = COR_BRANCO,
+        .cor_luz              = COR_BRANCA,
         .intensidade_ambiente = 0.22f,
         .força_especular      = 0.55f,
         .brilho_especular     = 32.0f
