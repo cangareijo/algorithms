@@ -92,6 +92,7 @@ bool is_panconnected(const Graph *g);
 bool is_cactus(const Graph *g);
 bool is_split_graph(const Graph *g);
 bool is_cograph(const Graph *g);
+bool is_comparability_graph(const Graph *g);
 bool isKRegular(const Graph *g, unsigned k);
 bool is_k_connected(const Graph *g, unsigned k);
 bool is_proper_coloring(const Graph *g, const unsigned *coloring);
@@ -228,6 +229,7 @@ Graph *create_block_cut_tree(const Graph *g);
 Graph *find_directed_bridges(const Graph *g);
 Graph *find_undirected_bridges(const Graph *g);
 Graph *createPower(const Graph *g, unsigned k);
+Graph *get_minimum_spanning_arborescence(const Graph *g, unsigned v);
 Graph *createVertexSubgraph(const Graph *g, const bool *set);
 Graph *createEdgeSubgraph(const Graph *g, const bool *set);
 Graph *create_induced_subgraph(const Graph *g, const bool *set);
@@ -317,6 +319,7 @@ unsigned find_sink(const Graph *g);
 unsigned calculate_graph_integrity(const Graph *g);
 unsigned calculate_cycle_rank(const Graph *g);
 unsigned count_simple_cycles(const Graph *g);
+unsigned calculate_boxicity(const Graph *g);
 unsigned countSelfLoopsAtVertex(const Graph *g, unsigned v);
 unsigned get_out_degree(const Graph *g, unsigned v);
 unsigned getInDegree(const Graph *g, unsigned v);
@@ -1544,6 +1547,58 @@ bool is_cograph(const Graph *g) {
         }
       }
     }
+  return true;
+}
+
+static bool orient_and_propagate(unsigned n, bool adj[n][n], int dir[n][n], unsigned u, unsigned v) {
+  dir[u][v] = 1;
+  dir[v][u] = -1;
+
+  // Propagate forced orientations along induced P3s:
+  // If u -> v and v - w with no edge u - w, then v -> w is forced (otherwise u -> v <- w violates transitivity).
+  for (unsigned w = 0; w < n; w++) {
+    if (w == u || w == v) continue;
+    if (adj[v][w] && !adj[u][w]) {
+      if (dir[v][w] == -1) return false;
+      if (dir[v][w] == 0 && !orient_and_propagate(n, adj, dir, v, w)) return false;
+    }
+    if (adj[u][w] && !adj[v][w]) {
+      if (dir[w][u] == -1) return false;
+      if (dir[w][u] == 0 && !orient_and_propagate(n, adj, dir, w, u)) return false;
+    }
+  }
+  return true;
+}
+
+bool is_comparability_graph(const Graph *g) {
+  if (!is_valid(g) || !isUndirected(g)) return false;
+  if (has_self_loops(g) || has_parallel_edges(g)) return false;
+  unsigned n = g->size;
+  if (n <= 2) return true;
+
+  bool adj[n][n] = {};
+  for (unsigned u = 0; u < n; u++)
+    for (Edge *e = g->edges[u]; e; e = e->next)
+      if (e->destination < n)
+        adj[u][e->destination] = true;
+
+  // dir[u][v] == 1 means u -> v, -1 means v -> u, 0 means unoriented
+  int dir[n][n] = {};
+
+  for (unsigned u = 0; u < n; u++)
+    for (unsigned v = u + 1; v < n; v++)
+      if (adj[u][v] && dir[u][v] == 0)
+        if (!orient_and_propagate(n, adj, dir, u, v))
+          return false;
+
+  // Verify the resulting orientation is strictly transitive (if u -> v and v -> w, then u -> w)
+  for (unsigned u = 0; u < n; u++)
+    for (unsigned v = 0; v < n; v++)
+      if (dir[u][v] == 1)
+        for (unsigned w = 0; w < n; w++)
+          if (dir[v][w] == 1 && dir[u][w] != 1)
+            return false;
+
   return true;
 }
 
@@ -3608,6 +3663,143 @@ static void createCactusGraphDfs(
   return power;
 }
 
+[[nodiscard]] Graph *get_minimum_spanning_arborescence(const Graph *g, unsigned root) {
+  if (!is_valid(g) || root >= g->size) return nullptr;
+  unsigned n = g->size;
+  if (n == 1) return create_graph(1);
+
+  bool *reachable = getVerticesReachableFrom(g, root);
+  if (!reachable) return nullptr;
+  for (unsigned v = 0; v < n; v++)
+    if (!reachable[v]) {
+      free(reachable);
+      return nullptr;
+    }
+  free(reachable);
+
+  // Step 1: For every vertex v != root, pick a minimum-weight incoming edge (in_u[v], v)
+  unsigned in_u[n];
+  double in_w[n];
+  for (unsigned v = 0; v < n; v++) {
+    in_u[v] = n;
+    in_w[v] = INFINITY;
+  }
+  for (unsigned u = 0; u < n; u++)
+    for (Edge *e = g->edges[u]; e; e = e->next) {
+      unsigned v = e->destination;
+      if (v != root && u != v && e->weight < in_w[v]) {
+        in_w[v] = e->weight;
+        in_u[v] = u;
+      }
+    }
+
+  // Step 2: Detect if the chosen incoming edges contain a directed cycle
+  unsigned state[n] = {}; // 0 = unvisited, 1 = visiting, 2 = visited
+  unsigned cycle_id[n];
+  for (unsigned v = 0; v < n; v++) cycle_id[v] = n;
+  unsigned cycle_count = 0;
+
+  for (unsigned start = 0; start < n; start++) {
+    if (start == root || state[start] != 0) continue;
+    unsigned curr = start;
+    while (curr != root && state[curr] == 0) {
+      state[curr] = 1;
+      curr = in_u[curr];
+    }
+    if (curr != root && state[curr] == 1) {
+      unsigned node = curr;
+      do {
+        cycle_id[node] = cycle_count;
+        node = in_u[node];
+      } while (node != curr);
+      cycle_count++;
+    }
+    curr = start;
+    while (curr != root && state[curr] == 1) {
+      state[curr] = 2;
+      curr = in_u[curr];
+    }
+  }
+
+  // Base case: No cycles found
+  if (cycle_count == 0) {
+    Graph *msa = create_graph(n);
+    if (!msa) return nullptr;
+    for (unsigned v = 0; v < n; v++)
+      if (v != root)
+        add_weighted_directed_edge(msa, in_u[v], v, in_w[v]);
+    return msa;
+  }
+
+  // Step 3: Contract each cycle into a single super-vertex
+  unsigned comp[n];
+  unsigned comp_count = 0;
+  unsigned cycle_comp[cycle_count];
+  for (unsigned c = 0; c < cycle_count; c++) cycle_comp[c] = n;
+
+  for (unsigned v = 0; v < n; v++) {
+    if (cycle_id[v] == n) {
+      comp[v] = comp_count++;
+    } else {
+      unsigned c = cycle_id[v];
+      if (cycle_comp[c] == n) cycle_comp[c] = comp_count++;
+      comp[v] = cycle_comp[c];
+    }
+  }
+
+  // Build contracted graph with adjusted edge weights w'(u, v) = w(u, v) - in_w[v]
+  Graph *contracted = create_graph(comp_count);
+  if (!contracted) return nullptr;
+
+  double best_w[comp_count][comp_count];
+  unsigned orig_u[comp_count][comp_count];
+  unsigned orig_v[comp_count][comp_count];
+  for (unsigned i = 0; i < comp_count; i++)
+    for (unsigned j = 0; j < comp_count; j++)
+      best_w[i][j] = INFINITY;
+
+  for (unsigned u = 0; u < n; u++)
+    for (Edge *e = g->edges[u]; e; e = e->next) {
+      unsigned v = e->destination;
+      unsigned cu = comp[u], cv = comp[v];
+      if (cu == cv || cv == comp[root]) continue;
+      double adjusted = e->weight - (cycle_id[v] != n ? in_w[v] : 0.0);
+      if (adjusted < best_w[cu][cv]) {
+        best_w[cu][cv] = adjusted;
+        orig_u[cu][cv] = u;
+        orig_v[cu][cv] = v;
+      }
+    }
+
+  for (unsigned cu = 0; cu < comp_count; cu++)
+    for (unsigned cv = 0; cv < comp_count; cv++)
+      if (isfinite(best_w[cu][cv]))
+        add_weighted_directed_edge(contracted, cu, cv, best_w[cu][cv]);
+
+  // Step 4: Recursively solve on the contracted graph and expand cycles
+  Graph *sub_msa = get_minimum_spanning_arborescence(contracted, comp[root]);
+  destroy_graph(contracted);
+  if (!sub_msa) return nullptr;
+
+  for (unsigned cu = 0; cu < comp_count; cu++)
+    for (Edge *e = sub_msa->edges[cu]; e; e = e->next) {
+      unsigned cv = e->destination;
+      unsigned u = orig_u[cu][cv];
+      unsigned v = orig_v[cu][cv];
+      in_u[v] = u;
+      in_w[v] = best_w[cu][cv] + (cycle_id[v] != n ? in_w[v] : 0.0);
+    }
+  destroy_graph(sub_msa);
+
+  Graph *msa = create_graph(n);
+  if (!msa) return nullptr;
+  for (unsigned v = 0; v < n; v++)
+    if (v != root)
+      add_weighted_directed_edge(msa, in_u[v], v, in_w[v]);
+
+  return msa;
+}
+
 [[nodiscard]] Graph *createVertexSubgraph(const Graph *g, const bool *set) {
   if (!is_valid(g) || !set) return nullptr;
   Graph *g2 = create_graph(g->size);
@@ -4827,6 +5019,110 @@ unsigned count_simple_cycles(const Graph *g) {
     } while (next_permutation(g->size, p));
   }
   return isUndirected(g) ? count / 2 : count;
+}
+
+[[nodiscard]] unsigned calculate_boxicity(const Graph *g) {
+  if (!is_valid(g) || !isUndirected(g)) return 0;
+  if (has_self_loops(g) || has_parallel_edges(g)) return 0;
+  unsigned n = g->size;
+  if (n <= 1) return 0;
+
+  // Boxicity 0 iff G is a complete graph (all pairs of distinct vertices are adjacent)
+  bool is_complete = true;
+  for (unsigned u = 0; u < n && is_complete; u++)
+    for (unsigned v = u + 1; v < n; v++)
+      if (!has_directed_edge(g, u, v)) {
+        is_complete = false;
+        break;
+      }
+  if (is_complete) return 0;
+
+  // Try k = 1, 2, ..., floor(n / 2) interval graphs I_1, ..., I_k whose intersection equals G
+  unsigned max_k = n / 2;
+  for (unsigned k = 1; k < max_k; k++) {
+    // Each factor I_d (0 <= d < k) is a supergraph of G (contains all edges of G)
+    // and every non-edge {u, v} of G must be absent in at least one factor I_d.
+    unsigned non_u[n * n];
+    unsigned non_v[n * n];
+    unsigned non_count = 0;
+    for (unsigned u = 0; u < n; u++)
+      for (unsigned v = u + 1; v < n; v++)
+        if (!has_directed_edge(g, u, v)) {
+          non_u[non_count] = u;
+          non_v[non_count] = v;
+          non_count++;
+        }
+
+    // Backtrack over subsets of non-edges assigned to each of the k interval graphs
+    Graph *factors[k];
+    for (unsigned d = 0; d < k; d++) {
+      factors[d] = copy_graph(g);
+      if (!factors[d]) {
+        for (unsigned prev = 0; prev < d; prev++) destroy_graph(factors[prev]);
+        return 0;
+      }
+    }
+
+    // State stack for iterative backtracking over (edge_idx, factor_idx)
+    // For each non-edge i, we decide which subset of factors[0..k-1] include edge i
+    // (at least one factor must exclude edge i so the intersection remains G).
+    unsigned mask[non_count ? non_count : 1] = {};
+    unsigned max_mask = 1;
+    for (unsigned d = 0; d < k; d++) max_mask *= 2;
+    max_mask -= 1; // Exclude all-1s mask so at least one factor omits the non-edge
+
+    unsigned idx = 0;
+    bool found = false;
+    while (true) {
+      if (idx == non_count) {
+        bool all_interval = true;
+        for (unsigned d = 0; d < k; d++)
+          if (!is_interval_graph(factors[d])) {
+            all_interval = false;
+            break;
+          }
+        if (all_interval) {
+          found = true;
+          break;
+        }
+        idx--;
+        // Undo mask[idx]
+        unsigned m = mask[idx];
+        for (unsigned d = 0; d < k; d++) {
+          if (m % 2 == 1) delete_first_undirected_edge(factors[d], non_u[idx], non_v[idx]);
+          m /= 2;
+        }
+        mask[idx]++;
+      }
+
+      while (idx < non_count && mask[idx] >= max_mask) {
+        mask[idx] = 0;
+        if (idx == 0) break;
+        idx--;
+        unsigned m = mask[idx];
+        for (unsigned d = 0; d < k; d++) {
+          if (m % 2 == 1) delete_first_undirected_edge(factors[d], non_u[idx], non_v[idx]);
+          m /= 2;
+        }
+        mask[idx]++;
+      }
+
+      if (idx == 0 && mask[0] >= max_mask) break;
+
+      // Apply current mask[idx]
+      unsigned m = mask[idx];
+      for (unsigned d = 0; d < k; d++) {
+        if (m % 2 == 1) add_undirected_edge(factors[d], non_u[idx], non_v[idx]);
+        m /= 2;
+      }
+      idx++;
+    }
+
+    for (unsigned d = 0; d < k; d++) destroy_graph(factors[d]);
+    if (found) return k;
+  }
+
+  return max_k;
 }
 
 unsigned countSelfLoopsAtVertex(const Graph *g, unsigned v) {
