@@ -19,7 +19,7 @@ bool is_valid_permutation(unsigned n, const unsigned *p);
 bool equal_unsigned_arrays(unsigned n, const unsigned *a, const unsigned *b);
 bool uf_union(unsigned parent[], unsigned i, unsigned j);
 bool **allocateFalseMatrix(unsigned m, unsigned n);
-unsigned count_subset_elements(unsigned n, const bool *set);
+unsigned count_subset_elements(unsigned n, const bool set[n]);
 unsigned unsignedMinimum(unsigned a, unsigned b);
 unsigned unsignedMaximum(unsigned a, unsigned b);
 unsigned uf_find(unsigned parent[], unsigned i);
@@ -572,7 +572,7 @@ bool uf_union(unsigned parent[], unsigned i, unsigned j) {
   return matrix;
 }
 
-unsigned count_subset_elements(unsigned n, const bool *set) {
+unsigned count_subset_elements(unsigned n, const bool set[n]) {
   if (n == 0 || !set) return 0;
   unsigned size = 0;
   for (unsigned i = 0; i < n; i++)
