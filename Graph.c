@@ -204,7 +204,7 @@ Graph *createComplete(unsigned n);
 Graph *create_hypercube(unsigned n);
 Graph *create_grid_graph(unsigned rows, unsigned cols);
 Graph *create_complete_bipartite(unsigned m, unsigned n);
-Graph *createRandom(unsigned n, double p, bool directed, bool weighted);
+Graph *create_random(unsigned n, double p, bool directed, bool weighted);
 Graph *copy_graph(const Graph *g);
 Graph *createTranspose(const Graph *g);
 Graph *createUnweighted(const Graph *g);
@@ -3009,7 +3009,7 @@ static void graph_to_canonical_string_recursive(const Graph *g, unsigned *permut
   return g;
 }
 
-[[nodiscard]] Graph *createRandom(unsigned n, double p, bool directed, bool weighted) {
+[[nodiscard]] Graph *create_random(unsigned n, double p, bool directed, bool weighted) {
   if (p < 0 || p > 1) return nullptr;
   Graph *g = create_graph(n);
   for (unsigned u = 0; u < n; u++)
