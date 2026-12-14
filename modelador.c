@@ -1,3 +1,5 @@
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_main.h>
 #include <stdckdint.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -1238,3 +1240,372 @@ void renderizar_cena(Modelador *modelador) {
         }
     }
 }
+
+/* ============================================================================
+ * SECÇÃO 5: CÂMARA, INTERAÇÃO E CICLO PRINCIPAL (SDL3)
+ * ============================================================================ */
+
+void câmara_atualizar_órbita(Câmara *câmara, Estado_Rato rato) {
+    const float sensibilidade_órbita = 0.007f;
+    const float sensibilidade_zoom = 0.5f;
+
+    /* 1. Rodar em torno do alvo ao arrastar com o botão do meio do rato */
+    if (rato.botão_meio) {
+        câmara->guinada_rad -= (float)rato.delta_x * sensibilidade_órbita;
+        câmara->arfagem_rad += (float)rato.delta_y * sensibilidade_órbita;
+
+        /* Limitar a arfagem a ~89 graus (1.55 rad) para evitar inversão no topo/base (gimbal lock) */
+        const float limite_arfagem = (float)MEIO_PI - 0.02f;
+        câmara->arfagem_rad = matemática_limitar(câmara->arfagem_rad, -limite_arfagem, limite_arfagem);
+    }
+
+    /* 2. Aproximar ou afastar com a roda do rato */
+    if (rato.roda != 0.0f) {
+        câmara->distância_órbita -= rato.roda * sensibilidade_zoom;
+        câmara->distância_órbita = matemática_limitar(câmara->distância_órbita, 0.5f, 100.0f);
+    }
+
+    /* 3. Converter coordenadas esféricas (distância, guinada, arfagem) para cartesianas */
+    float cos_arfagem = matemática_cosseno(câmara->arfagem_rad);
+    float sin_arfagem = matemática_seno(câmara->arfagem_rad);
+    float cos_guinada = matemática_cosseno(câmara->guinada_rad);
+    float sin_guinada = matemática_seno(câmara->guinada_rad);
+
+    Vetor3 deslocamento = {
+        .x = câmara->distância_órbita * cos_arfagem * sin_guinada,
+        .y = câmara->distância_órbita * sin_arfagem,
+        .z = câmara->distância_órbita * cos_arfagem * cos_guinada
+    };
+
+    câmara->posição = vetor3_somar(câmara->alvo, deslocamento);
+}
+
+void modelador_processar_interação(Modelador *modelador) {
+    static bool botão_esquerdo_anterior = false;
+    bool clique_novo = modelador->rato.botão_esquerdo && !botão_esquerdo_anterior;
+    botão_esquerdo_anterior = modelador->rato.botão_esquerdo;
+
+    /* 1. Atualizar a órbita e o zoom da câmara */
+    câmara_atualizar_órbita(&modelador->câmara, modelador->rato);
+
+    /* 2. Processar seleção por Ray Picking ao clicar com o botão esquerdo */
+    if (!clique_novo) {
+        return;
+    }
+
+    Raio raio = câmara_gerar_raio(
+        &modelador->câmara,
+        (float)modelador->rato.x,
+        (float)modelador->rato.y,
+        modelador->tela.largura,
+        modelador->tela.altura
+    );
+
+    Malha *malha = &modelador->malha_ativa;
+
+    if (modelador->modo == MODO_VÉRTICE) {
+        size_t mais_próximo = SIZE_MAX;
+        float menor_distância = 1e30f;
+        const float raio_seleção_vértice = 0.12f;
+
+        for (size_t i = 0; i < malha->contagem_vértices; ++i) {
+            float dist = 0.0f;
+            if (raio_interseta_esfera(raio, malha->vértices[i].posição, raio_seleção_vértice, &dist)) {
+                if (dist < menor_distância) {
+                    menor_distância = dist;
+                    mais_próximo = i;
+                }
+            }
+        }
+
+        if (mais_próximo != SIZE_MAX) {
+            malha->vértices[mais_próximo].selecionado = !malha->vértices[mais_próximo].selecionado;
+        }
+    } else if (modelador->modo == MODO_FACE) {
+        size_t mais_próximo = SIZE_MAX;
+        float menor_distância = 1e30f;
+
+        for (size_t i = 0; i < malha->contagem_triângulos; ++i) {
+            Triângulo *tri = &malha->triângulos[i];
+            Vetor3 v0 = malha->vértices[tri->índices[0]].posição;
+            Vetor3 v1 = malha->vértices[tri->índices[1]].posição;
+            Vetor3 v2 = malha->vértices[tri->índices[2]].posição;
+
+            float dist = 0.0f;
+            if (raio_interseta_triângulo(raio, v0, v1, v2, &dist)) {
+                if (dist < menor_distância) {
+                    menor_distância = dist;
+                    mais_próximo = i;
+                }
+            }
+        }
+
+        if (mais_próximo != SIZE_MAX) {
+            malha->triângulos[mais_próximo].selecionado = !malha->triângulos[mais_próximo].selecionado;
+        }
+    }
+}
+
+static void malha_limpar_seleção(Malha *malha) {
+    for (size_t i = 0; i < malha->contagem_vértices; ++i) {
+        malha->vértices[i].selecionado = false;
+    }
+    for (size_t i = 0; i < malha->contagem_triângulos; ++i) {
+        malha->triângulos[i].selecionado = false;
+    }
+}
+
+int main(int argc, char *argv[]) {
+    (void)argc;
+    (void)argv;
+
+    constexpr uint32_t largura_inicial = 1024;
+    constexpr uint32_t altura_inicial = 768;
+
+    if (!SDL_Init(SDL_INIT_VIDEO)) {
+        SDL_Log("Erro ao inicializar SDL3: %s", SDL_GetError());
+        return 1;
+    }
+
+    SDL_Window *janela = SDL_CreateWindow(
+        "Modelador 3D Minimalista (C23)",
+        (int)largura_inicial,
+        (int)altura_inicial,
+        SDL_WINDOW_RESIZABLE
+    );
+    if (!janela) {
+        SDL_Log("Erro ao criar janela: %s", SDL_GetError());
+        SDL_Quit();
+        return 1;
+    }
+
+    SDL_Renderer *renderizador_sdl = SDL_CreateRenderer(janela, nullptr);
+    if (!renderizador_sdl) {
+        SDL_Log("Erro ao criar renderizador SDL: %s", SDL_GetError());
+        SDL_DestroyWindow(janela);
+        SDL_Quit();
+        return 1;
+    }
+
+    SDL_Texture *textura_ecrã = SDL_CreateTexture(
+        renderizador_sdl,
+        SDL_PIXELFORMAT_RGBA32,
+        SDL_TEXTUREACCESS_STREAMING,
+        (int)largura_inicial,
+        (int)altura_inicial
+    );
+    if (!textura_ecrã) {
+        SDL_Log("Erro ao criar textura RGBA32: %s", SDL_GetError());
+        SDL_DestroyRenderer(renderizador_sdl);
+        SDL_DestroyWindow(janela);
+        SDL_Quit();
+        return 1;
+    }
+
+    /* Inicializar o estado do Modelador 3D */
+    Modelador modelador = {
+        .câmara = {
+            .posição = { 0.0f, 0.0f, 5.0f },
+            .alvo = { 0.0f, 0.0f, 0.0f },
+            .cima = { 0.0f, 1.0f, 0.0f },
+            .fov_radianos = 1.04719755f, /* ~60 graus */
+            .plano_próximo = 0.1f,
+            .plano_distante = 100.0f,
+            .distância_órbita = 4.5f,
+            .guinada_rad = 0.65f,
+            .arfagem_rad = 0.45f
+        },
+        .modo = MODO_FACE,
+        .ferramenta = FERRAMENTA_SELECIONAR,
+        .em_execução = true
+    };
+
+    if (!tela_inicializar(&modelador.tela, largura_inicial, altura_inicial)) {
+        SDL_DestroyTexture(textura_ecrã);
+        SDL_DestroyRenderer(renderizador_sdl);
+        SDL_DestroyWindow(janela);
+        SDL_Quit();
+        return 1;
+    }
+
+    malha_inicializar(&modelador.malha_ativa);
+    malha_criar_cubo(&modelador.malha_ativa, 1.5f);
+    câmara_atualizar_órbita(&modelador.câmara, modelador.rato);
+
+    /* Ciclo Principal */
+    while (modelador.em_execução) {
+        /* Reiniciar deltas relativos do rato a cada fotograma */
+        modelador.rato.delta_x = 0;
+        modelador.rato.delta_y = 0;
+        modelador.rato.roda = 0.0f;
+
+        SDL_Event evento;
+        while (SDL_PollEvent(&evento)) {
+            switch (evento.type) {
+                case SDL_EVENT_QUIT:
+                    modelador.em_execução = false;
+                    break;
+
+                case SDL_EVENT_WINDOW_RESIZED: {
+                    uint32_t nova_largura = (uint32_t)evento.window.data1;
+                    uint32_t nova_altura = (uint32_t)evento.window.data2;
+
+                    if (nova_largura > 0 && nova_altura > 0) {
+                        tela_libertar(&modelador.tela);
+                        if (!tela_inicializar(&modelador.tela, nova_largura, nova_altura)) {
+                            modelador.em_execução = false;
+                            break;
+                        }
+
+                        SDL_DestroyTexture(textura_ecrã);
+                        textura_ecrã = SDL_CreateTexture(
+                            renderizador_sdl,
+                            SDL_PIXELFORMAT_RGBA32,
+                            SDL_TEXTUREACCESS_STREAMING,
+                            (int)nova_largura,
+                            (int)nova_altura
+                        );
+                    }
+                    break;
+                }
+
+                case SDL_EVENT_MOUSE_MOTION:
+                    modelador.rato.x = (int32_t)evento.motion.x;
+                    modelador.rato.y = (int32_t)evento.motion.y;
+                    modelador.rato.delta_x += (int32_t)evento.motion.xrel;
+                    modelador.rato.delta_y += (int32_t)evento.motion.yrel;
+                    break;
+
+                case SDL_EVENT_MOUSE_BUTTON_DOWN:
+                    if (evento.button.button == SDL_BUTTON_LEFT)   modelador.rato.botão_esquerdo = true;
+                    if (evento.button.button == SDL_BUTTON_RIGHT)  modelador.rato.botão_direito = true;
+                    if (evento.button.button == SDL_BUTTON_MIDDLE) modelador.rato.botão_meio = true;
+                    break;
+
+                case SDL_EVENT_MOUSE_BUTTON_UP:
+                    if (evento.button.button == SDL_BUTTON_LEFT)   modelador.rato.botão_esquerdo = false;
+                    if (evento.button.button == SDL_BUTTON_RIGHT)  modelador.rato.botão_direito = false;
+                    if (evento.button.button == SDL_BUTTON_MIDDLE) modelador.rato.botão_meio = false;
+                    break;
+
+                case SDL_EVENT_MOUSE_WHEEL:
+                    modelador.rato.roda += evento.wheel.y;
+                    break;
+
+                case SDL_EVENT_KEY_DOWN: {
+                    const float passo_movimento = 0.2f;
+                    switch (evento.key.key) {
+                        case SDLK_ESCAPE:
+                            modelador.em_execução = false;
+                            break;
+                        case SDLK_1:
+                            modelador.modo = MODO_FACE;
+                            break;
+                        case SDLK_2:
+                            modelador.modo = MODO_VÉRTICE;
+                            break;
+                        case SDLK_A:
+                            malha_limpar_seleção(&modelador.malha_ativa);
+                            break;
+                        case SDLK_E:
+                            if (modelador.modo == MODO_FACE) {
+                                malha_extrudir_faces_selecionadas(&modelador.malha_ativa, 0.5f);
+                            }
+                            break;
+                        case SDLK_R:
+                            malha_criar_cubo(&modelador.malha_ativa, 1.5f);
+                            break;
+                        case SDLK_S:
+                            if (malha_exportar_obj(&modelador.malha_ativa, "modelo_exportado.obj")) {
+                                SDL_Log("Malha exportada com sucesso para modelo_exportado.obj");
+                            }
+                            break;
+                        case SDLK_LEFT:
+                            malha_mover_seleção(&modelador.malha_ativa, (Vetor3){ -passo_movimento, 0.0f, 0.0f });
+                            break;
+                        case SDLK_RIGHT:
+                            malha_mover_seleção(&modelador.malha_ativa, (Vetor3){  passo_movimento, 0.0f, 0.0f });
+                            break;
+                        case SDLK_UP:
+                            malha_mover_seleção(&modelador.malha_ativa, (Vetor3){ 0.0f, 0.0f, -passo_movimento });
+                            break;
+                        case SDLK_DOWN:
+                            malha_mover_seleção(&modelador.malha_ativa, (Vetor3){ 0.0f, 0.0f,  passo_movimento });
+                            break;
+                        case SDLK_PAGEUP:
+                            malha_mover_seleção(&modelador.malha_ativa, (Vetor3){ 0.0f,  passo_movimento, 0.0f });
+                            break;
+                        case SDLK_PAGEDOWN:
+                            malha_mover_seleção(&modelador.malha_ativa, (Vetor3){ 0.0f, -passo_movimento, 0.0f });
+                            break;
+                        default:
+                            break;
+                    }
+                    break;
+                }
+
+                default:
+                    break;
+            }
+        }
+
+        /* Atualizar lógica e desenhar no buffer de software */
+        modelador_processar_interação(&modelador);
+        renderizar_cena(&modelador);
+
+        /* Enviar o buffer RGBA para a GPU/ecrã via SDL3 */
+        if (textura_ecrã && modelador.tela.píxeis) {
+            int pitch = (int)(modelador.tela.largura * sizeof(uint32_t));
+            SDL_UpdateTexture(textura_ecrã, nullptr, modelador.tela.píxeis, pitch);
+            SDL_RenderClear(renderizador_sdl);
+            SDL_RenderTexture(renderizador_sdl, textura_ecrã, nullptr, nullptr);
+            SDL_RenderPresent(renderizador_sdl);
+        }
+    }
+
+    /* Libertar toda a memória antes de sair (zero leaks no AddressSanitizer) */
+    malha_libertar(&modelador.malha_ativa);
+    tela_libertar(&modelador.tela);
+
+    if (textura_ecrã) {
+        SDL_DestroyTexture(textura_ecrã);
+    }
+    SDL_DestroyRenderer(renderizador_sdl);
+    SDL_DestroyWindow(janela);
+    SDL_Quit();
+
+    return 0;
+}
+
+/*
+
+Instruções
+
+1. Navegar à volta do objeto (Câmara)
+
+• Rodar a vista: Mantém premido o botão do meio do rato (a roda) e arrasta para rodar a câmara à volta do cubo.
+• Aproximar / Afastar: Roda a roda do rato para cima ou para baixo.
+
+2. Selecionar partes do modelo
+
+O programa arranca no Modo Face (podes alternar a qualquer momento):
+• Tecla 1 — Modo Face: Clica com o botão esquerdo do rato num dos triângulos do cubo. Ele fica cor de laranja. Como cada lado quadrado do cubo é formado por dois triângulos, clica nos dois para selecionar o lado inteiro.
+• Tecla 2 — Modo Vértice: Aparecem pequenos quadrados azuis nos cantos do cubo. Clica com o botão esquerdo num canto para o selecionar (fica laranja).
+• Tecla A: Limpa toda a seleção (tudo volta a cinzento/azul).
+
+3. Alterar a forma (Modelar)
+
+Depois de teres faces ou vértices selecionados a laranja:
+• Extrudir (E): Estando no Modo Face (1), prime E. A face selecionada projeta-se para fora, criando um novo bloco ligado ao cubo (como puxar uma gaveta ou criar um braço). Podes clicar numa das novas faces criadas e premir E novamente para continuar a construir.
+• Mover (Setas, PageUp, PageDown):
+    • Seta Esquerda / Direita: Move a seleção no eixo X.
+    • Seta Cima / Baixo: Move a seleção no eixo Z (para a frente/trás).
+    • PageUp / PageDown: Move a seleção no eixo Y (para cima/baixo).
+
+4. Guardar ou Recomeçar
+
+• Tecla S: Guarda o teu modelo na mesma pasta do programa com o nome modelo_exportado.obj (podes abrir este ficheiro diretamente no Blender ou num visualizador 3D).
+• Tecla R: Apaga as alterações e volta ao cubo inicial.
+• Tecla Esc: Fecha o programa de forma limpa.
+
+*/
