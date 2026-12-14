@@ -137,7 +137,7 @@ bool is_perfect_matching(const Graph *g, const unsigned *matching);
 bool is_automorphism(const Graph *g, const unsigned *mapping);
 bool is_self_complement(const Graph *g, const unsigned *mapping);
 bool isWalk(const Graph *g, const unsigned *sequence, unsigned length);
-bool isPath(const Graph *g, const unsigned *sequence, unsigned length);
+bool is_path(const Graph *g, const unsigned *sequence, unsigned length);
 bool isHamiltonianPath(const Graph *g, const unsigned *sequence, unsigned length);
 bool isDirectedTrail(const Graph *g, const unsigned *sequence, unsigned length);
 bool isUndirectedTrail(const Graph *g, const unsigned *sequence, unsigned length);
@@ -168,7 +168,7 @@ bool *get_sinks(const Graph *g);
 bool *find_minimum_vertex_cover(const Graph *g);
 bool *findApproximatedMinimumVertexCover(const Graph *g);
 bool *getSelfLoops(const Graph *g);
-bool *findMaximalIndependentSet(const Graph *g);
+bool *find_maximal_independent_set(const Graph *g);
 bool *find_maximum_independent_set(const Graph *g);
 bool *find_feedback_vertex_set(const Graph *g);
 bool *findVertexCut(const Graph *g);
@@ -287,7 +287,7 @@ unsigned count_sinks(const Graph *g);
 unsigned countSourceLeaves(const Graph *g);
 unsigned countSinkLeaves(const Graph *g);
 unsigned countUndirectedLeaves(const Graph *g);
-unsigned countParallelEdges(const Graph *g);
+unsigned count_parallel_edges(const Graph *g);
 unsigned count_isolated_vertices(const Graph *g);
 unsigned count_weakly_connected_components(const Graph *g);
 unsigned countStronglyConnectedComponents(const Graph *g);
@@ -1025,7 +1025,7 @@ bool isUndirected(const Graph *g) {
 }
 
 bool has_parallel_edges(const Graph *g) {
-  return countParallelEdges(g) > 0;
+  return count_parallel_edges(g) > 0;
 }
 
 bool is_directed_forest(const Graph *g) {
@@ -1160,19 +1160,19 @@ bool has_isolated_vertices(const Graph *g) {
 
 bool is_tournament(const Graph *g) {
   if (!is_valid(g)) return false;
-  unsigned *m = calloc(g->size * g->size, sizeof(unsigned *));
-  if (!m) return false;
-  for (unsigned v = 0; v < g->size; v++)
-    for (Edge *e = g->edges[v]; e; e = e->next)
-      m[v * g->size + e->destination] += 1;
-  bool b = true;
-  for (unsigned v = 0; v < g->size && b; v++)
-    b = b && m[v * g->size + v] == 0;
-  for (unsigned u = 0; u < g->size && b; u++)
-    for (unsigned v = u + 1; v < g->size && b; v++)
-      b = b && m[u * g->size + v] + m[v * g->size + u] == 1;
-  free(m);
-  return b;
+  if (g->size == 0) return true;
+  unsigned adj[g->size][g->size] = {};
+  for (unsigned u = 0; u < g->size; u++)
+    for (Edge *e = g->edges[u]; e; e = e->next)
+      adj[u][e->destination]++;
+  for (unsigned u = 0; u < g->size; u++) {
+    if (adj[u][u] != 0)
+      return false;
+    for (unsigned v = u + 1; v < g->size; v++)
+      if (adj[u][v] + adj[v][u] != 1)
+        return false;
+  }
+  return true;
 }
 
 bool hasNegativeWeights(const Graph *g) {
@@ -1994,19 +1994,19 @@ bool isWalk(const Graph *g, const unsigned *sequence, unsigned length) {
   return b;
 }
 
-bool isPath(const Graph *g, const unsigned *sequence, unsigned length) {
-  bool b = (sequence || length == 0) && isWalk(g, sequence, length);
-  bool *visited = calloc(g->size, sizeof(bool));
-  for (unsigned i = 0; i < length && b; i++) {
-    b = b && !visited[sequence[i]];
+bool is_path(const Graph *g, const unsigned *sequence, unsigned length) {
+  if (!is_valid(g) || (length > 0 && !sequence) || !isWalk(g, sequence, length)) return false;
+  if (length == 0) return true;
+  bool visited[g->size] = {};
+  for (unsigned i = 0; i < length; i++) {
+    if (sequence[i] >= g->size || visited[sequence[i]]) return false;
     visited[sequence[i]] = true;
   }
-  free(visited);
-  return b;
+  return true;
 }
 
 bool isHamiltonianPath(const Graph *g, const unsigned *sequence, unsigned length) {
-  return g && length == g->size && isPath(g, sequence, length);
+  return g && length == g->size && is_path(g, sequence, length);
 }
 
 bool isDirectedTrail(const Graph *g, const unsigned *sequence, unsigned length) {
@@ -2382,45 +2382,20 @@ bool is_isomorphism(const Graph *g1, const Graph *g2, const unsigned *mapping) {
   return loops;
 }
 
-[[nodiscard]] bool *findMaximalIndependentSet(const Graph *g) {
-  if (!g || !g->edges) return nullptr;
-  unsigned *degrees = malloc(g->size * sizeof(unsigned));
-  bool *removed = getSelfLoops(g);
+[[nodiscard]] bool *find_maximal_independent_set(const Graph *g) {
+  if (!is_valid(g)) return nullptr;
   bool *independent = calloc(g->size, sizeof(bool));
-  if (!degrees || !removed || !independent) {
-    free(degrees); free(removed); free(independent);
-    return nullptr;
+  if (!independent) return nullptr;
+  for (unsigned v = 0; v < g->size; v++) {
+    bool blocked = false;
+    for (Edge *e = g->edges[v]; e; e = e->next)
+      if (e->destination == v || independent[e->destination])
+        blocked = true;
+    for (unsigned u = 0; u < g->size; u++)
+      if (independent[u] && has_directed_edge(g, u, v))
+        blocked = true;
+    independent[v] = !blocked;
   }
-  while (true) {
-    for (unsigned v = 0; v < g->size; v++)
-      degrees[v] = 0;
-    for (unsigned v = 0; v < g->size; v++)
-      if (!removed[v])
-        for (Edge *e = g->edges[v]; e; e = e->next)
-          if (e->destination < g->size && !removed[e->destination]) {
-            degrees[v]++;
-            degrees[e->destination]++;
-          }
-    unsigned minimumDegree = UINT_MAX;
-    unsigned minimumVertex = UINT_MAX;
-    for (unsigned v = 0; v < g->size; v++)
-      if (!removed[v] && degrees[v] < minimumDegree) {
-        minimumDegree = degrees[v];
-        minimumVertex = v;
-      }
-    if (minimumVertex == UINT_MAX) break;
-    independent[minimumVertex] = true;
-    removed[minimumVertex] = true;
-    for (Edge *e = g->edges[minimumVertex]; e; e = e->next)
-      if (e->destination < g->size)
-        removed[e->destination] = true;
-    for (unsigned v = 0; v < g->size; v++)
-      for (Edge *e = g->edges[v]; e; e = e->next)
-        if (e->destination == minimumVertex)
-          removed[v] = true;
-  }
-  free(degrees);
-  free(removed);
   return independent;
 }
 
@@ -4512,21 +4487,17 @@ unsigned countUndirectedLeaves(const Graph *g) {
   return n;
 }
 
-unsigned countParallelEdges(const Graph *g) {
-  if (!is_valid(g)) return 0;
-  bool *seen = calloc(g->size, sizeof(bool));
-  if (!seen) return 0;
+unsigned count_parallel_edges(const Graph *g) {
+  if (!is_valid(g) || g->size == 0) return 0;
   unsigned count = 0;
   for (unsigned v = 0; v < g->size; v++) {
+    bool seen[g->size] = {};
     for (Edge *e = g->edges[v]; e; e = e->next)
       if (seen[e->destination])
         count++;
       else
         seen[e->destination] = true;
-    for (Edge *e = g->edges[v]; e; e = e->next)
-      seen[e->destination] = false;
   }
-  free(seen);
   return count;
 }
 
