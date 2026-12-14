@@ -1589,14 +1589,18 @@ Instruções
 2. Selecionar partes do modelo
 
 O programa arranca no Modo Face (podes alternar a qualquer momento):
-• Tecla 1 — Modo Face: Clica com o botão esquerdo do rato num dos triângulos do cubo. Ele fica cor de laranja. Como cada lado quadrado do cubo é formado por dois triângulos, clica nos dois para selecionar o lado inteiro.
-• Tecla 2 — Modo Vértice: Aparecem pequenos quadrados azuis nos cantos do cubo. Clica com o botão esquerdo num canto para o selecionar (fica laranja).
+• Tecla 1 — Modo Face: Clica com o botão esquerdo do rato num dos triângulos do cubo. Ele fica cor de laranja. Como cada
+  lado quadrado do cubo é formado por dois triângulos, clica nos dois para selecionar o lado inteiro.
+• Tecla 2 — Modo Vértice: Aparecem pequenos quadrados azuis nos cantos do cubo. Clica com o botão esquerdo num canto
+  para o selecionar (fica laranja).
 • Tecla A: Limpa toda a seleção (tudo volta a cinzento/azul).
 
 3. Alterar a forma (Modelar)
 
 Depois de teres faces ou vértices selecionados a laranja:
-• Extrudir (E): Estando no Modo Face (1), prime E. A face selecionada projeta-se para fora, criando um novo bloco ligado ao cubo (como puxar uma gaveta ou criar um braço). Podes clicar numa das novas faces criadas e premir E novamente para continuar a construir.
+• Extrudir (E): Estando no Modo Face (1), prime E. A face selecionada projeta-se para fora, criando um novo bloco ligado
+  ao cubo (como puxar uma gaveta ou criar um braço). Podes clicar numa das novas faces criadas e premir E novamente
+  para continuar a construir.
 • Mover (Setas, PageUp, PageDown):
     • Seta Esquerda / Direita: Move a seleção no eixo X.
     • Seta Cima / Baixo: Move a seleção no eixo Z (para a frente/trás).
@@ -1604,7 +1608,8 @@ Depois de teres faces ou vértices selecionados a laranja:
 
 4. Guardar ou Recomeçar
 
-• Tecla S: Guarda o teu modelo na mesma pasta do programa com o nome modelo_exportado.obj (podes abrir este ficheiro diretamente no Blender ou num visualizador 3D).
+• Tecla S: Guarda o teu modelo na mesma pasta do programa com o nome modelo_exportado.obj (podes abrir este ficheiro
+  diretamente no Blender ou num visualizador 3D).
 • Tecla R: Apaga as alterações e volta ao cubo inicial.
 • Tecla Esc: Fecha o programa de forma limpa.
 
