@@ -3322,9 +3322,14 @@ int main(int argc, char *argv[]) {
         .brilho_especular     = 32.0f
     };
 
-    float ângulo_y = 0.0f;
-    float ângulo_x = 0.35f;
-    float distância_câmara = 2.8f;
+    Câmara câmara = criar_câmara_orbital(
+        (Vetor3){ 0.0f, 0.0f, 0.0f }, /* Alvo na origem */
+        2.8f,                         /* Distância inicial */
+        0.0f,                         /* Guinada (Yaw) */
+        -0.35f                        /* Arfagem (Pitch) ligeiramente de cima */
+    );
+
+    bool a_arrastar_rato = false;
     bool rotação_automática = true;
     bool modo_arame = false;
     bool filtro_bilinear = true;
@@ -3350,10 +3355,28 @@ int main(int argc, char *argv[]) {
                     case SDLK_SPACE:  rotação_automática = !rotação_automática; break;
                     case SDLK_W:      modo_arame = !modo_arame; break;
                     case SDLK_B:      filtro_bilinear = !filtro_bilinear; break;
+                    case SDLK_R:      /* Repõe a vista orbital inicial */
+                        câmara = criar_câmara_orbital((Vetor3){ 0.0f, 0.0f, 0.0f }, 2.8f, 0.0f, -0.35f);
+                        break;
                     default: break;
                 }
+            } else if (evento.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+                if (evento.button.button == SDL_BUTTON_LEFT) {
+                    a_arrastar_rato = true;
+                    rotação_automática = false; /* Pausa a órbita automática ao agarrar com o rato */
+                }
+            } else if (evento.type == SDL_EVENT_MOUSE_BUTTON_UP) {
+                if (evento.button.button == SDL_BUTTON_LEFT) {
+                    a_arrastar_rato = false;
+                }
+            } else if (evento.type == SDL_EVENT_MOUSE_MOTION) {
+                if (a_arrastar_rato || (evento.motion.state & SDL_BUTTON_LMASK)) {
+                    const float delta_guinada = -evento.motion.xrel * câmara.sensibilidade_rotação;
+                    const float delta_arfagem = -evento.motion.yrel * câmara.sensibilidade_rotação;
+                    rodar_câmara(&câmara, delta_guinada, delta_arfagem);
+                }
             } else if (evento.type == SDL_EVENT_MOUSE_WHEEL) {
-                distância_câmara = limitar_valor(distância_câmara - evento.wheel.y * 0.3f, 1.2f, 15.0f);
+                aproximar_câmara_orbital(&câmara, -evento.wheel.y * 0.35f);
             } else if (evento.type == SDL_EVENT_WINDOW_RESIZED) {
                 largura = evento.window.data1;
                 altura = evento.window.data2;
@@ -3370,31 +3393,24 @@ int main(int argc, char *argv[]) {
             }
         }
 
-        /* Controlo manual por teclado */
+        /* Controlo orbital contínuo por teclado */
         const bool *teclas = SDL_GetKeyboardState(nullptr);
         const float vel_rotação = 1.8f * delta_tempo;
-        if (teclas[SDL_SCANCODE_LEFT])  ângulo_y -= vel_rotação;
-        if (teclas[SDL_SCANCODE_RIGHT]) ângulo_y += vel_rotação;
-        if (teclas[SDL_SCANCODE_UP])    ângulo_x -= vel_rotação;
-        if (teclas[SDL_SCANCODE_DOWN])  ângulo_x += vel_rotação;
+        if (teclas[SDL_SCANCODE_LEFT])  rodar_câmara(&câmara,  vel_rotação, 0.0f);
+        if (teclas[SDL_SCANCODE_RIGHT]) rodar_câmara(&câmara, -vel_rotação, 0.0f);
+        if (teclas[SDL_SCANCODE_UP])    rodar_câmara(&câmara, 0.0f, -vel_rotação);
+        if (teclas[SDL_SCANCODE_DOWN])  rodar_câmara(&câmara, 0.0f,  vel_rotação);
 
-        if (rotação_automática) {
-            ângulo_y += 0.85f * delta_tempo;
+        if (rotação_automática && !a_arrastar_rato) {
+            rodar_câmara(&câmara, 0.85f * delta_tempo, 0.0f);
         }
 
         /* 1. Limpar Framebuffer e Z-Buffer */
         limpar_tela_e_profundidade(&tela, empacotar_cor_rgba(24, 28, 36, 255));
 
-        /* 2. Construir Matrizes Row-Major (Modelo -> Câmara -> Projeção) */
-        const Matriz4 rot_x = criar_matriz_rotação_x(ângulo_x);
-        const Matriz4 rot_y = criar_matriz_rotação_y(ângulo_y);
-        const Matriz4 matriz_modelo = multiplicar_matrizes(rot_x, rot_y);
-
-        const Matriz4 matriz_câmara = criar_matriz_câmara(
-            (Vetor3){ 0.0f, 0.0f, distância_câmara },
-            (Vetor3){ 0.0f, 0.0f, 0.0f },
-            (Vetor3){ 0.0f, 1.0f, 0.0f }
-        );
+        /* 2. Construir Matrizes Row-Major (Modelo -> Câmara Orbital -> Projeção) */
+        const Matriz4 matriz_modelo = criar_matriz_identidade();
+        const Matriz4 matriz_vista  = obter_matriz_vista_câmara(&câmara);
 
         const float aspeto = (float)tela.largura / (float)tela.altura;
         const Matriz4 matriz_projeção = criar_matriz_projeção_perspetiva(
@@ -3404,7 +3420,7 @@ int main(int argc, char *argv[]) {
             100.0f
         );
 
-        const Matriz4 matriz_mv = multiplicar_matrizes(matriz_modelo, matriz_câmara);
+        const Matriz4 matriz_mv  = multiplicar_matrizes(matriz_modelo, matriz_vista);
         const Matriz4 matriz_mvp = multiplicar_matrizes(matriz_mv, matriz_projeção);
 
         /* 3. Renderizar Cena */
@@ -3432,7 +3448,7 @@ int main(int argc, char *argv[]) {
             snprintf(
                 título,
                 sizeof(título),
-                "Motor 3D Software (C23) | %dx%d | %.1f FPS | Filtro: %s | [W] Arame [B] Bilinear [Espaço] Pausa",
+                "Motor 3D Software (C23) | %dx%d | %.1f FPS | Filtro: %s | [W] Arame [R] Repor Câmara [B] Bilinear [Espaço] Pausa",
                 tela.largura,
                 tela.altura,
                 (double)fotogramas / acumulador_fps,
