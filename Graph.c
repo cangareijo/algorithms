@@ -204,6 +204,7 @@ Graph *createComplete(unsigned n);
 Graph *create_hypercube(unsigned n);
 Graph *create_grid_graph(unsigned rows, unsigned cols);
 Graph *create_complete_bipartite(unsigned m, unsigned n);
+Graph *create_barabasi_albert(unsigned n, unsigned m);
 Graph *create_random(unsigned n, double p, bool directed, bool weighted);
 Graph *copy_graph(const Graph *g);
 Graph *createTranspose(const Graph *g);
@@ -232,6 +233,8 @@ Graph *create_tree_decomposition(const Graph *g);
 Graph *create_block_cut_tree(const Graph *g);
 Graph *find_directed_bridges(const Graph *g);
 Graph *find_undirected_bridges(const Graph *g);
+Graph *create_transitive_reduction(const Graph *g);
+Graph *create_mycielskian(const Graph *g);
 Graph *createPower(const Graph *g, unsigned k);
 Graph *get_minimum_spanning_arborescence(const Graph *g, unsigned v);
 Graph *createVertexSubgraph(const Graph *g, const bool *set);
@@ -245,6 +248,7 @@ Graph *createLexicographicalProduct(const Graph *g1, const Graph *g2);
 Graph *createStrongProduct(const Graph *g1, const Graph *g2);
 Graph *createRootedProduct(const Graph *g1, const Graph *g2);
 Graph *create_modular_product(const Graph *g1, const Graph *g2);
+Graph *create_join(const Graph *g1, const Graph *g2);
 
 void destroy_graph(Graph *g);
 void addVertex(Graph *g);
@@ -469,6 +473,8 @@ double *calculate_distance_laplacian_spectrum(const Graph *g);
 double *calculate_signless_laplacian_spectrum(const Graph *g);
 double *find_minimum_fractional_vertex_cover_by_backtracking(const Graph *g);
 double *find_minimum_fractional_vertex_cover_by_bipartite_matching(const Graph *g);
+double *calculate_chromatic_polynomial(const Graph *g);
+double *calculate_characteristic_polynomial(const Graph *g);
 double *calculateBellmanFord(const Graph *g, unsigned v);
 double *calculateWeightedDistances(const Graph *g, unsigned v);
 
@@ -3009,6 +3015,59 @@ static void graph_to_canonical_string_recursive(const Graph *g, unsigned *permut
   return g;
 }
 
+[[nodiscard]] Graph *create_barabasi_albert(unsigned n, unsigned m) {
+  if (m == 0 || m >= n) return nullptr;
+
+  Graph *g = create_graph(n);
+  if (!g) return nullptr;
+
+  // Step 1: Initialize a connected core of m + 1 vertices (complete graph K_{m+1})
+  unsigned init = m + 1;
+  unsigned deg[n] = {};
+  unsigned total_deg = 0;
+
+  for (unsigned u = 0; u < init; u++)
+    for (unsigned v = u + 1; v < init; v++) {
+      add_undirected_edge(g, u, v);
+      deg[u]++;
+      deg[v]++;
+      total_deg += 2;
+    }
+
+  // Step 2: Add remaining vertices one by one, attaching each to m distinct existing vertices
+  // with probability proportional to vertex degree: P(i) = deg[i] / total_deg
+  for (unsigned u = init; u < n; u++) {
+    bool chosen[n] = {};
+    unsigned added = 0;
+    unsigned step_deg = total_deg;
+
+    while (added < m) {
+      unsigned r = (unsigned)rand() % step_deg;
+      unsigned sum = 0;
+      for (unsigned v = 0; v < u; v++) {
+        if (chosen[v]) continue;
+        sum += deg[v];
+        if (r < sum) {
+          chosen[v] = true;
+          step_deg -= deg[v];
+          add_undirected_edge(g, u, v);
+          added++;
+          break;
+        }
+      }
+    }
+
+    for (unsigned v = 0; v < u; v++)
+      if (chosen[v]) {
+        deg[v]++;
+        deg[u]++;
+        total_deg += 2;
+      }
+  }
+
+  return g;
+}
+
 [[nodiscard]] Graph *create_random(unsigned n, double p, bool directed, bool weighted) {
   if (p < 0 || p > 1) return nullptr;
   Graph *g = create_graph(n);
@@ -3715,6 +3774,77 @@ static void createCactusGraphDfs(
   return bridges;
 }
 
+[[nodiscard]] Graph *create_transitive_reduction(const Graph *g) {
+  if (!is_valid(g)) return nullptr;
+  unsigned n = g->size;
+  Graph *tr = create_graph(n);
+  if (!tr) return nullptr;
+
+  // Reachability matrix: reach[u][v] is true iff there is a directed path of length >= 1 from u to v
+  bool reach[n ? n : 1][n ? n : 1] = {};
+  for (unsigned u = 0; u < n; u++)
+    for (Edge *e = g->edges[u]; e; e = e->next)
+      if (e->destination < n)
+        reach[u][e->destination] = true;
+
+  for (unsigned k = 0; k < n; k++)
+    for (unsigned i = 0; i < n; i++)
+      for (unsigned j = 0; j < n; j++)
+        if (reach[i][k] && reach[k][j])
+          reach[i][j] = true;
+
+  // An edge u -> v belongs to the transitive reduction iff u -> v is in G (with u != v)
+  // and there is no intermediate vertex w != u, v such that u ->+ w and w ->+ v.
+  bool added[n ? n : 1][n ? n : 1] = {};
+  for (unsigned u = 0; u < n; u++)
+    for (Edge *e = g->edges[u]; e; e = e->next) {
+      unsigned v = e->destination;
+      if (e->destination >= n || u == v || added[u][v]) continue;
+
+      bool redundant = false;
+      for (unsigned w = 0; w < n; w++)
+        if (w != u && w != v && reach[u][w] && reach[w][v]) {
+          redundant = true;
+          break;
+        }
+
+      if (!redundant) {
+        add_weighted_directed_edge(tr, u, v, e->weight);
+        added[u][v] = true;
+      }
+    }
+
+  return tr;
+}
+
+[[nodiscard]] Graph *create_mycielskian(const Graph *g) {
+  if (!is_valid(g) || !isUndirected(g)) return nullptr;
+  unsigned n = g->size;
+  if (n == 0) return create_graph(0);
+
+  // Mycielskian M(G) has 2n + 1 vertices:
+  // 0 .. n - 1       : original vertices v_i
+  // n .. 2n - 1      : shadow vertices u_i
+  // 2n               : universal apex vertex w
+  Graph *m = create_graph(2 * n + 1);
+  if (!m) return nullptr;
+
+  unsigned w = 2 * n;
+  for (unsigned i = 0; i < n; i++) {
+    add_undirected_edge(m, n + i, w);
+    for (Edge *e = g->edges[i]; e; e = e->next) {
+      unsigned j = e->destination;
+      if (i < j) {
+        add_undirected_edge(m, i, j);
+        add_undirected_edge(m, i, n + j);
+        add_undirected_edge(m, n + i, j);
+      }
+    }
+  }
+
+  return m;
+}
+
 [[nodiscard]] Graph *createPower(const Graph *g, unsigned k) {
   if (!g) return nullptr;
   Graph *power = create_graph(g->size);
@@ -4014,6 +4144,29 @@ static void createCactusGraphDfs(
           if (u != up && v != vp && has_directed_edge(g1, u, up) == has_directed_edge(g2, v, vp))
             add_directed_edge(g, u * g2->size + v, up * g2->size + vp);
   return g;
+}
+
+[[nodiscard]] Graph *create_join(const Graph *g1, const Graph *g2) {
+  if (!is_valid(g1) || !is_valid(g2)) return nullptr;
+  unsigned n1 = g1->size;
+  unsigned n2 = g2->size;
+
+  Graph *join = create_graph(n1 + n2);
+  if (!join) return nullptr;
+
+  for (unsigned u = 0; u < n1; u++)
+    for (Edge *e = g1->edges[u]; e; e = e->next)
+      add_weighted_directed_edge(join, u, e->destination, e->weight);
+
+  for (unsigned u = 0; u < n2; u++)
+    for (Edge *e = g2->edges[u]; e; e = e->next)
+      add_weighted_directed_edge(join, n1 + u, n1 + e->destination, e->weight);
+
+  for (unsigned u = 0; u < n1; u++)
+    for (unsigned v = 0; v < n2; v++)
+      add_undirected_edge(join, u, n1 + v);
+
+  return join;
 }
 
 
@@ -8276,6 +8429,120 @@ double calculatePathWeight(const Graph *g, const unsigned *path, unsigned length
     result[vertex] = left + right;
   }
   return result;
+}
+
+[[nodiscard]] double *calculate_chromatic_polynomial(const Graph *g) {
+  if (!is_valid(g) || !isUndirected(g)) return nullptr;
+  unsigned n = g->size;
+
+  double *coeffs = calloc(n + 1, sizeof(double));
+  if (!coeffs) return nullptr;
+
+  // Self-loop makes proper vertex coloring impossible for all lambda: P(G, lambda) = 0
+  if (has_self_loops(g)) return coeffs;
+
+  // Find the first undirected edge {u, v} (with u < v)
+  unsigned u = n, v = n;
+  for (unsigned i = 0; i < n && u == n; i++)
+    for (Edge *e = g->edges[i]; e; e = e->next)
+      if (i < e->destination) {
+        u = i;
+        v = e->destination;
+        break;
+      }
+
+  // Base case: Empty graph E_n has chromatic polynomial P(E_n, lambda) = lambda^n
+  if (u == n) {
+    coeffs[n] = 1.0;
+    return coeffs;
+  }
+
+  // Deletion-contraction recurrence: P(G, lambda) = P(G - e, lambda) - P(G / e, lambda)
+  Graph *deleted = copy_graph(g);
+  if (!deleted) {
+    free(coeffs);
+    return nullptr;
+  }
+  while (has_directed_edge(deleted, u, v))
+    delete_first_undirected_edge(deleted, u, v);
+
+  Graph *contracted = copy_graph(g);
+  if (!contracted) {
+    destroy_graph(deleted);
+    free(coeffs);
+    return nullptr;
+  }
+  contract_vertices(contracted, u, v);
+
+  double *p_del = calculate_chromatic_polynomial(deleted);
+  double *p_con = calculate_chromatic_polynomial(contracted);
+  destroy_graph(deleted);
+  destroy_graph(contracted);
+
+  if (!p_del || !p_con) {
+    free(p_del);
+    free(p_con);
+    free(coeffs);
+    return nullptr;
+  }
+
+  // deleted has n vertices (indices 0..n), contracted has n - 1 vertices (indices 0..n-1)
+  for (unsigned k = 0; k <= n; k++) coeffs[k] = p_del[k];
+  for (unsigned k = 0; k < n; k++) coeffs[k] -= p_con[k];
+
+  free(p_del);
+  free(p_con);
+  return coeffs;
+}
+
+[[nodiscard]] double *calculate_characteristic_polynomial(const Graph *g) {
+  if (!is_valid(g)) return nullptr;
+  unsigned n = g->size;
+
+  double *coeffs = calloc(n + 1, sizeof(double));
+  if (!coeffs) return nullptr;
+  coeffs[n] = 1;
+  if (n == 0) return coeffs;
+
+  // Build adjacency matrix A (counting edge multiplicities, or edge weights if desired)
+  double a[n][n] = {};
+  for (unsigned u = 0; u < n; u++)
+    for (Edge *e = g->edges[u]; e; e = e->next)
+      if (e->destination < n)
+        a[u][e->destination] += 1;
+
+  // Faddeev-LeVerrier algorithm:
+  // B_0 = 0, c_n = 1
+  // For k = 1 .. n:
+  //   B_k = A * B_{k-1} + c_{n-k+1} * I
+  //   c_{n-k} = -trace(A * B_k) / k
+  double b[n][n] = {};
+  double ab[n][n] = {};
+
+  for (unsigned k = 1; k <= n; k++) {
+    // Update B_k = A * B_{k-1} + c_{n-k+1} * I (using ab from previous iteration, or 0 for k = 1)
+    for (unsigned i = 0; i < n; i++)
+      for (unsigned j = 0; j < n; j++)
+        b[i][j] = ab[i][j] + (i == j ? coeffs[n - k + 1] : 0);
+
+    // Compute A * B_k
+    for (unsigned i = 0; i < n; i++)
+      for (unsigned j = 0; j < n; j++) {
+        double sum = 0;
+        for (unsigned m = 0; m < n; m++)
+          sum += a[i][m] * b[m][j];
+        ab[i][j] = sum;
+      }
+
+    // c_{n-k} = -trace(A * B_k) / k
+    double trace = 0;
+    for (unsigned i = 0; i < n; i++)
+      trace += ab[i][i];
+
+    coeffs[n - k] = -trace / (double)k;
+  }
+
+  return coeffs;
 }
 
 [[nodiscard]] double *calculateBellmanFord(const Graph *g, unsigned v) {
