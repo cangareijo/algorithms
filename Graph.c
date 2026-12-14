@@ -495,6 +495,7 @@ double **calculate_cosine_similarity_matrix(const Graph *g);
 double **calculate_lewis_weights(const Graph *g);
 double **create_weighted_adjacency_matrix(const Graph *g);
 double **create_laplacian_matrix(const Graph *g);
+double **calculate_tutte_polynomial(const Graph *g);
 
 double complex *calculate_adjacency_spectrum(const Graph *g);
 double complex *calculate_ihara_zeta_function_poles(const Graph *g, unsigned *count);
@@ -8976,6 +8977,116 @@ double calculatePathWeight(const Graph *g, const unsigned *path, unsigned length
     }
   }
   return matrix;
+}
+
+[[nodiscard]] double **calculate_tutte_polynomial(const Graph *g) {
+  if (!is_valid(g) || !isUndirected(g)) return nullptr;
+  unsigned n = g->size;
+  unsigned m = count_undirected_edges(g);
+
+  double **t = allocate_zero_matrix(n + 1, m + 1);
+  if (!t) return nullptr;
+
+  // Base case: No edges remain -> T_G(x, y) = 1
+  if (m == 0) {
+    t[0][0] = 1;
+    return t;
+  }
+
+  // Case 1: Find any self-loop e = {u, u}; T_G(x, y) = y * T_{G - e}(x, y)
+  for (unsigned u = 0; u < n; u++)
+    if (has_directed_edge(g, u, u)) {
+      Graph *deleted = copy_graph(g);
+      if (!deleted) {
+        free_matrix(n + 1, t);
+        return nullptr;
+      }
+      delete_first_undirected_edge(deleted, u, u);
+
+      double **sub = calculate_tutte_polynomial(deleted);
+      destroy_graph(deleted);
+      if (!sub) {
+        free_matrix(n + 1, t);
+        return nullptr;
+      }
+
+      for (unsigned i = 0; i <= n; i++)
+        for (unsigned j = 0; j < m; j++)
+          t[i][j + 1] = sub[i][j];
+
+      free_matrix(n + 1, sub);
+      return t;
+    }
+
+  // Find the first non-loop edge e = {u, v} (with u < v)
+  unsigned u = n, v = n;
+  for (unsigned i = 0; i < n && u == n; i++)
+    for (Edge *e = g->edges[i]; e; e = e->next)
+      if (i < e->destination) {
+        u = i;
+        v = e->destination;
+        break;
+      }
+
+  // Case 2: Bridge (isthmus); T_G(x, y) = x * T_{G / e}(x, y)
+  if (is_undirected_bridge(g, u, v)) {
+    Graph *contracted = copy_graph(g);
+    if (!contracted) {
+      free_matrix(n + 1, t);
+      return nullptr;
+    }
+    contract_vertices(contracted, u, v);
+
+    double **sub = calculate_tutte_polynomial(contracted);
+    destroy_graph(contracted);
+    if (!sub) {
+      free_matrix(n + 1, t);
+      return nullptr;
+    }
+
+    for (unsigned i = 0; i < n; i++)
+      for (unsigned j = 0; j < m; j++)
+        t[i + 1][j] = sub[i][j];
+
+    free_matrix(n, sub);
+    return t;
+  }
+
+  // Case 3: Ordinary edge (neither bridge nor loop); T_G(x, y) = T_{G - e}(x, y) + T_{G / e}(x, y)
+  Graph *deleted = copy_graph(g);
+  Graph *contracted = copy_graph(g);
+  if (!deleted || !contracted) {
+    destroy_graph(deleted);
+    destroy_graph(contracted);
+    free_matrix(n + 1, t);
+    return nullptr;
+  }
+  delete_first_undirected_edge(deleted, u, v);
+  contract_vertices(contracted, u, v);
+
+  double **t_del = calculate_tutte_polynomial(deleted);
+  double **t_con = calculate_tutte_polynomial(contracted);
+  destroy_graph(deleted);
+  destroy_graph(contracted);
+
+  if (!t_del || !t_con) {
+    if (t_del) free_matrix(n + 1, t_del);
+    if (t_con) free_matrix(n, t_con);
+    free_matrix(n + 1, t);
+    return nullptr;
+  }
+
+  for (unsigned i = 0; i <= n; i++)
+    for (unsigned j = 0; j < m; j++)
+      t[i][j] += t_del[i][j];
+
+  for (unsigned i = 0; i < n; i++)
+    for (unsigned j = 0; j < m; j++)
+      t[i][j] += t_con[i][j];
+
+  free_matrix(n + 1, t_del);
+  free_matrix(n, t_con);
+  return t;
 }
 
 
