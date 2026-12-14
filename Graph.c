@@ -192,6 +192,7 @@ char *graph_to_string(const Graph *g);
 char *graph_to_canonical_string(const Graph *g);
 char *mapped_graph_to_string(const Graph *g, const unsigned *map);
 
+Graph *create_petersen_graph(void);
 Graph *string_to_graph(const char *string);
 Graph *create_graph(unsigned n);
 Graph *create_directed_path(unsigned n);
@@ -200,6 +201,9 @@ Graph *createCycle(unsigned n);
 Graph *createStar(unsigned n);
 Graph *createWheel(unsigned n);
 Graph *createComplete(unsigned n);
+Graph *create_hypercube(unsigned n);
+Graph *create_grid_graph(unsigned rows, unsigned cols);
+Graph *create_complete_bipartite(unsigned m, unsigned n);
 Graph *createRandom(unsigned n, double p, bool directed, bool weighted);
 Graph *copy_graph(const Graph *g);
 Graph *createTranspose(const Graph *g);
@@ -296,6 +300,7 @@ unsigned calculateUnweightedRadius(const Graph *g);
 unsigned calculateUnweightedDiameter(const Graph *g);
 unsigned countSpanningTrees(const Graph *g);
 unsigned calculate_chromatic_number(const Graph *g);
+unsigned calculate_chromatic_index(const Graph *g);
 unsigned calculate_clique_number(const Graph *g);
 unsigned calculateTreewidth(const Graph *g);
 unsigned calculateDirectedEdgeConnectivity(const Graph *g);
@@ -320,6 +325,7 @@ unsigned calculate_graph_integrity(const Graph *g);
 unsigned calculate_cycle_rank(const Graph *g);
 unsigned count_simple_cycles(const Graph *g);
 unsigned calculate_boxicity(const Graph *g);
+unsigned calculate_domatic_number(const Graph *g);
 unsigned countSelfLoopsAtVertex(const Graph *g, unsigned v);
 unsigned get_out_degree(const Graph *g, unsigned v);
 unsigned getInDegree(const Graph *g, unsigned v);
@@ -2846,6 +2852,19 @@ static void graph_to_canonical_string_recursive(const Graph *g, unsigned *permut
 
 
 
+[[nodiscard]] Graph *create_petersen_graph(void) {
+  Graph *g = create_graph(10);
+  if (!g) return nullptr;
+
+  for (unsigned i = 0; i < 5; i++) {
+    add_undirected_edge(g, i, (i + 1) % 5);           // Outer 5-cycle: 0-1-2-3-4-0
+    add_undirected_edge(g, i, i + 5);                 // Spokes: 0-5, 1-6, 2-7, 3-8, 4-9
+    add_undirected_edge(g, i + 5, ((i + 2) % 5) + 5); // Inner pentagram: 5-7-9-6-8-5
+  }
+
+  return g;
+}
+
 [[nodiscard]] Graph *string_to_graph(const char *string) {
   if (!string) return nullptr;
   const char *cursor1 = string;
@@ -2944,6 +2963,49 @@ static void graph_to_canonical_string_recursive(const Graph *g, unsigned *permut
     for (unsigned v = 0; v < n; v++)
       if (u != v)
         add_directed_edge(g, u, v);
+  return g;
+}
+
+[[nodiscard]] Graph *create_hypercube(unsigned d) {
+  unsigned n = 1;
+  for (unsigned i = 0; i < d; i++) n *= 2;
+
+  Graph *g = create_graph(n);
+  if (!g) return nullptr;
+
+  unsigned step = 1;
+  for (unsigned dim = 0; dim < d; dim++) {
+    for (unsigned u = 0; u < n; u++)
+      if ((u / step) % 2 == 0)
+        add_undirected_edge(g, u, u + step);
+    step *= 2;
+  }
+
+  return g;
+}
+
+[[nodiscard]] Graph *create_grid_graph(unsigned rows, unsigned cols) {
+  Graph *g = create_graph(rows * cols);
+  if (!g) return nullptr;
+
+  for (unsigned r = 0; r < rows; r++)
+    for (unsigned c = 0; c < cols; c++) {
+      unsigned u = r * cols + c;
+      if (r + 1 < rows) add_undirected_edge(g, u, (r + 1) * cols + c);
+      if (c + 1 < cols) add_undirected_edge(g, u, r * cols + (c + 1));
+    }
+
+  return g;
+}
+
+[[nodiscard]] Graph *create_complete_bipartite(unsigned m, unsigned n) {
+  Graph *g = create_graph(m + n);
+  if (!g) return nullptr;
+
+  for (unsigned u = 0; u < m; u++)
+    for (unsigned v = 0; v < n; v++)
+      add_undirected_edge(g, u, m + v);
+
   return g;
 }
 
@@ -4603,6 +4665,26 @@ unsigned calculate_chromatic_number(const Graph *g) {
   return maximum + 1;
 }
 
+unsigned calculate_chromatic_index(const Graph *g) {
+  if (!is_valid(g) || g->size == 0) return 0;
+  unsigned total_edges = 0;
+  for (unsigned v = 0; v < g->size; v++)
+    for (Edge *e = g->edges[v]; e; e = e->next)
+      if (v < e->destination)
+        total_edges++;
+  if (total_edges == 0) return 0;
+
+  unsigned *coloring = find_optimal_edge_coloring(g);
+  if (!coloring) return 0;
+
+  unsigned maximum = 0;
+  for (unsigned i = 0; i < total_edges; i++)
+    if (coloring[i] > maximum)
+      maximum = coloring[i];
+  free(coloring);
+  return maximum + 1;
+}
+
 unsigned calculate_clique_number(const Graph *g) {
   if (!g) return 0;
   bool *clique = find_maximum_clique(g);
@@ -5123,6 +5205,82 @@ unsigned count_simple_cycles(const Graph *g) {
   }
 
   return max_k;
+}
+
+[[nodiscard]] unsigned calculate_domatic_number(const Graph *g) {
+  if (!is_valid(g) || !isUndirected(g) || g->size == 0) return 0;
+  unsigned n = g->size;
+
+  // Build closed neighborhood adjacency matrix: closed_adj[u][v] is true iff u == v or {u, v} in E
+  bool closed_adj[n][n] = {};
+  unsigned min_closed_degree = n;
+  for (unsigned u = 0; u < n; u++) {
+    closed_adj[u][u] = true;
+    for (Edge *e = g->edges[u]; e; e = e->next)
+      if (e->destination < n)
+        closed_adj[u][e->destination] = true;
+    unsigned degree = 0;
+    for (unsigned v = 0; v < n; v++)
+      if (closed_adj[u][v])
+        degree++;
+    if (degree < min_closed_degree) min_closed_degree = degree;
+  }
+
+  // The domatic number d(G) is bounded above by delta(G) + 1 (the minimum closed neighborhood size)
+  // Test k from min_closed_degree down to 1: can V(G) be partitioned into k disjoint dominating sets?
+  for (unsigned k = min_closed_degree; k >= 2; k--) {
+    unsigned part[n] = {};
+    unsigned max_used[n] = {}; // Symmetry breaking: vertex i can only use parts 0 .. max_used[i]
+    unsigned idx = 0;
+    bool found = false;
+
+    while (true) {
+      if (idx == n) {
+        // Verify that every part p in 0 .. k-1 is a valid dominating set of G
+        bool valid = true;
+        for (unsigned p = 0; p < k && valid; p++)
+          for (unsigned v = 0; v < n; v++) {
+            bool dominated = false;
+            for (unsigned u = 0; u < n; u++)
+              if (part[u] == p && closed_adj[u][v]) {
+                dominated = true;
+                break;
+              }
+            if (!dominated) {
+              valid = false;
+              break;
+            }
+          }
+        if (valid) {
+          found = true;
+          break;
+        }
+        idx--;
+        part[idx]++;
+      }
+
+      unsigned limit = (idx == 0) ? 0 : max_used[idx - 1];
+      if (limit + 1 < k) limit++;
+
+      while (idx < n && part[idx] > limit) {
+        part[idx] = 0;
+        if (idx == 0) break;
+        idx--;
+        part[idx]++;
+        limit = (idx == 0) ? 0 : max_used[idx - 1];
+        if (limit + 1 < k) limit++;
+      }
+
+      if (idx == 0 && part[0] > 0) break;
+
+      max_used[idx] = (idx == 0) ? 0 : (part[idx] > max_used[idx - 1] ? part[idx] : max_used[idx - 1]);
+      idx++;
+    }
+
+    if (found) return k;
+  }
+
+  return 1;
 }
 
 unsigned countSelfLoopsAtVertex(const Graph *g, unsigned v) {
