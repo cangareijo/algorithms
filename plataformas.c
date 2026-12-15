@@ -26,6 +26,7 @@ typedef struct {
     Vetor3 tamanho; // Metade das dimensões (half-extents) para colisões AABB
     uint32_t cor;   // Formato 0xRRGGBBAA
     bool no_chão;
+    bool a_saltar;  // Indica se o movimento ascendente atual veio de um salto ativo
 } Entidade;
 
 typedef struct {
@@ -106,6 +107,15 @@ void rasterizar_triângulo(Tela* tela, Vetor4 v0, Vetor4 v1, Vetor4 v2, uint32_t
 
 // Desenha um paralelepípedo (cubo/plataforma) composto por 12 triângulos
 void desenhar_caixa(Tela* tela, Entidade caixa, Matriz4 vista_projeção, Vetor3 direção_luz);
+
+// Protótipo (colocar na secção 4)
+void desenhar_sombra_projetada(
+    Tela* tela,
+    Entidade entidade,
+    const Entidade* plataformas,
+    size_t total_plataformas,
+    Matriz4 vista_projeção
+);
 
 // ============================================================================
 // 5. FÍSICA, COLISÕES E LÓGICA DO JOGO
@@ -404,21 +414,21 @@ static inline float produto_vetorial_2d(float ax, float ay, float bx, float by, 
 }
 
 void rasterizar_triângulo(Tela* tela, Vetor4 v0, Vetor4 v1, Vetor4 v2, uint32_t cor) {
-    // 1. Rejeição rápida se algum vértice estiver atrás ou exatamente no plano da câmara (w <= 0)
+    // 1. Rejeição rápida se algum vértice estiver atrás ou no plano da câmara
     if (v0.w <= 0.001f || v1.w <= 0.001f || v2.w <= 0.001f) {
         return;
     }
 
-    // 2. Divisão perspetiva: Espaço de Recorte -> Coordenadas Normalizadas (NDC [-1, 1])
+    // 2. Divisão perspetiva: Espaço de Recorte -> NDC [-1, 1]
     float inv_w0 = 1.0f / v0.w;
     float inv_w1 = 1.0f / v1.w;
     float inv_w2 = 1.0f / v2.w;
 
-    float ndc0_x = v0.x * inv_w0, ndc0_y = v0.y * inv_w0, ndc0_z = v0.z * inv_w0;
-    float ndc1_x = v1.x * inv_w1, ndc1_y = v1.y * inv_w1, ndc1_z = v1.z * inv_w1;
-    float ndc2_x = v2.x * inv_w2, ndc2_y = v2.y * inv_w2, ndc2_z = v2.z * inv_w2;
+    float ndc0_x = v0.x * inv_w0, ndc0_y = v0.y * inv_w0, z0 = v0.z * inv_w0;
+    float ndc1_x = v1.x * inv_w1, ndc1_y = v1.y * inv_w1, z1 = v1.z * inv_w1;
+    float ndc2_x = v2.x * inv_w2, ndc2_y = v2.y * inv_w2, z2 = v2.z * inv_w2;
 
-    // 3. Transformação Viewport: NDC -> Coordenadas de Ecrã (Y invertido: +Y em 3D é topo, 0 em 2D é topo)
+    // 3. Transformação Viewport: NDC -> Coordenadas de Ecrã
     float meia_largura = (float)tela->largura * 0.5f;
     float meia_altura  = (float)tela->altura * 0.5f;
 
@@ -431,45 +441,86 @@ void rasterizar_triângulo(Tela* tela, Vetor4 v0, Vetor4 v1, Vetor4 v2, uint32_t
     float x2 = (ndc2_x + 1.0f) * meia_largura;
     float y2 = (1.0f - ndc2_y) * meia_altura;
 
-    // 4. Backface Culling e cálculo da área total do triângulo (2x área)
-    // Em coordenadas de ecrã (Y para baixo), triângulos no sentido horário têm área positiva
-    float área_total = produto_vetorial_2d(x0, y0, x1, y1, x2, y2);
+    // 4. Incrementos das 3 funções de aresta (derivadas parciais em X e Y)
+    // Aresta 0: v1 -> v2 (corresponde ao peso w0)
+    float passo_x_w0 = y1 - y2;
+    float passo_y_w0 = x2 - x1;
+
+    // Aresta 1: v2 -> v0 (corresponde ao peso w1)
+    float passo_x_w1 = y2 - y0;
+    float passo_y_w1 = x0 - x2;
+
+    // Aresta 2: v0 -> v1 (corresponde ao peso w2)
+    float passo_x_w2 = y0 - y1;
+    float passo_y_w2 = x1 - x0;
+
+    // 5. Backface Culling e área total (2x área com sinal)
+    float área_total = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0);
     if (área_total <= 0.0f) {
-        return; // Descarta faces viradas de costas ou triângulos degenerados
+        return;
     }
     float inv_área = 1.0f / área_total;
 
-    // 5. Caixa delimitadora (Bounding Box) recortada aos limites da tela
+    // 6. Caixa delimitadora recortada aos limites da tela
     int min_x = (int)máximo(0.0f, mínimo(x0, mínimo(x1, x2)));
     int max_x = (int)mínimo((float)(tela->largura - 1), máximo(x0, máximo(x1, x2)));
     int min_y = (int)máximo(0.0f, mínimo(y0, mínimo(y1, y2)));
     int max_y = (int)mínimo((float)(tela->altura - 1), máximo(y0, máximo(y1, y2)));
 
-    // 6. Rasterização por varrimento dentro da caixa delimitadora
+    if (min_x > max_x || min_y > max_y) {
+        return;
+    }
+
+    // 7. Gradientes incrementais de profundidade (Z) por píxel
+    float dz10 = z1 - z0;
+    float dz20 = z2 - z0;
+    float dz_dx = (dz10 * passo_x_w1 + dz20 * passo_x_w2) * inv_área;
+    float dz_dy = (dz10 * passo_y_w1 + dz20 * passo_y_w2) * inv_área;
+
+    // 8. Avaliação inicial exata no centro do primeiro píxel (min_x + 0.5, min_y + 0.5)
+    float início_px = (float)min_x + 0.5f;
+    float início_py = (float)min_y + 0.5f;
+
+    float linha_w0 = (x2 - x1) * (início_py - y1) - (y2 - y1) * (início_px - x1);
+    float linha_w1 = (x0 - x2) * (início_py - y2) - (y0 - y2) * (início_px - x2);
+    float linha_w2 = (x1 - x0) * (início_py - y0) - (y1 - y0) * (início_px - x0);
+
+    float linha_z = z0 + ((início_px - x0) * dz_dx) + ((início_py - y0) * dz_dy);
+
+    // 9. Varrimento incremental por linhas e colunas
+    size_t deslocamento_linha = (size_t)min_y * (size_t)tela->largura;
+
     for (int y = min_y; y <= max_y; y++) {
+        float w0 = linha_w0;
+        float w1 = linha_w1;
+        float w2 = linha_w2;
+        float z  = linha_z;
+
+        uint32_t* píxeis_linha   = tela->píxeis + deslocamento_linha;
+        float* profundidade_linha = tela->profundidade + deslocamento_linha;
+
         for (int x = min_x; x <= max_x; x++) {
-            // Amostra no centro exato do píxel (+0.5f)
-            float px = (float)x + 0.5f;
-            float py = (float)y + 0.5f;
-
-            // Pesos baricêntricos não normalizados
-            float w0 = produto_vetorial_2d(x1, y1, x2, y2, px, py);
-            float w1 = produto_vetorial_2d(x2, y2, x0, y0, px, py);
-            float w2 = produto_vetorial_2d(x0, y0, x1, y1, px, py);
-
-            // Verifica se o centro do píxel está dentro das 3 arestas do triângulo
+            // Verifica se o píxel está dentro das 3 arestas (sem divisões!)
             if (w0 >= 0.0f && w1 >= 0.0f && w2 >= 0.0f) {
-                // Normaliza os pesos baricêntricos
-                w0 *= inv_área;
-                w1 *= inv_área;
-                w2 *= inv_área;
-
-                // Interpola a profundidade (Z) para o Z-Buffer
-                float z = w0 * ndc0_z + w1 * ndc1_z + w2 * ndc2_z;
-
-                tela_desenhar_píxel(tela, x, y, z, cor);
+                if (z >= 0.0f && z <= 1.0f && z < profundidade_linha[x]) {
+                    profundidade_linha[x] = z;
+                    píxeis_linha[x]       = cor;
+                }
             }
+
+            // Avança 1 píxel para a direita apenas com somas
+            w0 += passo_x_w0;
+            w1 += passo_x_w1;
+            w2 += passo_x_w2;
+            z  += dz_dx;
         }
+
+        // Avança 1 linha para baixo apenas com somas
+        linha_w0 += passo_y_w0;
+        linha_w1 += passo_y_w1;
+        linha_w2 += passo_y_w2;
+        linha_z  += dz_dy;
+        deslocamento_linha += (size_t)tela->largura;
     }
 }
 
@@ -546,6 +597,97 @@ void desenhar_caixa(Tela* tela, Entidade caixa, Matriz4 vista_projeção, Vetor3
     }
 }
 
+// Implementação (colocar após desenhar_caixa)
+void desenhar_sombra_projetada(
+    Tela* tela,
+    Entidade entidade,
+    const Entidade* plataformas,
+    size_t total_plataformas,
+    Matriz4 vista_projeção
+) {
+    constexpr float ALTURA_MÁXIMA_SOMBRA = 12.0f;
+    constexpr float DESVIO_Y_ZBUFFER     = 0.005f;
+
+    float base_entidade = entidade.posição.y - entidade.tamanho.y;
+    float melhor_topo_y = -1e9f;
+    const Entidade* plataforma_alvo = NULL;
+
+    // 1. Procura a plataforma mais alta diretamente abaixo da entidade
+    for (size_t i = 0; i < total_plataformas; i++) {
+        const Entidade* plat = &plataformas[i];
+        float topo_plat = plat->posição.y + plat->tamanho.y;
+
+        // Ignora plataformas acima da base da entidade (com pequena margem de tolerância)
+        if (topo_plat > base_entidade + 0.05f) {
+            continue;
+        }
+
+        // Verifica sobreposição horizontal no plano XZ
+        bool sobrepõe_x = valor_absoluto(entidade.posição.x - plat->posição.x) < (entidade.tamanho.x + plat->tamanho.x);
+        bool sobrepõe_z = valor_absoluto(entidade.posição.z - plat->posição.z) < (entidade.tamanho.z + plat->tamanho.z);
+
+        if (sobrepõe_x && sobrepõe_z && topo_plat > melhor_topo_y) {
+            melhor_topo_y = topo_plat;
+            plataforma_alvo = plat;
+        }
+    }
+
+    // Se não houver chão abaixo ou estiver demasiado longe, não desenha sombra
+    if (!plataforma_alvo) {
+        return;
+    }
+
+    float distância_vertical = base_entidade - melhor_topo_y;
+    if (distância_vertical > ALTURA_MÁXIMA_SOMBRA) {
+        return;
+    }
+
+    // 2. Reduz o tamanho da sombra conforme a altura do salto (de 95% até 35% do tamanho original)
+    float fator_altura = 1.0f - limitar(distância_vertical / ALTURA_MÁXIMA_SOMBRA, 0.0f, 1.0f);
+    float escala_sombra = 0.35f + 0.60f * fator_altura;
+
+    float raio_x = entidade.tamanho.x * escala_sombra;
+    float raio_z = entidade.tamanho.z * escala_sombra;
+
+    // 3. Recorta os limites da sombra para não "transbordar" para fora das bordas da plataforma
+    float plat_min_x = plataforma_alvo->posição.x - plataforma_alvo->tamanho.x;
+    float plat_max_x = plataforma_alvo->posição.x + plataforma_alvo->tamanho.x;
+    float plat_min_z = plataforma_alvo->posição.z - plataforma_alvo->tamanho.z;
+    float plat_max_z = plataforma_alvo->posição.z + plataforma_alvo->tamanho.z;
+
+    float min_x = máximo(entidade.posição.x - raio_x, plat_min_x);
+    float max_x = mínimo(entidade.posição.x + raio_x, plat_max_x);
+    float min_z = máximo(entidade.posição.z - raio_z, plat_min_z);
+    float max_z = mínimo(entidade.posição.z + raio_z, plat_max_z);
+
+    if (min_x >= max_x || min_z >= max_z) {
+        return;
+    }
+
+    // 4. Transforma os 4 cantos do plano da sombra (ligeiramente acima do topo da plataforma)
+    float y_sombra = melhor_topo_y + DESVIO_Y_ZBUFFER;
+
+    Vetor4 cantos_mundo[4] = {
+        { min_x, y_sombra, min_z, 1.0f }, // 0: Frente-Esquerda
+        { min_x, y_sombra, max_z, 1.0f }, // 1: Trás-Esquerda
+        { max_x, y_sombra, max_z, 1.0f }, // 2: Trás-Direita
+        { max_x, y_sombra, min_z, 1.0f }  // 3: Frente-Direita
+    };
+
+    Vetor4 v[4];
+    for (int i = 0; i < 4; i++) {
+        v[i] = matriz4_transformar_vetor4(cantos_mundo[i], vista_projeção);
+    }
+
+    // 5. Escurece a cor da plataforma alvo proporcionalmente à proximidade da sombra
+    float escurecimento = 0.40f + 0.35f * (1.0f - fator_altura); // Entre 40% e 75% do brilho da plataforma
+    uint32_t cor_sombra = aplicar_iluminação_rgba(plataforma_alvo->cor, escurecimento);
+
+    // 6. Rasteriza os 2 triângulos da sombra (sentido horário visto de cima: +Y)
+    rasterizar_triângulo(tela, v[0], v[1], v[2], cor_sombra);
+    rasterizar_triângulo(tela, v[0], v[2], v[3], cor_sombra);
+}
+
 bool verificar_colisão_aabb(Entidade a, Entidade b) {
     // A distância entre os centros em cada eixo deve ser menor que a soma das metades dos tamanhos
     bool colide_x = valor_absoluto(a.posição.x - b.posição.x) < (a.tamanho.x + b.tamanho.x);
@@ -602,9 +744,12 @@ void resolver_colisões_jogador(Entidade* jogador, const Entidade* plataformas, 
 }
 
 void atualizar_física(Entidade* jogador, const bool* estado_teclado, float delta_tempo) {
-    constexpr float VELOCIDADE_ANDAR = 6.5f;
-    constexpr float FORÇA_SALTO      = 11.0f;
-    constexpr float GRAVIDADE        = 28.0f;
+    constexpr float VELOCIDADE_ANDAR        = 6.5f;
+    constexpr float FORÇA_SALTO             = 11.5f;
+    constexpr float GRAVIDADE_BASE          = 26.0f;
+    constexpr float MULTIPLICADOR_QUEDA     = 1.65f; // Queda 65% mais rápida que a subida
+    constexpr float FATOR_CORTE_SALTO       = 0.50f; // Reduz a altura ao soltar o botão
+    constexpr float VELOCIDADE_MÁXIMA_QUEDA = -24.0f;
 
     // 1. Movimento horizontal (WASD ou Setas)
     float mov_x = 0.0f;
@@ -626,26 +771,50 @@ void atualizar_física(Entidade* jogador, const bool* estado_teclado, float delt
     jogador->velocidade.x = mov_x * VELOCIDADE_ANDAR;
     jogador->velocidade.z = mov_z * VELOCIDADE_ANDAR;
 
-    // 2. Salto (suporta Espaço, Shift Esquerdo, Enter ou K para evitar ghosting de teclado)
-    bool quer_saltar = estado_teclado[SDL_SCANCODE_SPACE]  ||
-                       estado_teclado[SDL_SCANCODE_LSHIFT] ||
-                       estado_teclado[SDL_SCANCODE_RETURN] ||
-                       estado_teclado[SDL_SCANCODE_K];
+    // 2. Leitura da intenção de salto (suporta Espaço, Shift Esquerdo, Enter ou K)
+    bool tecla_salto_premida =
+        estado_teclado[SDL_SCANCODE_SPACE]  ||
+        estado_teclado[SDL_SCANCODE_LSHIFT] ||
+        estado_teclado[SDL_SCANCODE_RETURN] ||
+        estado_teclado[SDL_SCANCODE_K];
 
-    if (quer_saltar && jogador->no_chão) {
+    // Inicia o salto apenas se estiver no chão e a tecla estiver premida
+    if (tecla_salto_premida && jogador->no_chão) {
         jogador->velocidade.y = FORÇA_SALTO;
-        jogador->no_chão = false;
+        jogador->no_chão      = false;
+        jogador->a_saltar     = true;
     }
 
-    // 3. Aplica a aceleração da gravidade no eixo Y
-    jogador->velocidade.y -= GRAVIDADE * delta_tempo;
+    // 3. Salto Variável: se soltar a tecla a meio da subida, corta o impulso ascendente
+    if (!tecla_salto_premida && jogador->a_saltar && jogador->velocidade.y > 0.0f) {
+        jogador->velocidade.y *= FATOR_CORTE_SALTO;
+        jogador->a_saltar = false;
+    }
 
-    // 4. Integração de Euler semi-implícita: atualiza a posição com a nova velocidade
+    // Quando atinge o ponto mais alto do salto (ápice), deixa de estar em subida ativa
+    if (jogador->velocidade.y <= 0.0f) {
+        jogador->a_saltar = false;
+    }
+
+    // 4. Gravidade Assimétrica: mais leve na subida, mais pesada na descida
+    float gravidade_atual = (jogador->velocidade.y < 0.0f)
+        ? (GRAVIDADE_BASE * MULTIPLICADOR_QUEDA)
+        : GRAVIDADE_BASE;
+
+    jogador->velocidade.y -= gravidade_atual * delta_tempo;
+
+    // Limita a velocidade máxima de queda (velocidade terminal)
+    if (jogador->velocidade.y < VELOCIDADE_MÁXIMA_QUEDA) {
+        jogador->velocidade.y = VELOCIDADE_MÁXIMA_QUEDA;
+    }
+
+    // 5. Integração de Euler semi-implícita: atualiza a posição com a nova velocidade
     jogador->posição = vetor3_somar(
         jogador->posição,
         vetor3_escalar(jogador->velocidade, delta_tempo)
     );
 }
+
 
 void atualizar_câmara(Câmara* câmara, Entidade alvo, float delta_tempo) {
     // Deslocamento da câmara em relação ao jogador (atrás em -Z e acima em +Y)
@@ -815,6 +984,11 @@ int main(void) {
         for (size_t i = 0; i < TOTAL_PLATAFORMAS; i++) {
             desenhar_caixa(&tela, plataformas[i], vista_projeção, DIREÇÃO_LUZ);
         }
+
+        // Desenha as sombras projetadas sobre as plataformas
+        desenhar_sombra_projetada(&tela, jogador, plataformas, TOTAL_PLATAFORMAS, vista_projeção);
+        desenhar_sombra_projetada(&tela, objetivo, plataformas, TOTAL_PLATAFORMAS, vista_projeção);
+
         desenhar_caixa(&tela, objetivo, vista_projeção, DIREÇÃO_LUZ);
         desenhar_caixa(&tela, jogador, vista_projeção, DIREÇÃO_LUZ);
 
