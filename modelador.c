@@ -124,11 +124,28 @@ typedef struct Estado_Rato {
     bool botão_meio;
 } Estado_Rato;
 
+typedef enum Eixo_Gizmo : uint8_t {
+    EIXO_NENHUM = 0,
+    EIXO_X,
+    EIXO_Y,
+    EIXO_Z
+} Eixo_Gizmo;
+
+typedef struct Estado_Gizmo {
+    bool visível;
+    Vetor3 origem;
+    float comprimento;
+    Eixo_Gizmo eixo_sob_rato;
+    Eixo_Gizmo eixo_ativo;
+    float parâmetro_anterior; /* Posição escalar ao longo do eixo durante o arrasto */
+} Estado_Gizmo;
+
 typedef struct Modelador {
     Malha malha_ativa;
     Câmara câmara;
     Tela tela;
     Estado_Rato rato;
+    Estado_Gizmo gizmo; /* <--- Campo adicionado */
     Modo_Edição modo;
     Ferramenta_Ativa ferramenta;
     bool em_execução;
@@ -554,6 +571,48 @@ bool raio_interseta_esfera(Raio raio, Vetor3 centro, float raio_esfera, float *d
     }
 
     return false;
+}
+
+/* Calcula o parâmetro 't' na reta (origem_reta + t * dir_reta) mais próximo do raio */
+static float reta_ponto_mais_próximo_do_raio(Vetor3 origem_reta, Vetor3 dir_reta, Raio raio, float *distância_entre_retas) {
+    Vetor3 w0 = vetor3_subtrair(origem_reta, raio.origem);
+    float a = vetor3_produto_escalar(dir_reta, dir_reta);
+    float b = vetor3_produto_escalar(dir_reta, raio.direção);
+    float c = vetor3_produto_escalar(raio.direção, raio.direção);
+    float d = vetor3_produto_escalar(dir_reta, w0);
+    float e = vetor3_produto_escalar(raio.direção, w0);
+
+    float denominador = a * c - b * b;
+    float t_reta = 0.0f;
+    float t_raio = 0.0f;
+
+    if (denominador < ÉPSILON) {
+        t_reta = 0.0f;
+        t_raio = b > c ? (d / b) : (e / c);
+    } else {
+        t_reta = (b * e - c * d) / denominador;
+        t_raio = (a * e - b * d) / denominador;
+    }
+
+    if (distância_entre_retas) {
+        if (t_raio < 0.0f) {
+            t_raio = 0.0f;
+        }
+        Vetor3 p_reta = vetor3_somar(origem_reta, vetor3_escalar(dir_reta, t_reta));
+        Vetor3 p_raio = vetor3_somar(raio.origem, vetor3_escalar(raio.direção, t_raio));
+        *distância_entre_retas = vetor3_comprimento(vetor3_subtrair(p_reta, p_raio));
+    }
+
+    return t_reta;
+}
+
+static Vetor3 gizmo_direção_eixo(Eixo_Gizmo eixo) {
+    switch (eixo) {
+        case EIXO_X: return (Vetor3){ 1.0f, 0.0f, 0.0f };
+        case EIXO_Y: return (Vetor3){ 0.0f, 1.0f, 0.0f };
+        case EIXO_Z: return (Vetor3){ 0.0f, 0.0f, 1.0f };
+        default:     return (Vetor3){ 0.0f, 0.0f, 0.0f };
+    }
 }
 
 /* ============================================================================
@@ -1073,8 +1132,8 @@ void tela_desenhar_triângulo(Tela *tela, Vetor4 v0, Vetor4 v1, Vetor4 v2, Cor_R
 
     if (min_x < 0) min_x = 0;
     if (min_y < 0) min_y = 0;
-    if (max_x >= (int32_t)tela->largura)  max_x = (int32_t)tela->largura - 1;
-    if (max_y >= (int32_t)tela->altura)   max_y = (int32_t)tela->altura - 1;
+    if (max_x >= (int32_t)tela->largura) max_x = (int32_t)tela->largura - 1;
+    if (max_y >= (int32_t)tela->altura)  max_y = (int32_t)tela->altura - 1;
 
     if (min_x > max_x || min_y > max_y) {
         return;
@@ -1089,31 +1148,68 @@ void tela_desenhar_triângulo(Tela *tela, Vetor4 v0, Vetor4 v1, Vetor4 v2, Cor_R
         .a = cor_base.a
     };
 
-    /* 4. Percorrer todos os píxeis dentro da caixa envolvente */
+    /* 4. Calcular os passos incrementais constantes das 3 funções de aresta
+     * Aresta 0: v1 -> v2 | Aresta 1: v2 -> v0 | Aresta 2: v0 -> v1 */
+    float passo_x0 = v2.y - v1.y;
+    float passo_y0 = v1.x - v2.x;
+
+    float passo_x1 = v0.y - v2.y;
+    float passo_y1 = v2.x - v0.x;
+
+    float passo_x2 = v1.y - v0.y;
+    float passo_y2 = v0.x - v1.x;
+
+    /* 5. Avaliar as funções de aresta apenas uma vez no canto inicial (min_x, min_y) */
+    float px_inicial = (float)min_x + 0.5f;
+    float py_inicial = (float)min_y + 0.5f;
+
+    float linha_w0 = função_aresta(v1.x, v1.y, v2.x, v2.y, px_inicial, py_inicial);
+    float linha_w1 = função_aresta(v2.x, v2.y, v0.x, v0.y, px_inicial, py_inicial);
+    float linha_w2 = função_aresta(v0.x, v0.y, v1.x, v1.y, px_inicial, py_inicial);
+
+    /* Pré-multiplicar as profundidades por inv_área para interpolação incremental de Z */
+    float z0_norm = v0.z * inv_área;
+    float z1_norm = v1.z * inv_área;
+    float z2_norm = v2.z * inv_área;
+
+    float passo_zx = passo_x0 * z0_norm + passo_x1 * z1_norm + passo_x2 * z2_norm;
+    float passo_zy = passo_y0 * z0_norm + passo_y1 * z1_norm + passo_y2 * z2_norm;
+    float linha_z  = linha_w0 * z0_norm + linha_w1 * z1_norm + linha_w2 * z2_norm;
+
+    /* 6. Ciclo incremental (apenas somas no ciclo interno) */
     for (int32_t y = min_y; y <= max_y; ++y) {
-        float py = (float)y + 0.5f; /* Amostragem no centro exato do píxel */
+        float w0 = linha_w0;
+        float w1 = linha_w1;
+        float w2 = linha_w2;
+        float z  = linha_z;
+
+        size_t deslocamento_linha = (size_t)y * (size_t)tela->largura;
 
         for (int32_t x = min_x; x <= max_x; ++x) {
-            float px = (float)x + 0.5f;
-
-            /* Avaliar as 3 funções de aresta */
-            float w0 = função_aresta(v1.x, v1.y, v2.x, v2.y, px, py);
-            float w1 = função_aresta(v2.x, v2.y, v0.x, v0.y, px, py);
-            float w2 = função_aresta(v0.x, v0.y, v1.x, v1.y, px, py);
-
             /* Se o centro do píxel estiver dentro ou nas bordas do triângulo */
             if (w0 >= 0.0f && w1 >= 0.0f && w2 >= 0.0f) {
-                /* Normalizar pesos baricêntricos */
-                w0 *= inv_área;
-                w1 *= inv_área;
-                w2 *= inv_área;
-
-                /* Interpolar a profundidade Z para o Z-Buffer */
-                float z = w0 * v0.z + w1 * v1.z + w2 * v2.z;
-
-                tela_desenhar_píxel(tela, x, y, z, cor_final);
+                /* Teste de profundidade direto para evitar chamadas de função por píxel */
+                if (z >= 0.0f && z <= 1.0f) {
+                    size_t índice = deslocamento_linha + (size_t)x;
+                    if (z < tela->profundidade[índice]) {
+                        tela->profundidade[índice] = z;
+                        tela->píxeis[índice] = cor_final.valor;
+                    }
+                }
             }
+
+            /* Avançar 1 píxel para a direita */
+            w0 += passo_x0;
+            w1 += passo_x1;
+            w2 += passo_x2;
+            z  += passo_zx;
         }
+
+        /* Avançar 1 linha para baixo */
+        linha_w0 += passo_y0;
+        linha_w1 += passo_y1;
+        linha_w2 += passo_y2;
+        linha_z  += passo_zy;
     }
 }
 
@@ -1239,6 +1335,55 @@ void renderizar_cena(Modelador *modelador) {
             }
         }
     }
+
+    /* 5. Desenhar Gizmo 3D de translação sobre a seleção (sempre visível à frente) */
+    if (modelador->gizmo.visível) {
+        const Estado_Gizmo *g = &modelador->gizmo;
+        const Eixo_Gizmo eixos[3] = { EIXO_X, EIXO_Y, EIXO_Z };
+        const Cor_RGBA cores_base[3] = {
+            { .r = 235, .g = 65,  .b = 65,  .a = 255 }, /* X: Vermelho */
+            { .r = 75,  .g = 215, .b = 85,  .a = 255 }, /* Y: Verde    */
+            { .r = 70,  .g = 140, .b = 245, .a = 255 }  /* Z: Azul     */
+        };
+        const Cor_RGBA cor_destaque = { .r = 255, .g = 230, .b = 60, .a = 255 };
+
+        Vetor4 clip_origem = matriz4_multiplicar_vetor4(vp, (Vetor4){ g->origem.x, g->origem.y, g->origem.z, 1.0f });
+        if (clip_origem.w > câmara->plano_próximo) {
+            float inv_w0 = 1.0f / clip_origem.w;
+            int32_t ox = (int32_t)(((clip_origem.x * inv_w0) + 1.0f) * meia_largura);
+            int32_t oy = (int32_t)((1.0f - (clip_origem.y * inv_w0)) * meia_altura);
+
+            for (int i = 0; i < 3; ++i) {
+                Vetor3 ponta = vetor3_somar(g->origem, vetor3_escalar(gizmo_direção_eixo(eixos[i]), g->comprimento));
+                Vetor4 clip_ponta = matriz4_multiplicar_vetor4(vp, (Vetor4){ ponta.x, ponta.y, ponta.z, 1.0f });
+
+                if (clip_ponta.w <= câmara->plano_próximo) {
+                    continue;
+                }
+
+                float inv_w1 = 1.0f / clip_ponta.w;
+                int32_t px = (int32_t)(((clip_ponta.x * inv_w1) + 1.0f) * meia_largura);
+                int32_t py = (int32_t)((1.0f - (clip_ponta.y * inv_w1)) * meia_altura);
+
+                bool destacado = (g->eixo_ativo == eixos[i]) || (g->eixo_ativo == EIXO_NENHUM && g->eixo_sob_rato == eixos[i]);
+                Cor_RGBA cor = destacado ? cor_destaque : cores_base[i];
+
+                /* Desenhar linha espessa (3x3 píxeis paralelos) para facilitar a visualização */
+                for (int32_t dy = -1; dy <= 1; ++dy) {
+                    for (int32_t dx = -1; dx <= 1; ++dx) {
+                        tela_desenhar_linha(tela, ox + dx, oy + dy, px + dx, py + dy, cor);
+                    }
+                }
+
+                /* Desenhar ponta da seta (quadrado 7x7 píxeis) */
+                for (int32_t dy = -3; dy <= 3; ++dy) {
+                    for (int32_t dx = -3; dx <= 3; ++dx) {
+                        tela_desenhar_píxel(tela, px + dx, py + dy, 0.0f, cor);
+                    }
+                }
+            }
+        }
+    }
 }
 
 /* ============================================================================
@@ -1280,17 +1425,82 @@ void câmara_atualizar_órbita(Câmara *câmara, Estado_Rato rato) {
     câmara->posição = vetor3_somar(câmara->alvo, deslocamento);
 }
 
+static void malha_limpar_seleção(Malha *malha) {
+    for (size_t i = 0; i < malha->contagem_vértices; ++i) {
+        malha->vértices[i].selecionado = false;
+    }
+    for (size_t i = 0; i < malha->contagem_triângulos; ++i) {
+        malha->triângulos[i].selecionado = false;
+    }
+}
+static bool malha_calcular_centro_seleção(const Malha *malha, Vetor3 *centro_saída) {
+    if (malha->contagem_vértices == 0) {
+        return false;
+    }
+
+    bool *marcados = calloc(malha->contagem_vértices, sizeof(bool));
+    if (!marcados) {
+        return false;
+    }
+
+    for (size_t i = 0; i < malha->contagem_vértices; ++i) {
+        if (malha->vértices[i].selecionado) {
+            marcados[i] = true;
+        }
+    }
+
+    for (size_t i = 0; i < malha->contagem_triângulos; ++i) {
+        if (malha->triângulos[i].selecionado) {
+            marcados[malha->triângulos[i].índices[0]] = true;
+            marcados[malha->triângulos[i].índices[1]] = true;
+            marcados[malha->triângulos[i].índices[2]] = true;
+        }
+    }
+
+    Vetor3 soma = { 0.0f, 0.0f, 0.0f };
+    size_t contagem = 0;
+
+    for (size_t i = 0; i < malha->contagem_vértices; ++i) {
+        if (marcados[i]) {
+            soma = vetor3_somar(soma, malha->vértices[i].posição);
+            contagem++;
+        }
+    }
+
+    free(marcados);
+
+    if (contagem == 0) {
+        return false;
+    }
+
+    *centro_saída = vetor3_escalar(soma, 1.0f / (float)contagem);
+    return true;
+}
+
 void modelador_processar_interação(Modelador *modelador) {
     static bool botão_esquerdo_anterior = false;
     bool clique_novo = modelador->rato.botão_esquerdo && !botão_esquerdo_anterior;
+    bool soltou_botão = !modelador->rato.botão_esquerdo && botão_esquerdo_anterior;
     botão_esquerdo_anterior = modelador->rato.botão_esquerdo;
 
     /* 1. Atualizar a órbita e o zoom da câmara */
     câmara_atualizar_órbita(&modelador->câmara, modelador->rato);
 
-    /* 2. Processar seleção por Ray Picking ao clicar com o botão esquerdo */
-    if (!clique_novo) {
-        return;
+    Malha *malha = &modelador->malha_ativa;
+    Estado_Gizmo *gizmo = &modelador->gizmo;
+
+    /* 2. Atualizar posição e escala aparente do Gizmo */
+    gizmo->visível = malha_calcular_centro_seleção(malha, &gizmo->origem);
+    if (gizmo->visível) {
+        float dist_câmara = vetor3_comprimento(vetor3_subtrair(modelador->câmara.posição, gizmo->origem));
+        gizmo->comprimento = matemática_máximo(0.25f, dist_câmara * 0.18f);
+    } else {
+        gizmo->eixo_ativo = EIXO_NENHUM;
+        gizmo->eixo_sob_rato = EIXO_NENHUM;
+    }
+
+    if (soltou_botão) {
+        gizmo->eixo_ativo = EIXO_NENHUM;
     }
 
     Raio raio = câmara_gerar_raio(
@@ -1301,7 +1511,50 @@ void modelador_processar_interação(Modelador *modelador) {
         modelador->tela.altura
     );
 
-    Malha *malha = &modelador->malha_ativa;
+    /* 3. Se estiver a arrastar um eixo ativo do Gizmo, mover a seleção ao longo desse eixo */
+    if (gizmo->visível && gizmo->eixo_ativo != EIXO_NENHUM && modelador->rato.botão_esquerdo) {
+        Vetor3 dir = gizmo_direção_eixo(gizmo->eixo_ativo);
+        float t_atual = reta_ponto_mais_próximo_do_raio(gizmo->origem, dir, raio, nullptr);
+        float delta_t = t_atual - gizmo->parâmetro_anterior;
+
+        if (matemática_absoluto(delta_t) > ÉPSILON) {
+            Vetor3 deslocamento = vetor3_escalar(dir, delta_t);
+            malha_mover_seleção(malha, deslocamento);
+            gizmo->origem = vetor3_somar(gizmo->origem, deslocamento);
+        }
+        return; /* Bloquear seleção de malha enquanto arrasta o gizmo */
+    }
+
+    /* 4. Detetar se o cursor está sobre algum eixo do Gizmo (Hover / Picking) */
+    gizmo->eixo_sob_rato = EIXO_NENHUM;
+    if (gizmo->visível) {
+        float raio_tolerância = gizmo->comprimento * 0.12f;
+        float menor_dist = raio_tolerância;
+        const Eixo_Gizmo eixos[3] = { EIXO_X, EIXO_Y, EIXO_Z };
+
+        for (int i = 0; i < 3; ++i) {
+            Vetor3 dir = gizmo_direção_eixo(eixos[i]);
+            float dist_reta = 0.0f;
+            float t = reta_ponto_mais_próximo_do_raio(gizmo->origem, dir, raio, &dist_reta);
+
+            if (t >= 0.0f && t <= gizmo->comprimento && dist_reta < menor_dist) {
+                menor_dist = dist_reta;
+                gizmo->eixo_sob_rato = eixos[i];
+            }
+        }
+
+        if (clique_novo && gizmo->eixo_sob_rato != EIXO_NENHUM) {
+            gizmo->eixo_ativo = gizmo->eixo_sob_rato;
+            Vetor3 dir = gizmo_direção_eixo(gizmo->eixo_ativo);
+            gizmo->parâmetro_anterior = reta_ponto_mais_próximo_do_raio(gizmo->origem, dir, raio, nullptr);
+            return; /* Capturou o clique no gizmo; não altera a seleção da malha */
+        }
+    }
+
+    /* 5. Seleção normal de vértices ou faces se não clicou no Gizmo */
+    if (!clique_novo) {
+        return;
+    }
 
     if (modelador->modo == MODO_VÉRTICE) {
         size_t mais_próximo = SIZE_MAX;
@@ -1343,15 +1596,6 @@ void modelador_processar_interação(Modelador *modelador) {
         if (mais_próximo != SIZE_MAX) {
             malha->triângulos[mais_próximo].selecionado = !malha->triângulos[mais_próximo].selecionado;
         }
-    }
-}
-
-static void malha_limpar_seleção(Malha *malha) {
-    for (size_t i = 0; i < malha->contagem_vértices; ++i) {
-        malha->vértices[i].selecionado = false;
-    }
-    for (size_t i = 0; i < malha->contagem_triângulos; ++i) {
-        malha->triângulos[i].selecionado = false;
     }
 }
 
