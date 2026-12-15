@@ -408,11 +408,6 @@ void tela_desenhar_píxel(Tela* tela, int x, int y, float z, uint32_t cor) {
     }
 }
 
-// Função auxiliar estática para o produto vetorial 2D (área com sinal)
-static inline float produto_vetorial_2d(float ax, float ay, float bx, float by, float cx, float cy) {
-    return (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
-}
-
 void rasterizar_triângulo(Tela* tela, Vetor4 v0, Vetor4 v1, Vetor4 v2, uint32_t cor) {
     // 1. Rejeição rápida se algum vértice estiver atrás ou no plano da câmara
     if (v0.w <= 0.001f || v1.w <= 0.001f || v2.w <= 0.001f) {
