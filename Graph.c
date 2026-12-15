@@ -30,7 +30,7 @@ bool solve_linear_system(unsigned n, const double A[n][n], const double b[n], do
 void multiply_matrices(unsigned n, const double A[n][n], const double B[n][n], double C[n][n]);
 void qr_eigenvalues(unsigned n, const double complex A[n][n], double complex evals[n]);
 void free_matrix(unsigned m, double **matrix);
-double calculateEuclideanNorm(double *a, unsigned n);
+double calculate_euclidean_norm(unsigned n, double a[n]);
 double **allocate_zero_matrix(unsigned m, unsigned n);
 
 typedef struct Edge {
@@ -843,7 +843,7 @@ void free_matrix(unsigned m, double **matrix) {
   free(matrix);
 }
 
-double calculateEuclideanNorm(double *a, unsigned n) {
+double calculate_euclidean_norm(unsigned n, double a[n]) {
   if (!a) return 0;
   double norm = 0;
   for (unsigned i = 0; i < n; i++) norm += a[i] * a[i];
