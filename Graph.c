@@ -298,8 +298,8 @@ unsigned calculate_wiener_index(const Graph *g);
 unsigned calculate_wiener_polarity_index(const Graph *g);
 unsigned calculate_hosoya_index(const Graph *g);
 unsigned countInvalidEdges(const Graph *g);
-unsigned calculateDirectedUnweightedGirth(const Graph *g);
-unsigned calculateUndirectedUnweightedGirth(const Graph *g);
+unsigned calculate_directed_unweighted_girth(const Graph *g);
+unsigned calculate_undirected_unweighted_girth(const Graph *g);
 unsigned calculateUnweightedRadius(const Graph *g);
 unsigned calculateUnweightedDiameter(const Graph *g);
 unsigned countSpanningTrees(const Graph *g);
@@ -342,8 +342,8 @@ unsigned count_neighbors(const Graph *g, unsigned v);
 unsigned calculate_vertex_h_index(const Graph *g, unsigned v);
 unsigned get_neighbor(const Graph *g, unsigned v, unsigned i);
 unsigned get_neighborhood_size(const Graph *g, unsigned v, unsigned k);
-unsigned countCommonNeighbors(const Graph *g, unsigned u, unsigned v);
-unsigned countShortestPaths(const Graph *g, unsigned u, unsigned v);
+unsigned count_common_neighbors(const Graph *g, unsigned u, unsigned v);
+unsigned count_shortest_paths(const Graph *g, unsigned u, unsigned v);
 unsigned calculate_unweighted_distance(const Graph *g, unsigned u, unsigned v);
 unsigned count_matching_edges(const Graph *g, unsigned u, unsigned v);
 unsigned calculate_local_vertex_connectivity(const Graph *g, unsigned u, unsigned v);
@@ -357,7 +357,7 @@ unsigned count_matching_weighted_edges(const Graph *g, unsigned u, unsigned v, d
 unsigned get_unweighted_edge_occurrence(const Graph *g, unsigned v, const Edge *e);
 unsigned get_weighted_edge_occurrence(const Graph *g, unsigned v, const Edge *e);
 unsigned calculate_cut_size(const Graph *g, const bool *set);
-unsigned calculateBandwidth(const Graph *g, const unsigned *ordering);
+unsigned calculate_bandwidth(const Graph *g, const unsigned *ordering);
 unsigned calculate_layout_pathwidth(const Graph *g, const unsigned *ordering);
 unsigned count_subgraph_isomorphisms(const Graph *subgraph, const Graph *g);
 unsigned count_induced_subgraph_isomorphisms(const Graph *subgraph, const Graph *g);
@@ -392,7 +392,7 @@ unsigned *get_condensation_dag_ordering(const Graph *g);
 unsigned *calculateUnweightedDistances(const Graph *g, unsigned v);
 unsigned *get_pre_order_sort(const Graph *g, unsigned v);
 unsigned *get_post_order_sort(const Graph *g, unsigned v);
-unsigned *getBreadthFirstSort(const Graph *g, unsigned v);
+unsigned *get_breadth_first_sort(const Graph *g, unsigned v);
 unsigned *calculate_graphlet_degree_vector(const Graph *g, unsigned v);
 unsigned *findChinesePostmanTour(const Graph *g, unsigned *length);
 unsigned *findEulerianPathOrCircuit(const Graph *g, unsigned *length);
@@ -410,7 +410,7 @@ double calculateWeightedDiameter(const Graph *g);
 double calculate_density(const Graph *g);
 double calculateAverageClusteringCoefficient(const Graph *g);
 double calculate_directed_weighted_girth(const Graph *g);
-double calculateUndirectedWeightedGirth(const Graph *g);
+double calculate_undirected_weighted_girth(const Graph *g);
 double calculate_ford_fulkerson_min_cut(const Graph *g);
 double calculate_stoer_wagner_min_cut(const Graph *g);
 double calculate_brute_force_min_cut(const Graph *g);
@@ -4648,72 +4648,48 @@ unsigned countInvalidEdges(const Graph *g) {
   return n;
 }
 
-unsigned calculateDirectedUnweightedGirth(const Graph *g) {
-  if (!g || !g->edges) return UINT_MAX;
-  unsigned *queue = malloc(g->size * sizeof(unsigned));
-  unsigned *distances = malloc(g->size * sizeof(unsigned));
-  if (!queue || !distances) {
-    free(queue);
-    free(distances);
-    return UINT_MAX;
-  }
+unsigned calculate_directed_unweighted_girth(const Graph *g) {
+  if (!is_valid(g) || g->size == 0) return UINT_MAX;
   unsigned minimum = UINT_MAX;
   for (unsigned start = 0; start < g->size; start++) {
+    unsigned distances[g->size], queue[g->size], head = 0, tail = 0;
     for (unsigned v = 0; v < g->size; v++) distances[v] = UINT_MAX;
     distances[start] = 0;
-    unsigned head = 0, tail = 0;
     queue[tail++] = start;
     while (head < tail) {
       unsigned v = queue[head++];
       for (Edge *e = g->edges[v]; e; e = e->next)
-        if (e->destination == start) {
-          if (distances[v] + 1 < minimum) minimum = distances[v] + 1;
-        } else if (e->destination < g->size && distances[e->destination] == UINT_MAX) {
+        if (e->destination == start)
+          minimum = unsignedMinimum(minimum, distances[v] + 1);
+        else if (distances[e->destination] == UINT_MAX) {
           distances[e->destination] = distances[v] + 1;
           queue[tail++] = e->destination;
         }
     }
   }
-  free(queue);
-  free(distances);
   return minimum;
 }
 
-unsigned calculateUndirectedUnweightedGirth(const Graph *g) {
-  if (!g || !g->edges) return UINT_MAX;
-  unsigned *distances = malloc(g->size * sizeof(unsigned));
-  unsigned *parent = malloc(g->size * sizeof(unsigned));
-  unsigned *queue = malloc(g->size * sizeof(unsigned));
-  if (!distances || !parent || !queue) {
-    free(distances);
-    free(parent);
-    free(queue);
-    return UINT_MAX;
-  }
+unsigned calculate_undirected_unweighted_girth(const Graph *g) {
+  if (!is_valid(g) || g->size == 0) return UINT_MAX;
   unsigned minimum = UINT_MAX;
   for (unsigned start = 0; start < g->size; start++) {
+    unsigned distances[g->size], parent[g->size], queue[g->size], head = 0, tail = 0;
     for (unsigned v = 0; v < g->size; v++) distances[v] = parent[v] = UINT_MAX;
     distances[start] = 0;
-    unsigned head = 0, tail = 0;
     queue[tail++] = start;
     while (head < tail) {
       unsigned v = queue[head++];
       for (Edge *e = g->edges[v]; e; e = e->next)
-        if (e->destination < g->size) {
-          if (distances[e->destination] == UINT_MAX) {
-            distances[e->destination] = distances[v] + 1;
-            parent[e->destination] = v;
-            queue[tail++] = e->destination;
-          } else if (e->destination != parent[v]) {
-            unsigned length = distances[v] + distances[e->destination] + 1;
-            if (length < minimum) minimum = length;
-          }
+        if (distances[e->destination] == UINT_MAX) {
+          distances[e->destination] = distances[v] + 1;
+          parent[e->destination] = v;
+          queue[tail++] = e->destination;
+        } else if (e->destination != parent[v]) {
+          minimum = unsignedMinimum(minimum, distances[v] + distances[e->destination] + 1);
         }
     }
   }
-  free(distances);
-  free(parent);
-  free(queue);
   return minimum;
 }
 
@@ -5540,34 +5516,22 @@ unsigned get_neighborhood_size(const Graph *g, unsigned v, unsigned k) {
   return n;
 }
 
-unsigned countCommonNeighbors(const Graph *g, unsigned u, unsigned v) {
-  if (!g || !g->edges || u >= g->size || v >= g->size) return 0;
-  bool *neighbors = calloc(g->size, sizeof(bool));
-  if (!neighbors) return 0;
-  for (Edge *e = g->edges[u]; e; e = e->next)
-    if (e->destination < g->size)
-      neighbors[e->destination] = true;
-  unsigned n = 0;
-  for (Edge *e = g->edges[v]; e; e = e->next)
-    if (e->destination < g->size && neighbors[e->destination]) {
-      n++;
-      neighbors[e->destination] = false;
-    }
-  free(neighbors);
-  return n;
+unsigned count_common_neighbors(const Graph *g, unsigned u, unsigned v) {
+  if (!is_valid(g) || u >= g->size || v >= g->size) return 0;
+  bool u_neighbors[g->size] = {}, v_neighbors[g->size] = {};
+  for (Edge *e = g->edges[u]; e; e = e->next) u_neighbors[e->destination] = true;
+  for (Edge *e = g->edges[v]; e; e = e->next) v_neighbors[e->destination] = true;
+  unsigned count = 0;
+  for (unsigned i = 0; i < g->size; i++)
+    if (u_neighbors[i] && v_neighbors[i]) count++;
+  return count;
 }
 
-unsigned countShortestPaths(const Graph *g, unsigned u, unsigned v) {
-  if (!g || !g->edges || u >= g->size || v >= g->size) return 0;
-  double *distance = malloc(g->size * sizeof(*distance));
-  unsigned *paths = calloc(g->size, sizeof(*paths));
-  bool *visited = calloc(g->size, sizeof(*visited));
-  if (!distance || !paths || !visited) {
-    free(distance);
-    free(paths);
-    free(visited);
-    return 0;
-  }
+unsigned count_shortest_paths(const Graph *g, unsigned u, unsigned v) {
+  if (!is_valid(g) || u >= g->size || v >= g->size) return 0;
+  double distance[g->size];
+  unsigned paths[g->size] = {};
+  bool visited[g->size] = {};
   for (unsigned x = 0; x < g->size; x++) distance[x] = INFINITY;
   distance[u] = 0;
   paths[u] = 1;
@@ -5582,23 +5546,16 @@ unsigned countShortestPaths(const Graph *g, unsigned u, unsigned v) {
     if (x == UINT_MAX || x == v) break;
     visited[x] = true;
     for (Edge *e = g->edges[x]; e; e = e->next)
-      if (e->destination < g->size && !visited[e->destination]) {
+      if (!visited[e->destination]) {
         if (distance[x] + e->weight < distance[e->destination]) {
           distance[e->destination] = distance[x] + e->weight;
           paths[e->destination] = paths[x];
         } else if (distance[x] + e->weight == distance[e->destination]) {
-          if (paths[e->destination] > UINT_MAX - paths[x])
-            paths[e->destination] = UINT_MAX;
-          else
-            paths[e->destination] += paths[x];
+          paths[e->destination] = paths[e->destination] > UINT_MAX - paths[x] ? UINT_MAX : paths[e->destination] + paths[x];
         }
       }
   }
-  unsigned n = paths[v];
-  free(distance);
-  free(paths);
-  free(visited);
-  return n;
+  return paths[v];
 }
 
 unsigned calculate_unweighted_distance(const Graph *g, unsigned u, unsigned v) {
@@ -5803,23 +5760,19 @@ unsigned calculate_cut_size(const Graph *g, const bool *set) {
   return n;
 }
 
-unsigned calculateBandwidth(const Graph *g, const unsigned *ordering) {
-  if (!g || !ordering) return 0;
-  unsigned *position = malloc(g->size * sizeof(unsigned));
-  if (!position) return 0;
-  for (unsigned i = 0; i < g->size; i++)
-    if (ordering[i] < g->size)
-      position[ordering[i]] = i;
+unsigned calculate_bandwidth(const Graph *g, const unsigned *ordering) {
+  if (!is_valid(g) || g->size == 0 || !ordering) return 0;
+  unsigned position[g->size];
+  for (unsigned i = 0; i < g->size; i++) {
+    if (ordering[i] >= g->size) return 0;
+    position[ordering[i]] = i;
+  }
   unsigned bandwidth = 0;
   for (unsigned v = 0; v < g->size; v++)
-    for (Edge *e = g->edges[v]; e; e = e->next)
-      if (e->destination < g->size) {
-        unsigned i = position[v];
-        unsigned j = position[e->destination];
-        unsigned distance = i >= j ? i - j : j - i;
-        if (distance > bandwidth) bandwidth = distance;
-      }
-  free(position);
+    for (Edge *e = g->edges[v]; e; e = e->next) {
+      unsigned i = position[v], j = position[e->destination];
+      bandwidth = unsignedMaximum(bandwidth, i >= j ? i - j : j - i);
+    }
   return bandwidth;
 }
 
@@ -6664,19 +6617,14 @@ static void find_max_clique(
   return order;
 }
 
-[[nodiscard]] unsigned *getBreadthFirstSort(const Graph *g, unsigned v) {
+[[nodiscard]] unsigned *get_breadth_first_sort(const Graph *g, unsigned v) {
   if (!is_valid(g) || v >= g->size) return nullptr;
-  bool *visited = calloc(g->size, sizeof(bool));
   unsigned *result = malloc(g->size * sizeof(unsigned));
-  if (!visited || !result) {
-    free(visited);
-    free(result);
-    return nullptr;
-  }
-  unsigned head = 0;
-  unsigned tail = 0;
+  if (!result) return nullptr;
+  bool visited[g->size] = {};
+  unsigned head = 0, tail = 0;
   for (unsigned u = 0; u < g->size; u++) {
-    const unsigned start = u == 0 ? v : u <= v ? u - 1 : u;
+    unsigned start = u == 0 ? v : u <= v ? u - 1 : u;
     if (visited[start]) continue;
     visited[start] = true;
     result[tail++] = start;
@@ -6687,7 +6635,6 @@ static void find_max_clique(
           result[tail++] = e->destination;
         }
   }
-  free(visited);
   return result;
 }
 
@@ -7049,46 +6996,39 @@ double calculate_directed_weighted_girth(const Graph *g) {
   return girth < 0 ? -INFINITY : girth;
 }
 
-double calculateUndirectedWeightedGirth(const Graph *g) {
-  if (!g || !g->edges) return INFINITY;
-  double *distances = malloc(g->size * sizeof(double));
-  unsigned *parent = malloc(g->size * sizeof(unsigned));
-  bool *visited = malloc(g->size * sizeof(bool));
-  if (!distances || !parent || !visited) {
-    free(distances); free(parent); free(visited);
-    return INFINITY;
-  }
+double calculate_undirected_weighted_girth(const Graph *g) {
+  if (!is_valid(g) || g->size == 0) return INFINITY;
   double minimum = INFINITY;
   for (unsigned start = 0; start < g->size; start++) {
+    double distances[g->size];
+    unsigned parent[g->size];
+    bool visited[g->size] = {};
     for (unsigned v = 0; v < g->size; v++) {
       distances[v] = INFINITY;
       parent[v] = UINT_MAX;
-      visited[v] = false;
     }
     distances[start] = 0;
     while (true) {
       unsigned u = UINT_MAX;
-      double distance = INFINITY;
+      double best = INFINITY;
       for (unsigned v = 0; v < g->size; v++)
-        if (!visited[v] && distances[v] < distance) {
-          distance = distances[v];
+        if (!visited[v] && distances[v] < best) {
+          best = distances[v];
           u = v;
         }
       if (u == UINT_MAX) break;
       visited[u] = true;
       for (Edge *e = g->edges[u]; e; e = e->next)
-        if (e->destination < g->size && e->destination != parent[u]) {
-          if (visited[e->destination]) {
-            double cycle = distances[u] + distances[e->destination] + e->weight;
-            if (cycle < minimum) minimum = cycle;
-          } else if (distances[u] + e->weight < distances[e->destination]) {
+        if (e->destination != parent[u]) {
+          if (visited[e->destination])
+            minimum = fmin(minimum, distances[u] + distances[e->destination] + e->weight);
+          else if (distances[u] + e->weight < distances[e->destination]) {
             distances[e->destination] = distances[u] + e->weight;
             parent[e->destination] = u;
           }
         }
     }
   }
-  free(distances); free(parent); free(visited);
   return minimum;
 }
 
