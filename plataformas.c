@@ -22,13 +22,18 @@ typedef struct {
 
 typedef struct {
     Vetor3 posição;
-    Vetor3 velocidade;
-    Vetor3 tamanho; // Metade das dimensões (half-extents) para colisões AABB
-    Vetor3 rotação; // Ângulos de Euler (X, Y, Z) em radianos
-    uint32_t cor;   // Formato 0xRRGGBBAA
+    Vetor3 posição_base; // Ponto central ou inicial do movimento
+    Vetor3 amplitude;    // Distância máxima de deslocamento em X, Y e Z
+    Vetor3 velocidade;   // Deslocamento instantâneo neste fotograma (ou velocidade do jogador)
+    float frequência;    // Rapidez da oscilação (0.0f para plataformas estáticas)
+    float fase;          // Desfasamento inicial em radianos
+    Vetor3 tamanho;      // Metade das dimensões (half-extents) para colisões AABB
+    Vetor3 rotação;      // Ângulos de Euler (X, Y, Z) em radianos
+    uint32_t cor;        // Formato 0xRRGGBBAA
     bool no_chão;
-    bool a_saltar;  // Indica se o movimento ascendente atual veio de um salto ativo
+    bool a_saltar;
 } Entidade;
+
 
 typedef struct {
     Vetor3 posição;
@@ -45,6 +50,18 @@ typedef struct {
     int largura;
     int altura;
 } Tela;
+
+constexpr size_t MÁX_PLATAFORMAS = 8;
+
+typedef struct {
+    Entidade jogador;
+    Entidade objetivo;
+    Entidade plataformas[MÁX_PLATAFORMAS];
+    size_t total_plataformas;
+    Câmara câmara;
+    Matriz4 projeção;
+    float tempo_decorrido;
+} EstadoJogo;
 
 // ============================================================================
 // 2. MATEMÁTICA SEM BIBLIOTECAS (Aproximações Polinomiais / Séries)
@@ -126,6 +143,10 @@ bool verificar_colisão_aabb(Entidade a, Entidade b);
 void resolver_colisões_jogador(Entidade* jogador, const Entidade* plataformas, size_t total_plataformas);
 void atualizar_física(Entidade* jogador, const bool* estado_teclado, float delta_tempo);
 void atualizar_câmara(Câmara* câmara, Entidade alvo, float delta_tempo);
+void atualizar_plataformas(Entidade* plataformas, size_t quantidade, float tempo_total);
+void inicializar_nível(EstadoJogo* jogo, int largura_tela, int altura_tela);
+void atualizar_jogo(EstadoJogo* jogo, const bool* estado_teclado, float delta_tempo);
+void renderizar_jogo(Tela* tela, const EstadoJogo* jogo);
 
 // ============================================================================
 // 1. MATEMÁTICA BÁSICA E TRIGONOMETRIA SEM BIBLIOTECAS
@@ -732,6 +753,11 @@ void resolver_colisões_jogador(Entidade* jogador, const Entidade* plataformas, 
                     jogador->velocidade.y = 0.0f;
                 }
                 jogador->no_chão = true;
+
+                // Acompanha o deslocamento da plataforma móvel
+                jogador->posição.x += plat.velocidade.x;
+                jogador->posição.y += plat.velocidade.y;
+                jogador->posição.z += plat.velocidade.z;
             } else {
                 // O jogador bateu com a cabeça na base da plataforma (-Y)
                 jogador->posição.y -= sobreposição_y;
@@ -743,6 +769,7 @@ void resolver_colisões_jogador(Entidade* jogador, const Entidade* plataformas, 
             jogador->posição.z += (dz > 0.0f) ? sobreposição_z : -sobreposição_z;
             jogador->velocidade.z = 0.0f;
         }
+
     }
 }
 
@@ -818,7 +845,6 @@ void atualizar_física(Entidade* jogador, const bool* estado_teclado, float delt
     );
 }
 
-
 void atualizar_câmara(Câmara* câmara, Entidade alvo, float delta_tempo) {
     // Deslocamento da câmara em relação ao jogador (atrás em -Z e acima em +Y)
     constexpr Vetor3 DESLOCAMENTO = { 0.0f, 3.5f, -8.5f };
@@ -837,48 +863,142 @@ void atualizar_câmara(Câmara* câmara, Entidade alvo, float delta_tempo) {
     câmara->arfagem = -0.35f;
 }
 
+void atualizar_plataformas(Entidade* plataformas, size_t quantidade, float tempo_total) {
+    for (size_t i = 0; i < quantidade; i++) {
+        if (plataformas[i].frequência <= 0.0f) {
+            plataformas[i].velocidade = (Vetor3){ 0.0f, 0.0f, 0.0f };
+            continue;
+        }
+
+        Vetor3 posição_anterior = plataformas[i].posição;
+        float onda = seno(tempo_total * plataformas[i].frequência + plataformas[i].fase);
+
+        plataformas[i].posição.x = plataformas[i].posição_base.x + plataformas[i].amplitude.x * onda;
+        plataformas[i].posição.y = plataformas[i].posição_base.y + plataformas[i].amplitude.y * onda;
+        plataformas[i].posição.z = plataformas[i].posição_base.z + plataformas[i].amplitude.z * onda;
+
+        // Guarda o deslocamento exato deste fotograma para arrastar o jogador
+        plataformas[i].velocidade.x = plataformas[i].posição.x - posição_anterior.x;
+        plataformas[i].velocidade.y = plataformas[i].posição.y - posição_anterior.y;
+        plataformas[i].velocidade.z = plataformas[i].posição.z - posição_anterior.z;
+    }
+}
+
+void inicializar_nível(EstadoJogo* jogo, int largura_tela, int altura_tela) {
+    constexpr Vetor3 POSIÇÃO_INICIAL = { 0.0f, 2.0f, 0.0f };
+
+    jogo->jogador = (Entidade){
+        .posição    = POSIÇÃO_INICIAL,
+        .tamanho    = { 0.5f, 0.5f, 0.5f },
+        .cor        = 0xE63946FF
+    };
+
+    jogo->objetivo = (Entidade){
+        .posição    = { 0.0f, 5.2f, 26.0f },
+        .tamanho    = { 0.6f, 0.6f, 0.6f },
+        .cor        = 0xFFD166FF
+    };
+
+    // Plataformas estáticas e móveis (com posição_base, amplitude e frequência)
+    Entidade lista[] = {
+        { .posição = { 0.0f, -0.5f,  0.0f }, .tamanho = { 3.0f, 0.5f, 3.0f }, .cor = 0x457B9DFF },
+        { 
+            .posição      = { 0.0f, 0.5f, 7.0f }, 
+            .posição_base = { 0.0f, 0.5f, 7.0f }, 
+            .amplitude    = { 2.5f, 0.0f, 0.0f }, // Move-se 2.5 unidades para a esquerda/direita
+            .frequência   = 1.8f,
+            .tamanho      = { 2.0f, 0.5f, 2.0f }, 
+            .cor          = 0x2A9D8FFF 
+        },
+        { .posição = {  3.5f, 1.8f, 13.0f }, .tamanho = { 2.0f, 0.5f, 2.0f }, .cor = 0x2A9D8FFF },
+        { 
+            .posição      = { -2.5f, 3.0f, 19.0f }, 
+            .posição_base = { -2.5f, 3.0f, 19.0f }, 
+            .amplitude    = {  0.0f, 1.2f,  0.0f }, // Elevador vertical
+            .frequência   = 1.5f,
+            .tamanho      = { 2.0f, 0.5f, 2.0f }, 
+            .cor          = 0x2A9D8FFF 
+        },
+        { .posição = { 0.0f, 4.0f, 26.0f }, .tamanho = { 3.0f, 0.5f, 3.0f }, .cor = 0x1D3557FF }
+    };
+
+    jogo->total_plataformas = sizeof(lista) / sizeof(lista[0]);
+    for (size_t i = 0; i < jogo->total_plataformas; i++) {
+        jogo->plataformas[i] = lista[i];
+    }
+
+    jogo->câmara = (Câmara){
+        .posição        = { 0.0f, 5.5f, -8.5f },
+        .arfagem        = -0.35f,
+        .campo_visão    = 1.04719755f,
+        .plano_próximo  = 0.1f,
+        .plano_distante = 100.0f
+    };
+
+    jogo->projeção = matriz4_projeção_perspetiva(
+        jogo->câmara.campo_visão,
+        (float)largura_tela / (float)altura_tela,
+        jogo->câmara.plano_próximo,
+        jogo->câmara.plano_distante
+    );
+
+    jogo->tempo_decorrido = 0.0f;
+}
+
+void atualizar_jogo(EstadoJogo* jogo, const bool* estado_teclado, float delta_tempo) {
+    constexpr Vetor3 POSIÇÃO_INICIAL = { 0.0f, 2.0f, 0.0f };
+    jogo->tempo_decorrido += delta_tempo;
+
+    // 1. Atualiza plataformas móveis primeiro
+    atualizar_plataformas(jogo->plataformas, jogo->total_plataformas, jogo->tempo_decorrido);
+
+    // 2. Física, colisões e câmara
+    atualizar_física(&jogo->jogador, estado_teclado, delta_tempo);
+    resolver_colisões_jogador(&jogo->jogador, jogo->plataformas, jogo->total_plataformas);
+    atualizar_câmara(&jogo->câmara, jogo->jogador, delta_tempo);
+
+    // 3. Animação de rotação do cubo objetivo
+    jogo->objetivo.rotação.y = normalizar_ângulo(jogo->objetivo.rotação.y + 1.8f * delta_tempo);
+    jogo->objetivo.rotação.x = normalizar_ângulo(jogo->objetivo.rotação.x + 0.9f * delta_tempo);
+
+    // 4. Verifica queda ou vitória
+    if (jogo->jogador.posição.y < -15.0f || verificar_colisão_aabb(jogo->jogador, jogo->objetivo)) {
+        jogo->jogador.posição    = POSIÇÃO_INICIAL;
+        jogo->jogador.velocidade = (Vetor3){ 0.0f, 0.0f, 0.0f };
+    }
+}
+
+void renderizar_jogo(Tela* tela, const EstadoJogo* jogo) {
+    constexpr Vetor3 DIREÇÃO_LUZ = { 0.4f, 0.8f, -0.5f };
+
+    tela_limpar(tela, 0x8ECAE6FF);
+
+    Matriz4 vista = matriz4_vista(jogo->câmara);
+    Matriz4 vista_projeção = matriz4_multiplicar(vista, jogo->projeção);
+
+    for (size_t i = 0; i < jogo->total_plataformas; i++) {
+        desenhar_caixa(tela, jogo->plataformas[i], vista_projeção, DIREÇÃO_LUZ);
+    }
+
+    desenhar_sombra_projetada(tela, jogo->jogador, jogo->plataformas, jogo->total_plataformas, vista_projeção);
+    desenhar_sombra_projetada(tela, jogo->objetivo, jogo->plataformas, jogo->total_plataformas, vista_projeção);
+
+    desenhar_caixa(tela, jogo->objetivo, vista_projeção, DIREÇÃO_LUZ);
+    desenhar_caixa(tela, jogo->jogador, vista_projeção, DIREÇÃO_LUZ);
+}
+
 int main(void) {
     constexpr int LARGURA = 800;
     constexpr int ALTURA  = 600;
 
-    // 1. Inicialização da SDL3
-    if (!SDL_Init(SDL_INIT_VIDEO)) {
-        SDL_Log("Erro ao inicializar SDL3: %s", SDL_GetError());
-        return 1;
-    }
+    if (!SDL_Init(SDL_INIT_VIDEO)) return 1;
 
     SDL_Window* janela = SDL_CreateWindow("Plataformas 3D - C23", LARGURA, ALTURA, 0);
-    if (!janela) {
-        SDL_Log("Erro ao criar janela: %s", SDL_GetError());
-        SDL_Quit();
-        return 1;
-    }
+    SDL_Renderer* renderizador = janela ? SDL_CreateRenderer(janela, NULL) : NULL;
+    SDL_Texture* textura = renderizador ? SDL_CreateTexture(
+        renderizador, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_STREAMING, LARGURA, ALTURA
+    ) : NULL;
 
-    SDL_Renderer* renderizador = SDL_CreateRenderer(janela, NULL);
-    if (!renderizador) {
-        SDL_Log("Erro ao criar renderizador: %s", SDL_GetError());
-        SDL_DestroyWindow(janela);
-        SDL_Quit();
-        return 1;
-    }
-
-    // Textura de streaming para transferir o framebuffer da CPU para a GPU a cada fotograma
-    SDL_Texture* textura = SDL_CreateTexture(
-        renderizador,
-        SDL_PIXELFORMAT_RGBA8888,
-        SDL_TEXTUREACCESS_STREAMING,
-        LARGURA,
-        ALTURA
-    );
-    if (!textura) {
-        SDL_Log("Erro ao criar textura: %s", SDL_GetError());
-        SDL_DestroyRenderer(renderizador);
-        SDL_DestroyWindow(janela);
-        SDL_Quit();
-        return 1;
-    }
-
-    // 2. Alocação dos buffers da Tela (Framebuffer RGBA e Z-Buffer)
     size_t total_píxeis = (size_t)LARGURA * (size_t)ALTURA;
     Tela tela = {
         .píxeis       = malloc(total_píxeis * sizeof(uint32_t)),
@@ -887,126 +1007,46 @@ int main(void) {
         .altura       = ALTURA
     };
 
-    if (!tela.píxeis || !tela.profundidade) {
+    if (!textura || !tela.píxeis || !tela.profundidade) {
         free(tela.píxeis);
         free(tela.profundidade);
-        SDL_DestroyTexture(textura);
-        SDL_DestroyRenderer(renderizador);
-        SDL_DestroyWindow(janela);
+        if (textura) SDL_DestroyTexture(textura);
+        if (renderizador) SDL_DestroyRenderer(renderizador);
+        if (janela) SDL_DestroyWindow(janela);
         SDL_Quit();
         return 1;
     }
 
-    // 3. Configuração do Jogador, Câmara e Nível
-    constexpr Vetor3 POSIÇÃO_INICIAL = { 0.0f, 2.0f, 0.0f };
+    EstadoJogo jogo = {0};
+    inicializar_nível(&jogo, LARGURA, ALTURA);
 
-    Entidade jogador = {
-        .posição    = POSIÇÃO_INICIAL,
-        .velocidade = { 0.0f, 0.0f, 0.0f },
-        .tamanho    = { 0.5f, 0.5f, 0.5f },
-        .cor        = 0xE63946FF, // Vermelho coral
-        .no_chão    = false
-    };
-
-    Entidade objetivo = {
-        .posição    = { 0.0f, 5.2f, 26.0f },
-        .velocidade = { 0.0f, 0.0f, 0.0f },
-        .tamanho    = { 0.6f, 0.6f, 0.6f },
-        .cor        = 0xFFD166FF, // Amarelo dourado
-        .no_chão    = false
-    };
-
-    // Plataformas do nível (posição central e half-extents)
-    const Entidade plataformas[] = {
-        { .posição = {  0.0f, -0.5f,  0.0f }, .tamanho = { 3.0f, 0.5f, 3.0f }, .cor = 0x457B9DFF },
-        { .posição = {  0.0f,  0.5f,  7.0f }, .tamanho = { 2.0f, 0.5f, 2.0f }, .cor = 0x2A9D8FFF },
-        { .posição = {  3.5f,  1.8f, 13.0f }, .tamanho = { 2.0f, 0.5f, 2.0f }, .cor = 0x2A9D8FFF },
-        { .posição = { -2.5f,  3.0f, 19.0f }, .tamanho = { 2.0f, 0.5f, 2.0f }, .cor = 0x2A9D8FFF },
-        { .posição = {  0.0f,  4.0f, 26.0f }, .tamanho = { 3.0f, 0.5f, 3.0f }, .cor = 0x1D3557FF }
-    };
-    constexpr size_t TOTAL_PLATAFORMAS = sizeof(plataformas) / sizeof(plataformas[0]);
-
-    Câmara câmara = {
-        .posição        = { 0.0f, 5.5f, -8.5f },
-        .guinada        = 0.0f,
-        .arfagem        = -0.35f,
-        .campo_visão    = 1.04719755f, // 60 graus em radianos (PI / 3)
-        .plano_próximo  = 0.1f,
-        .plano_distante = 100.0f
-    };
-
-    Matriz4 projeção = matriz4_projeção_perspetiva(
-        câmara.campo_visão,
-        (float)LARGURA / (float)ALTURA,
-        câmara.plano_próximo,
-        câmara.plano_distante
-    );
-
-    constexpr Vetor3 DIREÇÃO_LUZ = { 0.4f, 0.8f, -0.5f };
-
-    // 4. Ciclo Principal do Jogo
     uint64_t tempo_anterior = SDL_GetTicksNS();
     bool a_correr = true;
 
     while (a_correr) {
-        // Cálculo do delta_tempo em segundos (com limite máximo para estabilidade)
         uint64_t tempo_atual = SDL_GetTicksNS();
         float delta_tempo = (float)(tempo_atual - tempo_anterior) * 1e-9f;
         tempo_anterior = tempo_atual;
         if (delta_tempo > 0.05f) delta_tempo = 0.05f;
 
-        // Processamento de eventos da janela
         SDL_Event evento;
         while (SDL_PollEvent(&evento)) {
-            if (evento.type == SDL_EVENT_QUIT) {
-                a_correr = false;
-            } else if (evento.type == SDL_EVENT_KEY_DOWN && evento.key.scancode == SDL_SCANCODE_ESCAPE) {
+            if (evento.type == SDL_EVENT_QUIT ||
+               (evento.type == SDL_EVENT_KEY_DOWN && evento.key.scancode == SDL_SCANCODE_ESCAPE)) {
                 a_correr = false;
             }
         }
 
         const bool* estado_teclado = SDL_GetKeyboardState(NULL);
+        atualizar_jogo(&jogo, estado_teclado, delta_tempo);
+        renderizar_jogo(&tela, &jogo);
 
-        // Atualização de física, colisões e câmara
-        atualizar_física(&jogador, estado_teclado, delta_tempo);
-        resolver_colisões_jogador(&jogador, plataformas, TOTAL_PLATAFORMAS);
-        atualizar_câmara(&câmara, jogador, delta_tempo);
-
-        // Anima a rotação do cubo objetivo
-        objetivo.rotação.y = normalizar_ângulo(objetivo.rotação.y + 1.8f * delta_tempo);
-        objetivo.rotação.x = normalizar_ângulo(objetivo.rotação.x + 0.9f * delta_tempo);
-
-        // Reinicia se cair no abismo ou alcançar o cubo dourado
-        if (jogador.posição.y < -15.0f || verificar_colisão_aabb(jogador, objetivo)) {
-            jogador.posição    = POSIÇÃO_INICIAL;
-            jogador.velocidade = (Vetor3){ 0.0f, 0.0f, 0.0f };
-        }
-
-        // Renderização por Software
-        tela_limpar(&tela, 0x8ECAE6FF); // Céu azul claro
-
-        Matriz4 vista = matriz4_vista(câmara);
-        Matriz4 vista_projeção = matriz4_multiplicar(vista, projeção);
-
-        for (size_t i = 0; i < TOTAL_PLATAFORMAS; i++) {
-            desenhar_caixa(&tela, plataformas[i], vista_projeção, DIREÇÃO_LUZ);
-        }
-
-        // Desenha as sombras projetadas sobre as plataformas
-        desenhar_sombra_projetada(&tela, jogador, plataformas, TOTAL_PLATAFORMAS, vista_projeção);
-        desenhar_sombra_projetada(&tela, objetivo, plataformas, TOTAL_PLATAFORMAS, vista_projeção);
-
-        desenhar_caixa(&tela, objetivo, vista_projeção, DIREÇÃO_LUZ);
-        desenhar_caixa(&tela, jogador, vista_projeção, DIREÇÃO_LUZ);
-
-        // Envia o framebuffer da CPU para a textura SDL3 e apresenta no ecrã
         SDL_UpdateTexture(textura, NULL, tela.píxeis, LARGURA * (int)sizeof(uint32_t));
         SDL_RenderClear(renderizador);
         SDL_RenderTexture(renderizador, textura, NULL, NULL);
         SDL_RenderPresent(renderizador);
     }
 
-    // 5. Libertação limpa de todos os recursos (zero fugas no LeakSanitizer)
     free(tela.píxeis);
     free(tela.profundidade);
     SDL_DestroyTexture(textura);
