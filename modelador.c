@@ -231,6 +231,7 @@ void tela_limpar(Tela *tela, Cor_RGBA cor_fundo);
 void tela_desenhar_píxel(Tela *tela, int32_t x, int32_t y, float z, Cor_RGBA cor);
 void tela_desenhar_linha(Tela *tela, int32_t x0, int32_t y0, int32_t x1, int32_t y1, Cor_RGBA cor);
 void tela_desenhar_triângulo(Tela *tela, Vetor4 v0, Vetor4 v1, Vetor4 v2, Cor_RGBA cor_base, float intensidade_luz);
+void tela_desenhar_segmento_3d(Tela *tela, Matriz4 vp, float plano_próximo, Vetor3 p0, Vetor3 p1, Cor_RGBA cor);
 void renderizar_cena(Modelador *modelador);
 
 /* --- Ciclo Principal (SDL3 apenas para Janela/Píxeis/Eventos) --- */
@@ -1340,20 +1341,121 @@ void tela_desenhar_triângulo(Tela *tela, Vetor4 v0, Vetor4 v1, Vetor4 v2, Cor_R
     }
 }
 
+void tela_desenhar_segmento_3d(Tela *tela, Matriz4 vp, float plano_próximo, Vetor3 p0, Vetor3 p1, Cor_RGBA cor) {
+    Vetor4 clip0 = matriz4_multiplicar_vetor4(vp, (Vetor4){ p0.x, p0.y, p0.z, 1.0f });
+    Vetor4 clip1 = matriz4_multiplicar_vetor4(vp, (Vetor4){ p1.x, p1.y, p1.z, 1.0f });
+
+    /* Descartar se ambos os extremos estiverem atrás da câmara */
+    if (clip0.w <= plano_próximo && clip1.w <= plano_próximo) {
+        return;
+    }
+
+    /* Recortar contra o plano próximo (w = plano_próximo) */
+    if (clip0.w <= plano_próximo) {
+        float t = (plano_próximo - clip0.w) / (clip1.w - clip0.w);
+        clip0.x += t * (clip1.x - clip0.x);
+        clip0.y += t * (clip1.y - clip0.y);
+        clip0.z += t * (clip1.z - clip0.z);
+        clip0.w = plano_próximo;
+    } else if (clip1.w <= plano_próximo) {
+        float t = (plano_próximo - clip1.w) / (clip0.w - clip1.w);
+        clip1.x += t * (clip0.x - clip1.x);
+        clip1.y += t * (clip0.y - clip1.y);
+        clip1.z += t * (clip0.z - clip1.z);
+        clip1.w = plano_próximo;
+    }
+
+    float inv_w0 = 1.0f / clip0.w;
+    float inv_w1 = 1.0f / clip1.w;
+
+    float meia_largura = (float)tela->largura * 0.5f;
+    float meia_altura  = (float)tela->altura * 0.5f;
+
+    float x0 = ((clip0.x * inv_w0) + 1.0f) * meia_largura;
+    float y0 = (1.0f - (clip0.y * inv_w0)) * meia_altura;
+    float z0 = clip0.z * inv_w0;
+
+    float x1 = ((clip1.x * inv_w1) + 1.0f) * meia_largura;
+    float y1 = (1.0f - (clip1.y * inv_w1)) * meia_altura;
+    float z1 = clip1.z * inv_w1;
+
+    /* Recorte paramétrico (Liang-Barsky) ao retângulo visível do ecrã */
+    float dx = x1 - x0;
+    float dy = y1 - y0;
+    float dz = z1 - z0;
+
+    float t_min = 0.0f;
+    float t_max = 1.0f;
+
+    const float max_x = (float)tela->largura - 1.0f;
+    const float max_y = (float)tela->altura - 1.0f;
+
+    const float p[4] = { -dx, dx, -dy, dy };
+    const float q[4] = { x0, max_x - x0, y0, max_y - y0 };
+
+    for (int i = 0; i < 4; ++i) {
+        if (matemática_absoluto(p[i]) < ÉPSILON) {
+            if (q[i] < 0.0f) {
+                return; /* Linha paralela e fora do ecrã */
+            }
+        } else {
+            float t = q[i] / p[i];
+            if (p[i] < 0.0f) {
+                if (t > t_min) t_min = t;
+            } else {
+                if (t < t_max) t_max = t;
+            }
+        }
+    }
+
+    if (t_min > t_max) {
+        return; /* Linha totalmente fora do ecrã */
+    }
+
+    /* Ajustar extremos visíveis */
+    float vx0 = x0 + t_min * dx;
+    float vy0 = y0 + t_min * dy;
+    float vz0 = z0 + t_min * dz;
+
+    float vx1 = x0 + t_max * dx;
+    float vy1 = y0 + t_max * dy;
+    float vz1 = z0 + t_max * dz;
+
+    float vdx = vx1 - vx0;
+    float vdy = vy1 - vy0;
+    float vdz = vz1 - vz0;
+
+    float passos = matemática_máximo(matemática_absoluto(vdx), matemática_absoluto(vdy));
+    if (passos < 1.0f) {
+        tela_desenhar_píxel(tela, (int32_t)vx0, (int32_t)vy0, vz0, cor);
+        return;
+    }
+
+    float inc_x = vdx / passos;
+    float inc_y = vdy / passos;
+    float inc_z = vdz / passos;
+
+    float x = vx0;
+    float y = vy0;
+    float z = vz0;
+
+    int32_t total_passos = (int32_t)passos;
+    for (int32_t i = 0; i <= total_passos; ++i) {
+        tela_desenhar_píxel(tela, (int32_t)x, (int32_t)y, z, cor);
+        x += inc_x;
+        y += inc_y;
+        z += inc_z;
+    }
+}
+
 void renderizar_cena(Modelador *modelador) {
     Tela *tela = &modelador->tela;
     const Câmara *câmara = &modelador->câmara;
     const Malha *malha = &modelador->malha_ativa;
 
-    /* 1. Limpar fundo (cinzento escuro neutro) e reiniciar Z-Buffer */
     Cor_RGBA cor_fundo = { .r = 35, .g = 38, .b = 43, .a = 255 };
     tela_limpar(tela, cor_fundo);
 
-    if (malha->contagem_triângulos == 0) {
-        return;
-    }
-
-    /* 2. Construir matrizes de Vista e Perspetiva (Row-Major: VP = V * P) */
     float aspeto = (float)tela->largura / (float)tela->altura;
     Matriz4 vista = matriz4_olhar_para(câmara->posição, câmara->alvo, câmara->cima);
     Matriz4 projeção = matriz4_perspetiva(
@@ -1363,6 +1465,41 @@ void renderizar_cena(Modelador *modelador) {
         câmara->plano_distante
     );
     Matriz4 vp = matriz4_multiplicar(vista, projeção);
+
+    /* 0. Desenhar grelha de referência no plano Y = 0 */
+    constexpr int32_t raio_grelha = 10;
+    constexpr float espaçamento_grelha = 0.5f;
+    const float limite = (float)raio_grelha * espaçamento_grelha;
+
+    const Cor_RGBA cor_linha_grelha = { .r = 52,  .g = 56,  .b = 64,  .a = 255 };
+    const Cor_RGBA cor_eixo_x       = { .r = 140, .g = 55,  .b = 55,  .a = 255 };
+    const Cor_RGBA cor_eixo_z       = { .r = 55,  .g = 95,  .b = 155, .a = 255 };
+
+    for (int32_t i = -raio_grelha; i <= raio_grelha; ++i) {
+        float coord = (float)i * espaçamento_grelha;
+
+        /* Linhas paralelas ao eixo Z */
+        Cor_RGBA cor_z = (i == 0) ? cor_eixo_z : cor_linha_grelha;
+        tela_desenhar_segmento_3d(
+            tela, vp, câmara->plano_próximo,
+            (Vetor3){ coord, 0.0f, -limite },
+            (Vetor3){ coord, 0.0f,  limite },
+            cor_z
+        );
+
+        /* Linhas paralelas ao eixo X */
+        Cor_RGBA cor_x = (i == 0) ? cor_eixo_x : cor_linha_grelha;
+        tela_desenhar_segmento_3d(
+            tela, vp, câmara->plano_próximo,
+            (Vetor3){ -limite, 0.0f, coord },
+            (Vetor3){  limite, 0.0f, coord },
+            cor_x
+        );
+    }
+
+    if (malha->contagem_triângulos == 0) {
+        return;
+    }
 
     /* Luz direcional fixa vinda de cima/frente/direita */
     Vetor3 direção_luz = vetor3_normalizar((Vetor3){ 0.5f, 0.8f, 0.6f });
