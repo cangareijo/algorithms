@@ -64,10 +64,20 @@ typedef struct Triângulo {
     bool selecionado;
 } Triângulo;
 
+typedef struct Aresta {
+    uint32_t v0;
+    uint32_t v1;
+    bool selecionada;
+} Aresta;
+
 typedef struct Malha {
     Vértice *vértices;
     size_t contagem_vértices;
     size_t capacidade_vértices;
+
+    Aresta *arestas;
+    size_t contagem_arestas;
+    size_t capacidade_arestas;
 
     Triângulo *triângulos;
     size_t contagem_triângulos;
@@ -104,7 +114,8 @@ typedef struct Tela {
 typedef enum Modo_Edição : uint8_t {
     MODO_OBJETO,
     MODO_VÉRTICE,
-    MODO_FACE
+    MODO_FACE,
+    MODO_ARESTA
 } Modo_Edição;
 
 typedef enum Ferramenta_Ativa : uint8_t {
@@ -199,16 +210,18 @@ Matriz4 matriz4_perspetiva(float fov_rad, float aspeto, float próximo, float di
 
 /* --- Interseção e Seleção (Ray Picking) --- */
 Raio câmara_gerar_raio(const Câmara *câmara, float rato_x, float rato_y, uint32_t largura, uint32_t altura);
+bool raio_interseta_segmento(Raio raio, Vetor3 p0, Vetor3 p1, float raio_tolerância, float *distância_saída);
 bool raio_interseta_triângulo(Raio raio, Vetor3 v0, Vetor3 v1, Vetor3 v2, float *distância_saída);
 bool raio_interseta_esfera(Raio raio, Vetor3 centro, float raio_esfera, float *distância_saída);
 
 /* --- Gestão de Malha e Modelação --- */
 void malha_inicializar(Malha *malha);
 void malha_libertar(Malha *malha);
-void malha_criar_cubo(Malha *malha, float tamanho);
 void malha_recalcular_normais(Malha *malha);
+void malha_reconstruir_arestas(Malha *malha);
 void malha_extrudir_faces_selecionadas(Malha *malha, float distância);
 void malha_mover_seleção(Malha *malha, Vetor3 deslocamento);
+void malha_criar_cubo(Malha *malha, float tamanho);
 bool malha_exportar_obj(const Malha *malha, const char *caminho_ficheiro);
 
 /* --- Renderizador por Software --- */
@@ -512,6 +525,55 @@ Raio câmara_gerar_raio(const Câmara *câmara, float rato_x, float rato_y, uint
     };
 }
 
+bool raio_interseta_segmento(Raio raio, Vetor3 p0, Vetor3 p1, float raio_tolerância, float *distância_saída) {
+    Vetor3 u = vetor3_subtrair(p1, p0);
+    Vetor3 v = raio.direção;
+    Vetor3 w = vetor3_subtrair(p0, raio.origem);
+
+    float a = vetor3_produto_escalar(u, u);
+    float b = vetor3_produto_escalar(u, v);
+    float c = vetor3_produto_escalar(v, v);
+    float d = vetor3_produto_escalar(u, w);
+    float e = vetor3_produto_escalar(v, w);
+
+    float denominador = a * c - b * b;
+    float sc = 0.0f;
+    float tc = 0.0f;
+
+    if (denominador < ÉPSILON) {
+        sc = 0.0f;
+        tc = (b > c ? d / b : e / c);
+    } else {
+        sc = (b * e - c * d) / denominador;
+        tc = (a * e - b * d) / denominador;
+    }
+
+    if (sc < 0.0f) {
+        sc = 0.0f;
+        tc = e / c;
+    } else if (sc > 1.0f) {
+        sc = 1.0f;
+        tc = (e + b) / c;
+    }
+
+    if (tc < ÉPSILON) {
+        return false;
+    }
+
+    Vetor3 ponto_seg = vetor3_somar(p0, vetor3_escalar(u, sc));
+    Vetor3 ponto_raio = vetor3_somar(raio.origem, vetor3_escalar(v, tc));
+    float dist = vetor3_comprimento(vetor3_subtrair(ponto_seg, ponto_raio));
+
+    if (dist <= raio_tolerância) {
+        if (distância_saída) {
+            *distância_saída = tc;
+        }
+        return true;
+    }
+
+    return false;
+}
+
 /* Algoritmo de Möller–Trumbore para interseção Raio-Triângulo */
 bool raio_interseta_triângulo(Raio raio, Vetor3 v0, Vetor3 v1, Vetor3 v2, float *distância_saída) {
     Vetor3 aresta1 = vetor3_subtrair(v1, v0);
@@ -625,6 +687,7 @@ void malha_inicializar(Malha *malha) {
 
 void malha_libertar(Malha *malha) {
     free(malha->vértices);
+    free(malha->arestas);
     free(malha->triângulos);
     *malha = (Malha){ 0 };
 }
@@ -654,6 +717,46 @@ static bool malha_adicionar_vértice(Malha *malha, Vértice vértice, uint32_t *
     if (índice_saída) {
         *índice_saída = índice;
     }
+    return true;
+}
+
+static bool malha_adicionar_aresta_única(Malha *malha, uint32_t a, uint32_t b) {
+    if (a == b) {
+        return true;
+    }
+
+    uint32_t menor = a < b ? a : b;
+    uint32_t maior = a < b ? b : a;
+
+    for (size_t i = 0; i < malha->contagem_arestas; ++i) {
+        if (malha->arestas[i].v0 == menor && malha->arestas[i].v1 == maior) {
+            return true;
+        }
+    }
+
+    if (malha->contagem_arestas >= malha->capacidade_arestas) {
+        size_t nova_capacidade = malha->capacidade_arestas == 0 ? 64 : malha->capacidade_arestas * 2;
+        size_t bytes_necessários = 0;
+
+        if (ckd_mul(&bytes_necessários, nova_capacidade, sizeof(Aresta))) {
+            return false;
+        }
+
+        Aresta *novo_bloco = realloc(malha->arestas, bytes_necessários);
+        if (!novo_bloco) {
+            return false;
+        }
+
+        malha->arestas = novo_bloco;
+        malha->capacidade_arestas = nova_capacidade;
+    }
+
+    malha->arestas[malha->contagem_arestas] = (Aresta){
+        .v0 = menor,
+        .v1 = maior,
+        .selecionada = false
+    };
+    malha->contagem_arestas++;
     return true;
 }
 
@@ -717,9 +820,24 @@ void malha_recalcular_normais(Malha *malha) {
     }
 }
 
+void malha_reconstruir_arestas(Malha *malha) {
+    malha->contagem_arestas = 0;
+
+    for (size_t i = 0; i < malha->contagem_triângulos; ++i) {
+        uint32_t i0 = malha->triângulos[i].índices[0];
+        uint32_t i1 = malha->triângulos[i].índices[1];
+        uint32_t i2 = malha->triângulos[i].índices[2];
+
+        malha_adicionar_aresta_única(malha, i0, i1);
+        malha_adicionar_aresta_única(malha, i1, i2);
+        malha_adicionar_aresta_única(malha, i2, i0);
+    }
+}
+
 void malha_criar_cubo(Malha *malha, float tamanho) {
     /* Reiniciar contagens sem libertar a capacidade já alocada */
     malha->contagem_vértices = 0;
+    malha->contagem_arestas = 0;
     malha->contagem_triângulos = 0;
 
     float m = tamanho * 0.5f;
@@ -779,6 +897,7 @@ void malha_criar_cubo(Malha *malha, float tamanho) {
     }
 
     malha_recalcular_normais(malha);
+    malha_reconstruir_arestas(malha);
 }
 
 void malha_mover_seleção(Malha *malha, Vetor3 deslocamento) {
@@ -796,6 +915,13 @@ void malha_mover_seleção(Malha *malha, Vetor3 deslocamento) {
     for (size_t i = 0; i < malha->contagem_vértices; ++i) {
         if (malha->vértices[i].selecionado) {
             vértices_a_mover[i] = true;
+        }
+    }
+
+    for (size_t i = 0; i < malha->contagem_arestas; ++i) {
+        if (malha->arestas[i].selecionada) {
+            vértices_a_mover[malha->arestas[i].v0] = true;
+            vértices_a_mover[malha->arestas[i].v1] = true;
         }
     }
 
@@ -953,6 +1079,7 @@ void malha_extrudir_faces_selecionadas(Malha *malha, float distância) {
 
     free(mapa_vértices);
     malha_recalcular_normais(malha);
+    malha_reconstruir_arestas(malha);
 }
 
 bool malha_exportar_obj(const Malha *malha, const char *caminho_ficheiro) {
@@ -1336,6 +1463,41 @@ void renderizar_cena(Modelador *modelador) {
         }
     }
 
+    if (modelador->modo == MODO_ARESTA) {
+        for (size_t i = 0; i < malha->contagem_arestas; ++i) {
+            Aresta a = malha->arestas[i];
+            Vetor3 p0 = malha->vértices[a.v0].posição;
+            Vetor3 p1 = malha->vértices[a.v1].posição;
+
+            Vetor4 clip0 = matriz4_multiplicar_vetor4(vp, (Vetor4){ p0.x, p0.y, p0.z, 1.0f });
+            Vetor4 clip1 = matriz4_multiplicar_vetor4(vp, (Vetor4){ p1.x, p1.y, p1.z, 1.0f });
+
+            if (clip0.w <= câmara->plano_próximo || clip1.w <= câmara->plano_próximo) {
+                continue;
+            }
+
+            float inv_w0 = 1.0f / clip0.w;
+            float inv_w1 = 1.0f / clip1.w;
+
+            int32_t x0 = (int32_t)(((clip0.x * inv_w0) + 1.0f) * meia_largura);
+            int32_t y0 = (int32_t)((1.0f - (clip0.y * inv_w0)) * meia_altura);
+            int32_t x1 = (int32_t)(((clip1.x * inv_w1) + 1.0f) * meia_largura);
+            int32_t y1 = (int32_t)((1.0f - (clip1.y * inv_w1)) * meia_altura);
+
+            if (a.selecionada) {
+                Cor_RGBA cor_sel = { .r = 255, .g = 140, .b = 0, .a = 255 };
+                for (int32_t dy = -1; dy <= 1; ++dy) {
+                    for (int32_t dx = -1; dx <= 1; ++dx) {
+                        tela_desenhar_linha(tela, x0 + dx, y0 + dy, x1 + dx, y1 + dy, cor_sel);
+                    }
+                }
+            } else {
+                Cor_RGBA cor_normal = { .r = 90, .g = 180, .b = 255, .a = 255 };
+                tela_desenhar_linha(tela, x0, y0, x1, y1, cor_normal);
+            }
+        }
+    }
+
     /* 5. Desenhar Gizmo 3D de translação sobre a seleção (sempre visível à frente) */
     if (modelador->gizmo.visível) {
         const Estado_Gizmo *g = &modelador->gizmo;
@@ -1429,10 +1591,14 @@ static void malha_limpar_seleção(Malha *malha) {
     for (size_t i = 0; i < malha->contagem_vértices; ++i) {
         malha->vértices[i].selecionado = false;
     }
+    for (size_t i = 0; i < malha->contagem_arestas; ++i) {
+        malha->arestas[i].selecionada = false;
+    }
     for (size_t i = 0; i < malha->contagem_triângulos; ++i) {
         malha->triângulos[i].selecionado = false;
     }
 }
+
 static bool malha_calcular_centro_seleção(const Malha *malha, Vetor3 *centro_saída) {
     if (malha->contagem_vértices == 0) {
         return false;
@@ -1446,6 +1612,13 @@ static bool malha_calcular_centro_seleção(const Malha *malha, Vetor3 *centro_s
     for (size_t i = 0; i < malha->contagem_vértices; ++i) {
         if (malha->vértices[i].selecionado) {
             marcados[i] = true;
+        }
+    }
+
+    for (size_t i = 0; i < malha->contagem_arestas; ++i) {
+        if (malha->arestas[i].selecionada) {
+            marcados[malha->arestas[i].v0] = true;
+            marcados[malha->arestas[i].v1] = true;
         }
     }
 
@@ -1573,6 +1746,27 @@ void modelador_processar_interação(Modelador *modelador) {
 
         if (mais_próximo != SIZE_MAX) {
             malha->vértices[mais_próximo].selecionado = !malha->vértices[mais_próximo].selecionado;
+        }
+    } else if (modelador->modo == MODO_ARESTA) {
+        size_t mais_próxima = SIZE_MAX;
+        float menor_distância = 1e30f;
+        const float raio_seleção_aresta = 0.08f;
+
+        for (size_t i = 0; i < malha->contagem_arestas; ++i) {
+            Vetor3 p0 = malha->vértices[malha->arestas[i].v0].posição;
+            Vetor3 p1 = malha->vértices[malha->arestas[i].v1].posição;
+            float dist = 0.0f;
+
+            if (raio_interseta_segmento(raio, p0, p1, raio_seleção_aresta, &dist)) {
+                if (dist < menor_distância) {
+                    menor_distância = dist;
+                    mais_próxima = i;
+                }
+            }
+        }
+
+        if (mais_próxima != SIZE_MAX) {
+            malha->arestas[mais_próxima].selecionada = !malha->arestas[mais_próxima].selecionada;
         }
     } else if (modelador->modo == MODO_FACE) {
         size_t mais_próximo = SIZE_MAX;
@@ -1748,6 +1942,9 @@ int main(int argc, char *argv[]) {
                         case SDLK_2:
                             modelador.modo = MODO_VÉRTICE;
                             break;
+                        case SDLK_3:
+                            modelador.modo = MODO_ARESTA;
+                            break;
                         case SDLK_A:
                             malha_limpar_seleção(&modelador.malha_ativa);
                             break;
@@ -1837,15 +2034,20 @@ O programa arranca no Modo Face (podes alternar a qualquer momento):
   lado quadrado do cubo é formado por dois triângulos, clica nos dois para selecionar o lado inteiro.
 • Tecla 2 — Modo Vértice: Aparecem pequenos quadrados azuis nos cantos do cubo. Clica com o botão esquerdo num canto
   para o selecionar (fica laranja).
+• Tecla 3 — Modo Aresta: As linhas do modelo ficam destacadas a azul claro. Clica com o botão esquerdo numa linha para a
+  selecionar (fica laranja e mais espessa).
 • Tecla A: Limpa toda a seleção (tudo volta a cinzento/azul).
 
 3. Alterar a forma (Modelar)
 
-Depois de teres faces ou vértices selecionados a laranja:
+Depois de teres faces, vértices ou arestas selecionados a laranja:
 • Extrudir (E): Estando no Modo Face (1), prime E. A face selecionada projeta-se para fora, criando um novo bloco ligado
   ao cubo (como puxar uma gaveta ou criar um braço). Podes clicar numa das novas faces criadas e premir E novamente
   para continuar a construir.
-• Mover (Setas, PageUp, PageDown):
+• Mover com o Gizmo 3D (Rato): Quando existe uma seleção ativa, aparece um manipulador de 3 eixos (X a vermelho, Y a
+  verde, Z a azul) no centro da seleção. Passa o rato sobre um eixo (fica amarelo) e arrasta com o botão esquerdo para
+  mover livremente ao longo dessa direção.
+• Mover com o Teclado (Setas, PageUp, PageDown):
     • Seta Esquerda / Direita: Move a seleção no eixo X.
     • Seta Cima / Baixo: Move a seleção no eixo Z (para a frente/trás).
     • PageUp / PageDown: Move a seleção no eixo Y (para cima/baixo).
