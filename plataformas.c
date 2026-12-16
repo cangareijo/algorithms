@@ -24,6 +24,7 @@ typedef struct {
     Vetor3 posição;
     Vetor3 velocidade;
     Vetor3 tamanho; // Metade das dimensões (half-extents) para colisões AABB
+    Vetor3 rotação; // Ângulos de Euler (X, Y, Z) em radianos
     uint32_t cor;   // Formato 0xRRGGBBAA
     bool no_chão;
     bool a_saltar;  // Indica se o movimento ascendente atual veio de um salto ativo
@@ -533,32 +534,37 @@ static inline uint32_t aplicar_iluminação_rgba(uint32_t cor, float intensidade
 }
 
 void desenhar_caixa(Tela* tela, Entidade caixa, Matriz4 vista_projeção, Vetor3 direção_luz) {
-    float min_x = caixa.posição.x - caixa.tamanho.x;
-    float max_x = caixa.posição.x + caixa.tamanho.x;
-    float min_y = caixa.posição.y - caixa.tamanho.y;
-    float max_y = caixa.posição.y + caixa.tamanho.y;
-    float min_z = caixa.posição.z - caixa.tamanho.z;
-    float max_z = caixa.posição.z + caixa.tamanho.z;
+    // 1. Constrói a matriz de rotação combinada (Z * X * Y)
+    Matriz4 rot_x   = matriz4_rotação_x(caixa.rotação.x);
+    Matriz4 rot_y   = matriz4_rotação_y(caixa.rotação.y);
+    Matriz4 rot_z   = matriz4_rotação_z(caixa.rotação.z);
+    Matriz4 rotação = matriz4_multiplicar(matriz4_multiplicar(rot_z, rot_x), rot_y);
 
-    // 1. Os 8 vértices da caixa no espaço do mundo (sistema de mão esquerda: +Z para dentro)
-    Vetor4 vértices_mundo[8] = {
-        { min_x, min_y, min_z, 1.0f }, // 0: Frente-Inferior-Esquerda
-        { max_x, min_y, min_z, 1.0f }, // 1: Frente-Inferior-Direita
-        { max_x, max_y, min_z, 1.0f }, // 2: Frente-Superior-Direita
-        { min_x, max_y, min_z, 1.0f }, // 3: Frente-Superior-Esquerda
-        { min_x, min_y, max_z, 1.0f }, // 4: Trás-Inferior-Esquerda
-        { max_x, min_y, max_z, 1.0f }, // 5: Trás-Inferior-Direita
-        { max_x, max_y, max_z, 1.0f }, // 6: Trás-Superior-Direita
-        { min_x, max_y, max_z, 1.0f }  // 7: Trás-Superior-Esquerda
+    // 2. Matriz de modelo completa: Escala * Rotação * Translação (row-major)
+    Matriz4 escala     = matriz4_escala(caixa.tamanho);
+    Matriz4 translação = matriz4_translação(caixa.posição);
+    Matriz4 modelo     = matriz4_multiplicar(matriz4_multiplicar(escala, rotação), translação);
+
+    // Combina Modelo * Vista * Projeção numa única matriz
+    Matriz4 mvp = matriz4_multiplicar(modelo, vista_projeção);
+
+    // 3. Cubo unitário centrado na origem [-1, 1]
+    static constexpr Vetor4 vértices_locais[8] = {
+        { -1.0f, -1.0f, -1.0f, 1.0f }, // 0: Frente-Inferior-Esquerda
+        {  1.0f, -1.0f, -1.0f, 1.0f }, // 1: Frente-Inferior-Direita
+        {  1.0f,  1.0f, -1.0f, 1.0f }, // 2: Frente-Superior-Direita
+        { -1.0f,  1.0f, -1.0f, 1.0f }, // 3: Frente-Superior-Esquerda
+        { -1.0f, -1.0f,  1.0f, 1.0f }, // 4: Trás-Inferior-Esquerda
+        {  1.0f, -1.0f,  1.0f, 1.0f }, // 5: Trás-Inferior-Direita
+        {  1.0f,  1.0f,  1.0f, 1.0f }, // 6: Trás-Superior-Direita
+        { -1.0f,  1.0f,  1.0f, 1.0f }  // 7: Trás-Superior-Esquerda
     };
 
-    // 2. Transforma os 8 vértices para o espaço de recorte (Clip Space) uma única vez
     Vetor4 v[8];
     for (int i = 0; i < 8; i++) {
-        v[i] = matriz4_transformar_vetor4(vértices_mundo[i], vista_projeção);
+        v[i] = matriz4_transformar_vetor4(vértices_locais[i], mvp);
     }
 
-    // 3. Definição do tipo e dos dados das 6 faces (sentido horário visto de fora)
     typedef struct {
         int índices[4];
         Vetor3 normal;
@@ -573,13 +579,15 @@ void desenhar_caixa(Tela* tela, Entidade caixa, Matriz4 vista_projeção, Vetor3
         { { 4, 0, 1, 5 }, {  0.0f, -1.0f,  0.0f } }  // Base (-Y)
     };
 
-
-    // Normaliza a direção da luz (aponta da superfície para a fonte luminosa)
     Vetor3 luz_norm = vetor3_normalizar(direção_luz);
 
-    // 4. Calcula a cor iluminada de cada face e rasteriza os seus 2 triângulos
+    // 4. Roda a normal de cada face para calcular a iluminação dinâmica
     for (int i = 0; i < 6; i++) {
-        float intensidade = vetor3_produto_interno(faces[i].normal, luz_norm);
+        Vetor4 n_local  = { faces[i].normal.x, faces[i].normal.y, faces[i].normal.z, 0.0f };
+        Vetor4 n_rodada = matriz4_transformar_vetor4(n_local, rotação);
+        Vetor3 normal_mundo = { n_rodada.x, n_rodada.y, n_rodada.z };
+
+        float intensidade = vetor3_produto_interno(normal_mundo, luz_norm);
         uint32_t cor_face = aplicar_iluminação_rgba(caixa.cor, intensidade);
 
         int i0 = faces[i].índices[0];
@@ -963,6 +971,10 @@ int main(void) {
         atualizar_física(&jogador, estado_teclado, delta_tempo);
         resolver_colisões_jogador(&jogador, plataformas, TOTAL_PLATAFORMAS);
         atualizar_câmara(&câmara, jogador, delta_tempo);
+
+        // Anima a rotação do cubo objetivo
+        objetivo.rotação.y = normalizar_ângulo(objetivo.rotação.y + 1.8f * delta_tempo);
+        objetivo.rotação.x = normalizar_ângulo(objetivo.rotação.x + 0.9f * delta_tempo);
 
         // Reinicia se cair no abismo ou alcançar o cubo dourado
         if (jogador.posição.y < -15.0f || verificar_colisão_aabb(jogador, objetivo)) {
