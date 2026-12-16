@@ -424,7 +424,7 @@ double calculateRandicIndex(const Graph *g);
 double calculateZagrebIndex(const Graph *g);
 double calculateSecondZagrebIndex(const Graph *g);
 double calculate_natural_connectivity(const Graph *g);
-double calculatePercolationThreshold(const Graph *g);
+double calculate_percolation_threshold(const Graph *g);
 double calculateCorePeripheralScore(const Graph *g);
 double calculate_symmetry_ratio(const Graph *g);
 double calculate_vulnerability_index(const Graph *g);
@@ -445,7 +445,7 @@ double calculate_burts_constraint(const Graph *g, unsigned v);
 double calculate_local_efficiency(const Graph *g, unsigned v);
 double get_weight(const Graph *g, unsigned u, unsigned v);
 double calculate_weighted_distance(const Graph *g, unsigned u, unsigned v);
-double calculateEdmondsKarpMaximumFlow(const Graph *g, unsigned u, unsigned v);
+double calculate_edmonds_karp_maximum_flow(const Graph *g, unsigned u, unsigned v);
 double calculate_direct_investment(const Graph *g, unsigned u, unsigned v);
 double calculate_indirect_investment(const Graph *g, unsigned u, unsigned v);
 double calculate_hitting_time(const Graph *g, unsigned u, unsigned v);
@@ -454,7 +454,7 @@ double calculate_cosine_similarity(const Graph *g, unsigned u, unsigned v);
 double calculateSubgraphDensity(const Graph *g, const bool *set);
 double calculateConductance(const Graph *g, const bool *set);
 double calculateNormalizedCut(const Graph *g, const bool *set);
-double calculateModularity(const Graph *g, const unsigned *partition);
+double calculate_modularity(const Graph *g, const unsigned *partition);
 double calculatePathWeight(const Graph *g, const unsigned *path, unsigned length);
 
 double *calculate_degree_centrality(const Graph *g);
@@ -476,9 +476,9 @@ double *find_minimum_fractional_vertex_cover_by_bipartite_matching(const Graph *
 double *calculate_chromatic_polynomial(const Graph *g);
 double *calculate_characteristic_polynomial(const Graph *g);
 double *calculateBellmanFord(const Graph *g, unsigned v);
-double *calculateWeightedDistances(const Graph *g, unsigned v);
+double *calculate_weighted_distances(const Graph *g, unsigned v);
 
-double (*calculateGraphLayout(const Graph *g, unsigned iterations))[2];
+double (*calculate_graph_layout(const Graph *g, unsigned iterations))[2];
 
 double **calculate_all_pairs_weighted_distances(const Graph *g);
 double **calculate_all_pairs_weighted_distances_by_johnson(const Graph *g);
@@ -2383,20 +2383,17 @@ bool is_isomorphism(const Graph *g1, const Graph *g2, const unsigned *mapping) {
 }
 
 [[nodiscard]] bool *find_maximal_independent_set(const Graph *g) {
-  if (!is_valid(g)) return nullptr;
-  bool *independent = calloc(g->size, sizeof(bool));
-  if (!independent) return nullptr;
-  for (unsigned v = 0; v < g->size; v++) {
-    bool blocked = false;
-    for (Edge *e = g->edges[v]; e; e = e->next)
-      if (e->destination == v || independent[e->destination])
-        blocked = true;
-    for (unsigned u = 0; u < g->size; u++)
-      if (independent[u] && has_directed_edge(g, u, v))
-        blocked = true;
-    independent[v] = !blocked;
-  }
-  return independent;
+  if (!is_valid(g) || g->size == 0) return nullptr;
+  bool *in_set = calloc(g->size, sizeof(bool));
+  if (!in_set) return nullptr;
+  bool blocked[g->size] = {};
+  for (unsigned v = 0; v < g->size; v++)
+    if (!blocked[v]) {
+      in_set[v] = true;
+      blocked[v] = true;
+      for (Edge *e = g->edges[v]; e; e = e->next) blocked[e->destination] = true;
+    }
+  return in_set;
 }
 
 [[nodiscard]] bool *find_maximum_independent_set(const Graph *g) {
@@ -3567,13 +3564,13 @@ static void createCactusGraphDfs(
   double fl[g->size] = {};
   for (unsigned s = 1; s < g->size; s++) {
     unsigned t = p[s];
-    fl[s] = calculateEdmondsKarpMaximumFlow(g, s, t);
+    fl[s] = calculate_edmonds_karp_maximum_flow(g, s, t);
     for (unsigned v = s + 1; v < g->size; v++)
       if (p[v] == t) {
         Graph *copy = copy_graph(g);
         if (!copy) continue;
         add_weighted_directed_edge(copy, s, v, INFINITY);
-        bool reachable = calculateEdmondsKarpMaximumFlow(copy, s, t) <= fl[s] + 1e-9;
+        bool reachable = calculate_edmonds_karp_maximum_flow(copy, s, t) <= fl[s] + 1e-9;
         destroy_graph(copy);
         if (reachable) p[v] = s;
       }
@@ -5592,7 +5589,7 @@ unsigned calculate_local_vertex_connectivity(const Graph *g, unsigned u, unsigne
 unsigned calculate_local_edge_connectivity(const Graph *g, unsigned u, unsigned v) {
   Graph *unweighted = createUnweighted(g);
   if (!unweighted) return 0;
-  unsigned flow = (unsigned)round(calculateEdmondsKarpMaximumFlow(unweighted, u, v));
+  unsigned flow = (unsigned)round(calculate_edmonds_karp_maximum_flow(unweighted, u, v));
   destroy_graph(unweighted);
   return flow;
 }
@@ -6301,7 +6298,7 @@ static bool find_optimal_edge_coloring_recursive(const Graph *g, unsigned *color
   unsigned *partition = malloc(g->size * sizeof(unsigned));
   if (!partition) return nullptr;
   for (unsigned v = 0; v < g->size; v++) partition[v] = v;
-  double current_modularity = calculateModularity(g, partition);
+  double current_modularity = calculate_modularity(g, partition);
   bool active = true;
   while (active) {
     active = false;
@@ -6312,7 +6309,7 @@ static bool find_optimal_edge_coloring_recursive(const Graph *g, unsigned *color
       for (Edge *e = g->edges[u]; e; e = e->next) {
         if (e->destination >= g->size || partition[e->destination] == best_community) continue;
         partition[u] = partition[e->destination];
-        double next_modularity = calculateModularity(g, partition);
+        double next_modularity = calculate_modularity(g, partition);
         if (next_modularity > maximum_modularity) {
           maximum_modularity = next_modularity;
           best_community = partition[u];
@@ -7036,8 +7033,8 @@ double calculate_ford_fulkerson_min_cut(const Graph *g) {
   if (!is_valid(g) || g->size < 2) return 0;
   double cut = INFINITY;
   for (unsigned v = 1; v < g->size; v++) {
-    cut = fmin(cut, calculateEdmondsKarpMaximumFlow(g, 0, v));
-    cut = fmin(cut, calculateEdmondsKarpMaximumFlow(g, v, 0));
+    cut = fmin(cut, calculate_edmonds_karp_maximum_flow(g, 0, v));
+    cut = fmin(cut, calculate_edmonds_karp_maximum_flow(g, v, 0));
   }
   return cut;
 }
@@ -7242,101 +7239,64 @@ double calculate_natural_connectivity(const Graph *g) {
   return log(sum_exp / n);
 }
 
-double calculatePercolationThreshold(const Graph *g) {
-  if (!g || g->size <= 1 || !g->edges) return 0.0;
+double calculate_percolation_threshold(const Graph *g) {
+  if (!is_valid(g) || g->size <= 1) return NAN;
   unsigned total_edges = 0;
-  for (unsigned src = 0; src < g->size; src++)
-    for (Edge *e = g->edges[src]; e; e = e->next)
-      if (src < e->destination && e->destination < g->size)
-        total_edges++;
-  if (total_edges == 0) return 0.0;
-  unsigned *src_nodes = malloc(total_edges * sizeof(unsigned));
-  unsigned *dest_nodes = malloc(total_edges * sizeof(unsigned));
-  double *weights = malloc(total_edges * sizeof(double));
-  unsigned *parent = malloc(g->size * sizeof(unsigned));
-  unsigned *comp_size = malloc(g->size * sizeof(unsigned));
-  if (!src_nodes || !dest_nodes || !weights || !parent || !comp_size) {
-    free(src_nodes);
-    free(dest_nodes);
-    free(weights);
-    free(parent);
-    free(comp_size);
-    return 0.0;
+  for (unsigned v = 0; v < g->size; v++)
+    for (Edge *e = g->edges[v]; e; e = e->next)
+      if (v < e->destination) total_edges++;
+  if (total_edges == 0) return NAN;
+  unsigned from[total_edges], to[total_edges], order[total_edges];
+  unsigned idx = 0;
+  for (unsigned v = 0; v < g->size; v++)
+    for (Edge *e = g->edges[v]; e; e = e->next)
+      if (v < e->destination) {
+        from[idx] = v;
+        to[idx] = e->destination;
+        order[idx] = idx;
+        idx++;
+      }
+  const unsigned trials = 1000;
+  double sum = 0.0;
+  unsigned parent[g->size], rank[g->size];
+  for (unsigned t = 0; t < trials; t++) {
+    for (unsigned i = total_edges - 1; i > 0; i--) {
+      unsigned j = (unsigned)rand() % (i + 1);
+      unsigned tmp = order[i];
+      order[i] = order[j];
+      order[j] = tmp;
+    }
+    for (unsigned v = 0; v < g->size; v++) {
+      parent[v] = v;
+      rank[v] = 0;
+    }
+    unsigned largest = 1, added = 0;
+    for (unsigned i = 0; i < total_edges; i++) {
+      unsigned a = from[order[i]], b = to[order[i]];
+      while (parent[a] != a) a = parent[a] = parent[parent[a]];
+      while (parent[b] != b) b = parent[b] = parent[parent[b]];
+      added++;
+      if (a != b) {
+        if (rank[a] < rank[b]) {
+          unsigned tmp = a;
+          a = b;
+          b = tmp;
+        }
+        parent[b] = a;
+        rank[a] += rank[b] == rank[a];
+        unsigned comp_size = 0;
+        for (unsigned v = 0; v < g->size; v++) {
+          unsigned r = v;
+          while (parent[r] != r) r = parent[r];
+          if (r == a) comp_size++;
+        }
+        if (comp_size > largest) largest = comp_size;
+      }
+      if (largest * 2 > g->size) break;
+    }
+    sum += (double)added / total_edges;
   }
-  unsigned edge_idx = 0;
-  for (unsigned src = 0; src < g->size; src++)
-    for (Edge *e = g->edges[src]; e; e = e->next)
-      if (src < e->destination && e->destination < g->size) {
-        src_nodes[edge_idx] = src;
-        dest_nodes[edge_idx] = e->destination;
-        weights[edge_idx] = e->weight;
-        edge_idx++;
-      }
-  for (unsigned v = 0; v < g->size; v++) {
-    parent[v] = v;
-    comp_size[v] = 1;
-  }
-  for (unsigned gap = total_edges / 2; gap > 0; gap /= 2)
-    for (unsigned i = gap; i < total_edges; i++) {
-      double current_w = weights[i];
-      unsigned current_u = src_nodes[i];
-      unsigned current_v = dest_nodes[i];
-      unsigned j = i;
-      while (j >= gap && weights[j - gap] > current_w) {
-        weights[j] = weights[j - gap];
-        src_nodes[j] = src_nodes[j - gap];
-        dest_nodes[j] = dest_nodes[j - gap];
-        j -= gap;
-      }
-      weights[j] = current_w;
-      src_nodes[j] = current_u;
-      dest_nodes[j] = current_v;
-    }
-  double threshold_weight = 0.0;
-  bool threshold_reached = false;
-  unsigned giant_component_threshold = g->size / 2;
-  for (unsigned i = 0; i < total_edges; i++) {
-    unsigned root_u = src_nodes[i];
-    while (root_u != parent[root_u]) {
-      root_u = parent[root_u];
-    }
-    unsigned curr_u = src_nodes[i];
-    while (curr_u != root_u) {
-      unsigned next = parent[curr_u];
-      parent[curr_u] = root_u;
-      curr_u = next;
-    }
-    unsigned root_v = dest_nodes[i];
-    while (root_v != parent[root_v]) {
-      root_v = parent[root_v];
-    }
-    unsigned curr_v = dest_nodes[i];
-    while (curr_v != root_v) {
-      unsigned next = parent[curr_v];
-      parent[curr_v] = root_v;
-      curr_v = next;
-    }
-    if (root_u != root_v) {
-      if (comp_size[root_u] < comp_size[root_v]) {
-        unsigned temp = root_u;
-        root_u = root_v;
-        root_v = temp;
-      }
-      parent[root_v] = root_u;
-      comp_size[root_u] += comp_size[root_v];
-      if (comp_size[root_u] >= giant_component_threshold) {
-        threshold_weight = weights[i];
-        threshold_reached = true;
-        break;
-      }
-    }
-  }
-  free(src_nodes);
-  free(dest_nodes);
-  free(weights);
-  free(parent);
-  free(comp_size);
-  return threshold_reached ? threshold_weight : 0;
+  return sum / trials;
 }
 
 double calculateCorePeripheralScore(const Graph *g) {
@@ -7516,7 +7476,7 @@ double calculate_tsp_tour_weight(const Graph *g) {
 
 double calculateWeightedEccentricity(const Graph *g, unsigned v) {
   if (!g || v >= g->size) return -INFINITY;
-  double *distance = calculateWeightedDistances(g, v);
+  double *distance = calculate_weighted_distances(g, v);
   if (!distance) return -INFINITY;
   double eccentricity = -INFINITY;
   for (unsigned u = 0; u < g->size; u++)
@@ -7566,13 +7526,13 @@ double sum_out_weights(const Graph *g, unsigned v) {
 
 double calculate_vertex_flow_vitality(const Graph *g, unsigned v) {
   if (!g || g->size < 2 || !g->edges || v >= g->size) return 0;
-  double orig_flow = calculateEdmondsKarpMaximumFlow(g, 0, g->size - 1);
+  double orig_flow = calculate_edmonds_karp_maximum_flow(g, 0, g->size - 1);
   if (v == 0 || v == g->size - 1) return orig_flow;
   Graph *copy = copy_graph(g);
   if (!copy) return 0;
   deleteIncomingEdges(copy, v);
   deleteOutgoingEdges(copy, v);
-  double mod_flow = calculateEdmondsKarpMaximumFlow(copy, 0, g->size - 1);
+  double mod_flow = calculate_edmonds_karp_maximum_flow(copy, 0, g->size - 1);
   destroy_graph(copy);
   return orig_flow - mod_flow;
 }
@@ -7619,55 +7579,40 @@ double calculate_weighted_distance(const Graph *g, unsigned u, unsigned v) {
   return d;
 }
 
-double calculateEdmondsKarpMaximumFlow(const Graph *g, unsigned u, unsigned v) {
-  if (!g || !g->edges || u >= g->size || v >= g->size || u == v) return 0;
-  const unsigned n = g->size;
-  double (*residualCapacity)[n] = calloc(1, sizeof(double[n][n]));
-  unsigned *parent = malloc(n * sizeof(unsigned));
-  unsigned *queue = malloc(n * sizeof(unsigned));
-  if (!residualCapacity || !parent || !queue) {
-    free(residualCapacity);
-    free(parent);
-    free(queue);
-    return 0;
-  }
-  for (unsigned i = 0; i < n; i++)
-    for (Edge *e = g->edges[i]; e; e = e->next)
-      if (e->destination < n)
-        residualCapacity[i][e->destination] += e->weight;
-  double maxFlow = 0;
+double calculate_edmonds_karp_maximum_flow(const Graph *g, unsigned source, unsigned sink) {
+  if (!is_valid(g) || source >= g->size || sink >= g->size || source == sink) return 0;
+  double capacity[g->size][g->size] = {};
+  double flow[g->size][g->size] = {};
+  for (unsigned v = 0; v < g->size; v++)
+    for (Edge *e = g->edges[v]; e; e = e->next) {
+      if (e->weight < 0) return NAN;
+      capacity[v][e->destination] += e->weight;
+    }
+  double max_flow = 0;
   while (true) {
-    for (unsigned i = 0; i < n; i++) parent[i] = n;
-    unsigned head = 0, tail = 0;
-    queue[tail++] = u;
-    parent[u] = u;
-    while (head < tail) {
-      unsigned i = queue[head++];
-      for (unsigned j = 0; j < n; j++)
-        if (parent[j] == n && residualCapacity[i][j] > 0) {
-          parent[j] = i;
-          queue[tail++] = j;
-          if (j == v) break;
+    unsigned parent[g->size], queue[g->size], head = 0, tail = 0;
+    for (unsigned v = 0; v < g->size; v++) parent[v] = UINT_MAX;
+    parent[source] = source;
+    queue[tail++] = source;
+    while (head < tail && parent[sink] == UINT_MAX) {
+      unsigned u = queue[head++];
+      for (unsigned v = 0; v < g->size; v++)
+        if (parent[v] == UINT_MAX && capacity[u][v] - flow[u][v] > 0) {
+          parent[v] = u;
+          queue[tail++] = v;
         }
-      if (parent[v] != n) break;
     }
-    if (parent[v] == n) break;
-    double pathFlow = DBL_MAX;
-    for (unsigned j = v; j != u; j = parent[j]) {
-      unsigned i = parent[j];
-      if (residualCapacity[i][j] < pathFlow) pathFlow = residualCapacity[i][j];
+    if (parent[sink] == UINT_MAX) break;
+    double bottleneck = INFINITY;
+    for (unsigned v = sink; v != source; v = parent[v])
+      bottleneck = fmin(bottleneck, capacity[parent[v]][v] - flow[parent[v]][v]);
+    for (unsigned v = sink; v != source; v = parent[v]) {
+      flow[parent[v]][v] += bottleneck;
+      flow[v][parent[v]] -= bottleneck;
     }
-    for (unsigned j = v; j != u; j = parent[j]) {
-      unsigned i = parent[j];
-      residualCapacity[i][j] -= pathFlow;
-      residualCapacity[j][i] += pathFlow;
-    }
-    maxFlow += pathFlow;
+    max_flow += bottleneck;
   }
-  free(parent);
-  free(queue);
-  free(residualCapacity);
-  return maxFlow;
+  return max_flow;
 }
 
 double calculate_direct_investment(const Graph *g, unsigned u, unsigned v) {
@@ -7810,41 +7755,35 @@ double calculateNormalizedCut(const Graph *g, const bool *set) {
   return term_a + term_b;
 }
 
-double calculateModularity(const Graph *g, const unsigned *partition) {
-  if (!g || !partition || g->size == 0) return 0;
-  double *in = calloc(g->size, sizeof(double));
-  double *out = calloc(g->size, sizeof(double));
-  if (!in || !out) {
-    free(in);
-    free(out);
-    return 0;
-  }
-  double total = 0;
+double calculate_modularity(const Graph *g, const unsigned *community) {
+  if (!is_valid(g) || g->size == 0 || !community) return NAN;
+  unsigned max_comm = 0;
   for (unsigned v = 0; v < g->size; v++)
+    if (community[v] > max_comm) max_comm = community[v];
+  if (max_comm >= g->size) return NAN;
+  double degree[g->size] = {};
+  double total_weight = 0;
+  for (unsigned v = 0; v < g->size; v++)
+    for (Edge *e = g->edges[v]; e; e = e->next) {
+      degree[v] += e->weight;
+      total_weight += e->weight;
+    }
+  if (total_weight == 0) return NAN;
+  double internal[max_comm + 1] = {};
+  double total_deg[max_comm + 1] = {};
+  for (unsigned v = 0; v < g->size; v++) {
+    unsigned c = community[v];
+    total_deg[c] += degree[v];
     for (Edge *e = g->edges[v]; e; e = e->next)
-      if (e->destination < g->size) {
-        out[v] += e->weight;
-        in[e->destination] += e->weight;
-        total += e->weight;
-      }
-  if (total <= DBL_EPSILON) {
-    free(in);
-    free(out);
-    return 0;
+      if (community[e->destination] == c)
+        internal[c] += e->weight;
   }
-  double actual = 0;
-  double expected = 0;
-  for (unsigned u = 0; u < g->size; u++) {
-    for (Edge *e = g->edges[u]; e; e = e->next)
-      if (e->destination < g->size && partition[e->destination] == partition[u])
-        actual += e->weight;
-    for (unsigned v = 0; v < g->size; v++)
-      if (partition[v] == partition[u])
-        expected += out[u] * in[v] / total;
+  double modularity = 0;
+  for (unsigned c = 0; c <= max_comm; c++) {
+    double expected = total_deg[c] / total_weight;
+    modularity += internal[c] / total_weight - expected * expected;
   }
-  free(in);
-  free(out);
-  return (actual - expected) / total;
+  return modularity;
 }
 
 double calculatePathWeight(const Graph *g, const unsigned *path, unsigned length) {
@@ -8476,107 +8415,85 @@ double calculatePathWeight(const Graph *g, const unsigned *path, unsigned length
   return distance;
 }
 
-[[nodiscard]] double *calculateWeightedDistances(const Graph *g, unsigned v) {
-  if (!is_valid(g) || hasNegativeWeights(g) || v >= g->size) return nullptr;
-  bool *visited = calloc(g->size, sizeof(bool));
+[[nodiscard]] double *calculate_weighted_distances(const Graph *g, unsigned start) {
+  if (!is_valid(g) || start >= g->size) return nullptr;
   double *distances = malloc(g->size * sizeof(double));
-  if (!visited || !distances) {
-    free(visited);
-    free(distances);
-    return nullptr;
-  }
-  for (unsigned u = 0; u < g->size; u++) distances[u] = INFINITY;
-  distances[v] = 0;
+  if (!distances) return nullptr;
+  bool visited[g->size] = {};
+  for (unsigned v = 0; v < g->size; v++) distances[v] = INFINITY;
+  distances[start] = 0;
   while (true) {
-    visited[v] = true;
-    for (Edge *e = g->edges[v]; e; e = e->next)
-      if (!visited[e->destination] && distances[v] + e->weight < distances[e->destination])
-        distances[e->destination] = distances[v] + e->weight;
-    double minimum = INFINITY;
-    for (unsigned u = 0; u < g->size; u++)
-      if (!visited[u] && distances[u] < minimum) {
-        minimum = distances[u];
-        v = u;
+    unsigned u = UINT_MAX;
+    double best = INFINITY;
+    for (unsigned v = 0; v < g->size; v++)
+      if (!visited[v] && distances[v] < best) {
+        best = distances[v];
+        u = v;
       }
-    if (minimum == INFINITY) break;
+    if (u == UINT_MAX) break;
+    visited[u] = true;
+    for (Edge *e = g->edges[u]; e; e = e->next)
+      if (!visited[e->destination] && distances[u] + e->weight < distances[e->destination])
+        distances[e->destination] = distances[u] + e->weight;
   }
-  free(visited);
   return distances;
 }
 
 
 
-[[nodiscard]] double (*calculateGraphLayout(const Graph *g, unsigned iterations))[2] {
-  if (!g || g->size == 0 || !g->edges) return nullptr;
-  double (*displacement)[2] = malloc(g->size * sizeof(*displacement));
-  double (*position)[2] = malloc(g->size * sizeof(*position));
-  if (!displacement || !position) {
-    free(position);
-    free(displacement);
-    return nullptr;
-  }
-  const double width = 1000;
-  const double height = 1000;
-  const double area = width * height;
-  const double k = 0.75 * sqrt(area / g->size);
-  const double k_squared = k * k;
-  const double inverse_k = 1 / k;
+[[nodiscard]] double (*calculate_graph_layout(const Graph *g, unsigned iterations))[2] {
+  if (!is_valid(g) || g->size == 0) return nullptr;
+  double (*pos)[2] = malloc(g->size * sizeof(*pos));
+  if (!pos) return nullptr;
   for (unsigned v = 0; v < g->size; v++) {
-    position[v][0] = width / 4 + rand() / ((double)RAND_MAX + 1) * width / 2;
-    position[v][1] = height / 4 + rand() / ((double)RAND_MAX + 1) * height / 2;
+    double angle = 2 * M_PI * v / g->size;
+    pos[v][0] = cos(angle);
+    pos[v][1] = sin(angle);
   }
-  double temperature = width / 10;
-  const double cooling = temperature / iterations;
-  for (unsigned i = 0; i < iterations; i++) {
-    for (unsigned v = 0; v < g->size; v++) {
-      displacement[v][0] = 0;
-      displacement[v][1] = 0;
-    }
-    for (unsigned u = 1; u < g->size; u++)
-      for (unsigned v = 0; v < u; v++) {
-        double dx = position[u][0] - position[v][0];
-        double dy = position[u][1] - position[v][1];
-        if (fabs(dx) < 1e-4 && fabs(dy) < 1e-4) {
-          dx = 0.1 * (rand() % 2 ? 1 : -1);
-          dy = 0.1 * (rand() % 2 ? 1 : -1);
+  double disp[g->size][2];
+  double k = sqrt(4.0 / g->size);
+  double temp = 1.0;
+  for (unsigned iter = 0; iter < iterations; iter++) {
+    for (unsigned v = 0; v < g->size; v++) disp[v][0] = disp[v][1] = 0;
+    for (unsigned u = 0; u < g->size; u++)
+      for (unsigned v = u + 1; v < g->size; v++) {
+        double dx = pos[u][0] - pos[v][0], dy = pos[u][1] - pos[v][1];
+        double dist = hypot(dx, dy);
+        if (dist > 0.0) {
+          double force = (k * k) / dist;
+          double fx = (dx / dist) * force, fy = (dy / dist) * force;
+          disp[u][0] += fx;
+          disp[u][1] += fy;
+          disp[v][0] -= fx;
+          disp[v][1] -= fy;
         }
-        const double distance_squared = dx * dx + dy * dy;
-        const double repulsion = k_squared / distance_squared;
-        displacement[u][0] += dx * repulsion;
-        displacement[u][1] += dy * repulsion;
-        displacement[v][0] -= dx * repulsion;
-        displacement[v][1] -= dy * repulsion;
       }
     for (unsigned u = 0; u < g->size; u++)
       for (Edge *e = g->edges[u]; e; e = e->next) {
-        const unsigned v = e->destination;
-        if (u == v || e->destination >= g->size) continue;
-        const double dx = position[u][0] - position[v][0];
-        const double dy = position[u][1] - position[v][1];
-        const double distance = sqrt(dx * dx + dy * dy);
-        if (distance < 1e-4) continue;
-        const double attraction = distance * inverse_k;
-        displacement[u][0] -= dx * attraction;
-        displacement[u][1] -= dy * attraction;
+        unsigned v = e->destination;
+        if (u == v) continue;
+        double dx = pos[u][0] - pos[v][0], dy = pos[u][1] - pos[v][1];
+        double dist = hypot(dx, dy);
+        if (dist > 0) {
+          double force = (dist * dist) / k;
+          double fx = (dx / dist) * force, fy = (dy / dist) * force;
+          disp[u][0] -= fx;
+          disp[u][1] -= fy;
+          disp[v][0] += fx;
+          disp[v][1] += fy;
+        }
       }
     for (unsigned v = 0; v < g->size; v++) {
-      const double dx = displacement[v][0];
-      const double dy = displacement[v][1];
-      const double distance = sqrt(dx * dx + dy * dy);
-      if (distance == 0) continue;
-      const double capped = distance < temperature ? distance : temperature;
-      position[v][0] += dx / distance * capped;
-      position[v][1] += dy / distance * capped;
-      if (position[v][0] < 0) position[v][0] = 0;
-      else if (position[v][0] > width) position[v][0] = width;
-      if (position[v][1] < 0) position[v][1] = 0;
-      else if (position[v][1] > height) position[v][1] = height;
+      double dist = hypot(disp[v][0], disp[v][1]);
+      if (dist > 0) {
+        double step = fmin(dist, temp);
+        pos[v][0] += (disp[v][0] / dist) * step;
+        pos[v][1] += (disp[v][1] / dist) * step;
+      }
     }
-    temperature -= cooling;
-    if (temperature < 0) temperature = 0;
+    temp *= 0.95;
   }
-  free(displacement);
-  return position;
+  return pos;
 }
 
 
