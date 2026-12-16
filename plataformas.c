@@ -22,18 +22,20 @@ typedef struct {
 
 typedef struct {
     Vetor3 posição;
-    Vetor3 posição_base; // Ponto central ou inicial do movimento
-    Vetor3 amplitude;    // Distância máxima de deslocamento em X, Y e Z
-    Vetor3 velocidade;   // Deslocamento instantâneo neste fotograma (ou velocidade do jogador)
-    float frequência;    // Rapidez da oscilação (0.0f para plataformas estáticas)
-    float fase;          // Desfasamento inicial em radianos
-    Vetor3 tamanho;      // Metade das dimensões (half-extents) para colisões AABB
-    Vetor3 rotação;      // Ângulos de Euler (X, Y, Z) em radianos
-    uint32_t cor;        // Formato 0xRRGGBBAA
+    Vetor3 posição_base;
+    Vetor3 amplitude;
+    Vetor3 velocidade;
+    float frequência;
+    float fase;
+    Vetor3 tamanho;
+    Vetor3 rotação;
+    uint32_t cor;
     bool no_chão;
     bool a_saltar;
+    bool na_parede;           // Verdadeiro se estiver encostado lateralmente no ar
+    Vetor3 normal_parede;     // Direção para fora da parede (ex: { 1, 0, 0 } ou { 0, 0, -1 })
+    float tempo_salto_parede; // Bloqueia brevemente o controlo horizontal após saltar da parede
 } Entidade;
-
 
 typedef struct {
     Vetor3 posição;
@@ -743,8 +745,14 @@ void resolver_colisões_jogador(Entidade* jogador, const Entidade* plataformas, 
 
         // Resolve a colisão empurrando pelo eixo com menor penetração
         if (sobreposição_x < sobreposição_y && sobreposição_x < sobreposição_z) {
-            jogador->posição.x += (dx > 0.0f) ? sobreposição_x : -sobreposição_x;
+            float sinal = (dx > 0.0f) ? 1.0f : -1.0f;
+            jogador->posição.x += sinal * sobreposição_x;
             jogador->velocidade.x = 0.0f;
+
+            if (!jogador->no_chão) {
+                jogador->na_parede = true;
+                jogador->normal_parede = (Vetor3){ sinal, 0.0f, 0.0f };
+            }
         } else if (sobreposição_y < sobreposição_z) {
             if (dy > 0.0f) {
                 // O jogador aterrou no topo da plataforma (+Y)
@@ -766,83 +774,85 @@ void resolver_colisões_jogador(Entidade* jogador, const Entidade* plataformas, 
                 }
             }
         } else {
-            jogador->posição.z += (dz > 0.0f) ? sobreposição_z : -sobreposição_z;
+            float sinal = (dz > 0.0f) ? 1.0f : -1.0f;
+            jogador->posição.z += sinal * sobreposição_z;
             jogador->velocidade.z = 0.0f;
-        }
 
+            if (!jogador->no_chão) {
+                jogador->na_parede = true;
+                jogador->normal_parede = (Vetor3){ 0.0f, 0.0f, sinal };
+            }
+        }
     }
 }
 
 void atualizar_física(Entidade* jogador, const bool* estado_teclado, float delta_tempo) {
-    constexpr float VELOCIDADE_ANDAR        = 6.5f;
-    constexpr float FORÇA_SALTO             = 11.5f;
-    constexpr float GRAVIDADE_BASE          = 26.0f;
-    constexpr float MULTIPLICADOR_QUEDA     = 1.65f; // Queda 65% mais rápida que a subida
-    constexpr float FATOR_CORTE_SALTO       = 0.50f; // Reduz a altura ao soltar o botão
-    constexpr float VELOCIDADE_MÁXIMA_QUEDA = -24.0f;
+    constexpr float VELOCIDADE_MOVIMENTO   = 7.0f;
+    constexpr float FORÇA_SALTO            = 12.0f;
+    constexpr float GRAVIDADE              = 28.0f;
+    constexpr float VELOCIDADE_DESLIZE_MAX = -2.8f; // Queda controlada ao encostar numa parede
+    constexpr float IMPULSO_PAREDE_H       = 8.5f;  // Impulso horizontal para longe da parede
+    constexpr float IMPULSO_PAREDE_V       = 11.5f; // Impulso vertical do salto na parede
 
-    // 1. Movimento horizontal (WASD ou Setas)
-    float mov_x = 0.0f;
-    float mov_z = 0.0f;
-
-    if (estado_teclado[SDL_SCANCODE_W] || estado_teclado[SDL_SCANCODE_UP])    mov_z += 1.0f;
-    if (estado_teclado[SDL_SCANCODE_S] || estado_teclado[SDL_SCANCODE_DOWN])  mov_z -= 1.0f;
-    if (estado_teclado[SDL_SCANCODE_D] || estado_teclado[SDL_SCANCODE_RIGHT]) mov_x += 1.0f;
-    if (estado_teclado[SDL_SCANCODE_A] || estado_teclado[SDL_SCANCODE_LEFT])  mov_x -= 1.0f;
-
-    // Normaliza o vetor horizontal para que andar na diagonal não seja ~1.41x mais rápido
-    float comp_horiz_quad = mov_x * mov_x + mov_z * mov_z;
-    if (comp_horiz_quad > 0.0f) {
-        float inv_comp = inverso_raiz_quadrada(comp_horiz_quad);
-        mov_x *= inv_comp;
-        mov_z *= inv_comp;
+    if (jogador->tempo_salto_parede > 0.0f) {
+        jogador->tempo_salto_parede -= delta_tempo;
     }
 
-    jogador->velocidade.x = mov_x * VELOCIDADE_ANDAR;
-    jogador->velocidade.z = mov_z * VELOCIDADE_ANDAR;
+    // Controlo horizontal normal (suspenso brevemente logo após um salto na parede)
+    if (jogador->tempo_salto_parede <= 0.0f) {
+        Vetor3 direção_movimento = { 0.0f, 0.0f, 0.0f };
 
-    // 2. Leitura da intenção de salto (suporta Espaço, Shift Esquerdo, Enter ou K)
+        if (estado_teclado[SDL_SCANCODE_W] || estado_teclado[SDL_SCANCODE_UP])    direção_movimento.z += 1.0f;
+        if (estado_teclado[SDL_SCANCODE_S] || estado_teclado[SDL_SCANCODE_DOWN])  direção_movimento.z -= 1.0f;
+        if (estado_teclado[SDL_SCANCODE_D] || estado_teclado[SDL_SCANCODE_RIGHT]) direção_movimento.x += 1.0f;
+        if (estado_teclado[SDL_SCANCODE_A] || estado_teclado[SDL_SCANCODE_LEFT])  direção_movimento.x -= 1.0f;
+
+        if (direção_movimento.x != 0.0f || direção_movimento.z != 0.0f) {
+            direção_movimento = vetor3_normalizar(direção_movimento);
+        }
+
+        jogador->velocidade.x = direção_movimento.x * VELOCIDADE_MOVIMENTO;
+        jogador->velocidade.z = direção_movimento.z * VELOCIDADE_MOVIMENTO;
+    }
+
     bool tecla_salto_premida =
         estado_teclado[SDL_SCANCODE_SPACE]  ||
         estado_teclado[SDL_SCANCODE_LSHIFT] ||
         estado_teclado[SDL_SCANCODE_RETURN] ||
         estado_teclado[SDL_SCANCODE_K];
 
-    // Inicia o salto apenas se estiver no chão e a tecla estiver premida
-    if (tecla_salto_premida && jogador->no_chão) {
-        jogador->velocidade.y = FORÇA_SALTO;
-        jogador->no_chão      = false;
-        jogador->a_saltar     = true;
-    }
-
-    // 3. Salto Variável: se soltar a tecla a meio da subida, corta o impulso ascendente
-    if (!tecla_salto_premida && jogador->a_saltar && jogador->velocidade.y > 0.0f) {
-        jogador->velocidade.y *= FATOR_CORTE_SALTO;
+    // Salto no chão ou salto na parede
+    if (tecla_salto_premida) {
+        if (jogador->no_chão) {
+            jogador->velocidade.y = FORÇA_SALTO;
+            jogador->no_chão      = false;
+            jogador->a_saltar     = true;
+        } else if (jogador->na_parede && jogador->tempo_salto_parede <= 0.0f) {
+            jogador->velocidade.x       = jogador->normal_parede.x * IMPULSO_PAREDE_H;
+            jogador->velocidade.y       = IMPULSO_PAREDE_V;
+            jogador->velocidade.z       = jogador->normal_parede.z * IMPULSO_PAREDE_H;
+            jogador->na_parede          = false;
+            jogador->a_saltar           = true;
+            jogador->tempo_salto_parede = 0.18f;
+        }
+    } else if (jogador->a_saltar && jogador->velocidade.y > 0.0f) {
+        // Corta a subida se largar o botão de salto cedo
+        jogador->velocidade.y *= 0.5f;
         jogador->a_saltar = false;
     }
 
-    // Quando atinge o ponto mais alto do salto (ápice), deixa de estar em subida ativa
-    if (jogador->velocidade.y <= 0.0f) {
-        jogador->a_saltar = false;
+    // Aplicação da gravidade
+    jogador->velocidade.y -= GRAVIDADE * delta_tempo;
+
+    // Limita a velocidade de queda se estiver a deslizar numa parede
+    if (jogador->na_parede && jogador->velocidade.y < VELOCIDADE_DESLIZE_MAX) {
+        jogador->velocidade.y = VELOCIDADE_DESLIZE_MAX;
     }
 
-    // 4. Gravidade Assimétrica: mais leve na subida, mais pesada na descida
-    float gravidade_atual = (jogador->velocidade.y < 0.0f)
-        ? (GRAVIDADE_BASE * MULTIPLICADOR_QUEDA)
-        : GRAVIDADE_BASE;
-
-    jogador->velocidade.y -= gravidade_atual * delta_tempo;
-
-    // Limita a velocidade máxima de queda (velocidade terminal)
-    if (jogador->velocidade.y < VELOCIDADE_MÁXIMA_QUEDA) {
-        jogador->velocidade.y = VELOCIDADE_MÁXIMA_QUEDA;
-    }
-
-    // 5. Integração de Euler semi-implícita: atualiza a posição com a nova velocidade
-    jogador->posição = vetor3_somar(
-        jogador->posição,
-        vetor3_escalar(jogador->velocidade, delta_tempo)
-    );
+    // Integração da posição
+    jogador->posição.x += jogador->velocidade.x * delta_tempo;
+    jogador->posição.y += jogador->velocidade.y * delta_tempo;
+    jogador->posição.z += jogador->velocidade.z * delta_tempo;
 }
 
 void atualizar_câmara(Câmara* câmara, Entidade alvo, float delta_tempo) {
@@ -901,6 +911,7 @@ void inicializar_nível(EstadoJogo* jogo, int largura_tela, int altura_tela) {
 
     // Plataformas estáticas e móveis (com posição_base, amplitude e frequência)
     Entidade lista[] = {
+        { .posição = { 2.5f, 3.0f, 0.0f }, .tamanho = { 0.4f, 3.5f, 2.0f }, .cor = 0x457B9DFF },
         { .posição = { 0.0f, -0.5f,  0.0f }, .tamanho = { 3.0f, 0.5f, 3.0f }, .cor = 0x457B9DFF },
         { 
             .posição      = { 0.0f, 0.5f, 7.0f }, 
