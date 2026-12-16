@@ -2295,9 +2295,11 @@ Depois de teres faces, vértices ou arestas selecionados a laranja:
 • Extrudir (E): Estando no Modo Face (1), prime E. A face selecionada projeta-se para fora, criando um novo bloco ligado
   ao cubo (como puxar uma gaveta ou criar um braço). Podes clicar numa das novas faces criadas e premir E novamente
   para continuar a construir.
-• Mover com o Gizmo 3D (Rato): Quando existe uma seleção ativa, aparece um manipulador de 3 eixos (X a vermelho, Y a
-  verde, Z a azul) no centro da seleção. Passa o rato sobre um eixo (fica amarelo) e arrasta com o botão esquerdo para
-  mover livremente ao longo dessa direção.
+• Transformar com o Gizmo 3D (Rato): Quando existe uma seleção ativa, aparece um manipulador de 3 eixos (X a vermelho, Y a
+  verde, Z a azul) no centro da seleção. Escolhe o modo de transformação antes de arrastar um eixo com o botão esquerdo:
+    • Tecla G — Mover (padrão): Arrasta a seleção livremente ao longo do eixo escolhido.
+    • Tecla T — Rodar: Gira a seleção em torno do eixo escolhido, usando o centro da seleção como pivô.
+    • Tecla X — Escalar: Estica ou encolhe a seleção ao longo do eixo escolhido.
 • Mover com o Teclado (Setas, PageUp, PageDown):
     • Seta Esquerda / Direita: Move a seleção no eixo X.
     • Seta Cima / Baixo: Move a seleção no eixo Z (para a frente/trás).
