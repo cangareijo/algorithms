@@ -221,6 +221,8 @@ void malha_recalcular_normais(Malha *malha);
 void malha_reconstruir_arestas(Malha *malha);
 void malha_extrudir_faces_selecionadas(Malha *malha, float distância);
 void malha_mover_seleção(Malha *malha, Vetor3 deslocamento);
+void malha_rodar_seleção(Malha *malha, Vetor3 pivô, Eixo_Gizmo eixo, float ângulo_rad);
+void malha_escalar_seleção(Malha *malha, Vetor3 pivô, Eixo_Gizmo eixo, float fator);
 void malha_criar_cubo(Malha *malha, float tamanho);
 bool malha_exportar_obj(const Malha *malha, const char *caminho_ficheiro);
 
@@ -946,6 +948,96 @@ void malha_mover_seleção(Malha *malha, Vetor3 deslocamento) {
 
     free(vértices_a_mover);
 
+    if (houve_alteração) {
+        malha_recalcular_normais(malha);
+    }
+}
+
+static bool *malha_obter_máscara_vértices_selecionados(const Malha *malha) {
+    if (malha->contagem_vértices == 0) {
+        return nullptr;
+    }
+
+    bool *marcados = calloc(malha->contagem_vértices, sizeof(bool));
+    if (!marcados) {
+        return nullptr;
+    }
+
+    for (size_t i = 0; i < malha->contagem_vértices; ++i) {
+        if (malha->vértices[i].selecionado) {
+            marcados[i] = true;
+        }
+    }
+
+    for (size_t i = 0; i < malha->contagem_arestas; ++i) {
+        if (malha->arestas[i].selecionada) {
+            marcados[malha->arestas[i].v0] = true;
+            marcados[malha->arestas[i].v1] = true;
+        }
+    }
+
+    for (size_t i = 0; i < malha->contagem_triângulos; ++i) {
+        if (malha->triângulos[i].selecionado) {
+            marcados[malha->triângulos[i].índices[0]] = true;
+            marcados[malha->triângulos[i].índices[1]] = true;
+            marcados[malha->triângulos[i].índices[2]] = true;
+        }
+    }
+
+    return marcados;
+}
+
+void malha_rodar_seleção(Malha *malha, Vetor3 pivô, Eixo_Gizmo eixo, float ângulo_rad) {
+    bool *marcados = malha_obter_máscara_vértices_selecionados(malha);
+    if (!marcados) {
+        return;
+    }
+
+    Matriz4 rot = matriz4_identidade();
+    if (eixo == EIXO_X)      rot = matriz4_rotação_x(ângulo_rad);
+    else if (eixo == EIXO_Y) rot = matriz4_rotação_y(ângulo_rad);
+    else if (eixo == EIXO_Z) rot = matriz4_rotação_z(ângulo_rad);
+
+    bool houve_alteração = false;
+    for (size_t i = 0; i < malha->contagem_vértices; ++i) {
+        if (marcados[i]) {
+            Vetor3 rel = vetor3_subtrair(malha->vértices[i].posição, pivô);
+            Vetor4 res = matriz4_multiplicar_vetor4(rot, (Vetor4){ rel.x, rel.y, rel.z, 1.0f });
+            malha->vértices[i].posição = vetor3_somar(pivô, (Vetor3){ res.x, res.y, res.z });
+            houve_alteração = true;
+        }
+    }
+
+    free(marcados);
+    if (houve_alteração) {
+        malha_recalcular_normais(malha);
+    }
+}
+
+void malha_escalar_seleção(Malha *malha, Vetor3 pivô, Eixo_Gizmo eixo, float fator) {
+    bool *marcados = malha_obter_máscara_vértices_selecionados(malha);
+    if (!marcados) {
+        return;
+    }
+
+    Vetor3 escala = {
+        .x = (eixo == EIXO_X) ? fator : 1.0f,
+        .y = (eixo == EIXO_Y) ? fator : 1.0f,
+        .z = (eixo == EIXO_Z) ? fator : 1.0f
+    };
+    Matriz4 mat_escala = matriz4_escala(escala);
+
+    bool houve_alteração = false;
+    for (size_t i = 0; i < malha->contagem_vértices; ++i) {
+        if (marcados[i]) {
+            Vetor3 rel = vetor3_subtrair(malha->vértices[i].posição, pivô);
+            Vetor4 res = matriz4_multiplicar_vetor4(mat_escala, (Vetor4){ rel.x, rel.y, rel.z, 1.0f });
+            malha->vértices[i].posição = vetor3_somar(pivô, (Vetor3){ res.x, res.y, res.z });
+            houve_alteração = true;
+        }
+    }
+
+    free(marcados);
     if (houve_alteração) {
         malha_recalcular_normais(malha);
     }
@@ -1821,18 +1913,31 @@ void modelador_processar_interação(Modelador *modelador) {
         modelador->tela.altura
     );
 
-    /* 3. Se estiver a arrastar um eixo ativo do Gizmo, mover a seleção ao longo desse eixo */
     if (gizmo->visível && gizmo->eixo_ativo != EIXO_NENHUM && modelador->rato.botão_esquerdo) {
         Vetor3 dir = gizmo_direção_eixo(gizmo->eixo_ativo);
         float t_atual = reta_ponto_mais_próximo_do_raio(gizmo->origem, dir, raio, nullptr);
         float delta_t = t_atual - gizmo->parâmetro_anterior;
 
         if (matemática_absoluto(delta_t) > ÉPSILON) {
-            Vetor3 deslocamento = vetor3_escalar(dir, delta_t);
-            malha_mover_seleção(malha, deslocamento);
-            gizmo->origem = vetor3_somar(gizmo->origem, deslocamento);
+            if (modelador->ferramenta == FERRAMENTA_RODAR) {
+                /* Arrastar ao longo do eixo roda em torno dele (2.5 radianos por unidade) */
+                float ângulo = delta_t * 2.5f;
+                malha_rodar_seleção(malha, gizmo->origem, gizmo->eixo_ativo, ângulo);
+                gizmo->parâmetro_anterior = t_atual;
+            } else if (modelador->ferramenta == FERRAMENTA_ESCALAR) {
+                /* Fator de escala proporcional ao movimento relativo ao comprimento do gizmo */
+                float fator = 1.0f + (delta_t / gizmo->comprimento);
+                fator = matemática_limitar(fator, 0.05f, 5.0f);
+                malha_escalar_seleção(malha, gizmo->origem, gizmo->eixo_ativo, fator);
+                gizmo->parâmetro_anterior = t_atual;
+            } else {
+                /* FERRAMENTA_MOVER ou FERRAMENTA_SELECIONAR (padrão) */
+                Vetor3 deslocamento = vetor3_escalar(dir, delta_t);
+                malha_mover_seleção(malha, deslocamento);
+                gizmo->origem = vetor3_somar(gizmo->origem, deslocamento);
+            }
         }
-        return; /* Bloquear seleção de malha enquanto arrasta o gizmo */
+        return;
     }
 
     /* 4. Detetar se o cursor está sobre algum eixo do Gizmo (Hover / Picking) */
@@ -2097,6 +2202,15 @@ int main(int argc, char *argv[]) {
                             if (malha_exportar_obj(&modelador.malha_ativa, "modelo_exportado.obj")) {
                                 SDL_Log("Malha exportada com sucesso para modelo_exportado.obj");
                             }
+                            break;
+                        case SDLK_G:
+                            modelador.ferramenta = FERRAMENTA_MOVER;
+                            break;
+                        case SDLK_T:
+                            modelador.ferramenta = FERRAMENTA_RODAR;
+                            break;
+                        case SDLK_X:
+                            modelador.ferramenta = FERRAMENTA_ESCALAR;
                             break;
                         case SDLK_LEFT:
                             malha_mover_seleção(&modelador.malha_ativa, (Vetor3){ -passo_movimento, 0.0f, 0.0f });
