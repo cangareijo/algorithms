@@ -725,27 +725,49 @@ bool verificar_colisão_aabb(Entidade a, Entidade b) {
 }
 
 void resolver_colisões_jogador(Entidade* jogador, const Entidade* plataformas, size_t total_plataformas) {
-    jogador->no_chão = false;
-    jogador->na_parede = false;
+    constexpr float MARGEM_PAREDE = 0.02f;
+
+    jogador->no_chão   = false;
+    jogador->na_parede = false; // Limpa o estado a cada fotograma
 
     for (size_t i = 0; i < total_plataformas; i++) {
         Entidade plat = plataformas[i];
 
+        // 1. Verifica contacto lateral próximo (mantém o deslize suave mesmo após resolver a penetração)
+        bool próximo_x = valor_absoluto(jogador->posição.x - plat.posição.x) <= (jogador->tamanho.x + plat.tamanho.x + MARGEM_PAREDE);
+        bool próximo_y = valor_absoluto(jogador->posição.y - plat.posição.y) <  (jogador->tamanho.y + plat.tamanho.y - 0.05f);
+        bool próximo_z = valor_absoluto(jogador->posição.z - plat.posição.z) <= (jogador->tamanho.z + plat.tamanho.z + MARGEM_PAREDE);
+
+        if (!jogador->no_chão && próximo_y) {
+            float dx = jogador->posição.x - plat.posição.x;
+            float dz = jogador->posição.z - plat.posição.z;
+            float folga_x = (jogador->tamanho.x + plat.tamanho.x + MARGEM_PAREDE) - valor_absoluto(dx);
+            float folga_z = (jogador->tamanho.z + plat.tamanho.z + MARGEM_PAREDE) - valor_absoluto(dz);
+
+            if (próximo_x && próximo_z) {
+                if (folga_x < folga_z) {
+                    jogador->na_parede = true;
+                    jogador->normal_parede = (Vetor3){ (dx > 0.0f) ? 1.0f : -1.0f, 0.0f, 0.0f };
+                } else {
+                    jogador->na_parede = true;
+                    jogador->normal_parede = (Vetor3){ 0.0f, 0.0f, (dz > 0.0f) ? 1.0f : -1.0f };
+                }
+            }
+        }
+
+        // 2. Resolução normal de penetração AABB
         if (!verificar_colisão_aabb(*jogador, plat)) {
             continue;
         }
 
-        // Diferença entre os centros das duas entidades
         float dx = jogador->posição.x - plat.posição.x;
         float dy = jogador->posição.y - plat.posição.y;
         float dz = jogador->posição.z - plat.posição.z;
 
-        // Calcula a profundidade de penetração (sobreposição) em cada eixo
         float sobreposição_x = (jogador->tamanho.x + plat.tamanho.x) - valor_absoluto(dx);
         float sobreposição_y = (jogador->tamanho.y + plat.tamanho.y) - valor_absoluto(dy);
         float sobreposição_z = (jogador->tamanho.z + plat.tamanho.z) - valor_absoluto(dz);
 
-        // Resolve a colisão empurrando pelo eixo com menor penetração
         if (sobreposição_x < sobreposição_y && sobreposição_x < sobreposição_z) {
             float sinal = (dx > 0.0f) ? 1.0f : -1.0f;
             jogador->posição.x += sinal * sobreposição_x;
@@ -757,19 +779,17 @@ void resolver_colisões_jogador(Entidade* jogador, const Entidade* plataformas, 
             }
         } else if (sobreposição_y < sobreposição_z) {
             if (dy > 0.0f) {
-                // O jogador aterrou no topo da plataforma (+Y)
                 jogador->posição.y += sobreposição_y;
                 if (jogador->velocidade.y < 0.0f) {
                     jogador->velocidade.y = 0.0f;
                 }
-                jogador->no_chão = true;
+                jogador->no_chão   = true;
+                jogador->na_parede = false; // No chão não está pendurado na parede
 
-                // Acompanha o deslocamento da plataforma móvel
                 jogador->posição.x += plat.velocidade.x;
                 jogador->posição.y += plat.velocidade.y;
                 jogador->posição.z += plat.velocidade.z;
             } else {
-                // O jogador bateu com a cabeça na base da plataforma (-Y)
                 jogador->posição.y -= sobreposição_y;
                 if (jogador->velocidade.y > 0.0f) {
                     jogador->velocidade.y = 0.0f;
@@ -997,8 +1017,12 @@ void atualizar_jogo(EstadoJogo* jogo, const bool* estado_teclado, float delta_te
 
     // 4. Verifica queda ou vitória
     if (jogo->jogador.posição.y < -15.0f || verificar_colisão_aabb(jogo->jogador, jogo->objetivo)) {
-        jogo->jogador.posição    = POSIÇÃO_INICIAL;
-        jogo->jogador.velocidade = (Vetor3){ 0.0f, 0.0f, 0.0f };
+        jogo->jogador.posição            = POSIÇÃO_INICIAL;
+        jogo->jogador.velocidade         = (Vetor3){ 0.0f, 0.0f, 0.0f };
+        jogo->jogador.na_parede          = false;
+        jogo->jogador.no_chão            = false;
+        jogo->jogador.a_saltar           = false;
+        jogo->jogador.tempo_salto_parede = 0.0f;
     }
 }
 

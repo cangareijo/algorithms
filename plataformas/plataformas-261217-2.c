@@ -1,0 +1,1092 @@
+#include <SDL3/SDL.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdlib.h>
+
+// ============================================================================
+// 1. ESTRUTURAS DE DADOS (Row-Major, Radianos, RGBA)
+// ============================================================================
+
+typedef struct {
+    float x, y, z;
+} Vetor3;
+
+typedef struct {
+    float x, y, z, w;
+} Vetor4;
+
+typedef struct {
+    float m[4][4];
+} Matriz4;
+
+typedef struct {
+    Vetor3 posição;
+    Vetor3 posição_base;
+    Vetor3 amplitude;
+    Vetor3 velocidade;
+    float frequência;
+    float fase;
+    Vetor3 tamanho;
+    Vetor3 rotação;
+    uint32_t cor;
+    bool no_chão;
+    bool a_saltar;
+    bool na_parede;           // Verdadeiro se estiver encostado lateralmente no ar
+    Vetor3 normal_parede;     // Direção para fora da parede (ex: { 1, 0, 0 } ou { 0, 0, -1 })
+    float tempo_salto_parede; // Bloqueia brevemente o controlo horizontal após saltar da parede
+    bool salto_premido_antes; // Novo campo
+} Entidade;
+
+typedef struct {
+    Vetor3 posição;
+    float guinada;     // Yaw (radianos)
+    float arfagem;     // Pitch (radianos)
+    float campo_visão; // FOV (radianos)
+    float plano_próximo;
+    float plano_distante;
+} Câmara;
+
+typedef struct {
+    uint32_t* píxeis;       // Buffer de cor RGBA8888
+    float* profundidade;    // Z-Buffer
+    int largura;
+    int altura;
+} Tela;
+
+constexpr size_t MÁX_PLATAFORMAS = 12;
+
+typedef struct {
+    Entidade jogador;
+    Entidade objetivo;
+    Entidade plataformas[MÁX_PLATAFORMAS];
+    size_t total_plataformas;
+    Câmara câmara;
+    Matriz4 projeção;
+    float tempo_decorrido;
+} EstadoJogo;
+
+// ============================================================================
+// 2. MATEMÁTICA SEM BIBLIOTECAS (Aproximações Polinomiais / Séries)
+// ============================================================================
+
+constexpr float PI          = 3.14159265358979323846f;
+constexpr float DOIS_PI     = 6.28318530717958647692f;
+constexpr float MEIO_PI     = 1.57079632679489661923f;
+constexpr float INV_DOIS_PI = 0.15915494309189533577f;
+
+// Normaliza qualquer ângulo para o intervalo [-PI, PI]
+float normalizar_ângulo(float radianos);
+
+// Aproximação rápida de seno e cosseno (Bhaskara I ou Taylor reduzido)
+float seno(float radianos);
+float cosseno(float radianos);
+float tangente(float radianos);
+
+// Método de Newton-Raphson ou Fast Inverse Square Root para precisão controlada
+float raiz_quadrada(float valor);
+float inverso_raiz_quadrada(float valor);
+
+float valor_absoluto(float valor);
+float mínimo(float a, float b);
+float máximo(float a, float b);
+float limitar(float valor, float mín, float máx);
+
+// ============================================================================
+// 3. ÁLGEBRA LINEAR (Row-Major: vetor_linha * matriz)
+// ============================================================================
+
+Vetor3 vetor3_somar(Vetor3 a, Vetor3 b);
+Vetor3 vetor3_subtrair(Vetor3 a, Vetor3 b);
+Vetor3 vetor3_escalar(Vetor3 v, float fator);
+float  vetor3_produto_interno(Vetor3 a, Vetor3 b);
+Vetor3 vetor3_produto_externo(Vetor3 a, Vetor3 b);
+Vetor3 vetor3_normalizar(Vetor3 v);
+
+Matriz4 matriz4_identidade(void);
+Matriz4 matriz4_multiplicar(Matriz4 a, Matriz4 b);
+Vetor4  matriz4_transformar_vetor4(Vetor4 v, Matriz4 m); // v * M
+
+Matriz4 matriz4_translação(Vetor3 deslocamento);
+Matriz4 matriz4_escala(Vetor3 escala);
+Matriz4 matriz4_rotação_x(float radianos);
+Matriz4 matriz4_rotação_y(float radianos);
+Matriz4 matriz4_rotação_z(float radianos);
+
+Matriz4 matriz4_vista(Câmara câmara);
+Matriz4 matriz4_projeção_perspetiva(float fov_rad, float aspeto, float próximo, float distante);
+
+// ============================================================================
+// 4. RENDERIZAÇÃO POR SOFTWARE E RASTERIZAÇÃO
+// ============================================================================
+
+void tela_limpar(Tela* tela, uint32_t cor_fundo);
+void tela_desenhar_píxel(Tela* tela, int x, int y, float z, uint32_t cor);
+
+// Rasterização de triângulos com interpolação baricêntrica e teste de profundidade
+void rasterizar_triângulo(Tela* tela, Vetor4 v0, Vetor4 v1, Vetor4 v2, uint32_t cor);
+
+// Desenha um paralelepípedo (cubo/plataforma) composto por 12 triângulos
+void desenhar_caixa(Tela* tela, Entidade caixa, Matriz4 vista_projeção, Vetor3 direção_luz);
+
+// Protótipo (colocar na secção 4)
+void desenhar_sombra_projetada(
+    Tela* tela,
+    Entidade entidade,
+    const Entidade* plataformas,
+    size_t total_plataformas,
+    Matriz4 vista_projeção
+);
+
+// ============================================================================
+// 5. FÍSICA, COLISÕES E LÓGICA DO JOGO
+// ============================================================================
+
+bool verificar_colisão_aabb(Entidade a, Entidade b);
+void resolver_colisões_jogador(Entidade* jogador, const Entidade* plataformas, size_t total_plataformas);
+void atualizar_física(Entidade* jogador, const bool* estado_teclado, float delta_tempo);
+void atualizar_câmara(Câmara* câmara, Entidade alvo, float delta_tempo);
+void atualizar_plataformas(Entidade* plataformas, size_t quantidade, float tempo_total);
+void inicializar_nível(EstadoJogo* jogo, int largura_tela, int altura_tela);
+void atualizar_jogo(EstadoJogo* jogo, const bool* estado_teclado, float delta_tempo);
+void renderizar_jogo(Tela* tela, const EstadoJogo* jogo);
+
+// ============================================================================
+// 1. MATEMÁTICA BÁSICA E TRIGONOMETRIA SEM BIBLIOTECAS
+// ============================================================================
+
+float valor_absoluto(float valor) {
+    return valor < 0.0f ? -valor : valor;
+}
+
+float mínimo(float a, float b) {
+    return a < b ? a : b;
+}
+
+float máximo(float a, float b) {
+    return a > b ? a : b;
+}
+
+float limitar(float valor, float mín, float máx) {
+    return mínimo(máximo(valor, mín), máx);
+}
+
+// Reduz qualquer ângulo para o intervalo [-PI, PI] sem usar fmodf
+float normalizar_ângulo(float radianos) {
+    // Subtrai múltiplos inteiros de 2*PI
+    int voltas = (int)(radianos * INV_DOIS_PI);
+    radianos -= (float)voltas * DOIS_PI;
+
+    if (radianos > PI) {
+        radianos -= DOIS_PI;
+    } else if (radianos < -PI) {
+        radianos += DOIS_PI;
+    }
+    return radianos;
+}
+
+// Aproximação parabólica refinada para seno (erro máximo ~0.0009)
+float seno(float radianos) {
+    float x = normalizar_ângulo(radianos);
+
+    constexpr float B = 4.0f / PI;
+    constexpr float C = -4.0f / (PI * PI);
+    constexpr float P = 0.225f;
+
+    float y = B * x + C * x * valor_absoluto(x);
+    return P * (y * valor_absoluto(y) - y) + y;
+}
+
+// cos(x) = sin(x + PI/2)
+float cosseno(float radianos) {
+    return seno(radianos + MEIO_PI);
+}
+
+float tangente(float radianos) {
+    float cos_val = cosseno(radianos);
+    if (valor_absoluto(cos_val) < 1e-6f) {
+        return cos_val >= 0.0f ? 1e6f : -1e6f;
+    }
+    return seno(radianos) / cos_val;
+}
+
+// Raiz quadrada por manipulação de bits IEEE 754 + Newton-Raphson (sem UB de strict aliasing)
+float raiz_quadrada(float valor) {
+    if (valor <= 0.0f) return 0.0f;
+
+    // Aproximação inicial usando a representação binária do float
+    union {
+        float f;
+        uint32_t i;
+    } conversor = { .f = valor };
+
+    conversor.i = 0x1fbd1df5 + (conversor.i >> 1);
+    float estimativa = conversor.f;
+
+    // 3 iterações de Newton-Raphson garantem precisão total de float (24 bits de mantissa)
+    estimativa = 0.5f * (estimativa + valor / estimativa);
+    estimativa = 0.5f * (estimativa + valor / estimativa);
+    estimativa = 0.5f * (estimativa + valor / estimativa);
+
+    return estimativa;
+}
+
+float inverso_raiz_quadrada(float valor) {
+    if (valor <= 0.0f) return 0.0f;
+    return 1.0f / raiz_quadrada(valor);
+}
+
+// ============================================================================
+// 2. VETORES 3D
+// ============================================================================
+
+Vetor3 vetor3_somar(Vetor3 a, Vetor3 b) {
+    return (Vetor3){ a.x + b.x, a.y + b.y, a.z + b.z };
+}
+
+Vetor3 vetor3_subtrair(Vetor3 a, Vetor3 b) {
+    return (Vetor3){ a.x - b.x, a.y - b.y, a.z - b.z };
+}
+
+Vetor3 vetor3_escalar(Vetor3 v, float fator) {
+    return (Vetor3){ v.x * fator, v.y * fator, v.z * fator };
+}
+
+float vetor3_produto_interno(Vetor3 a, Vetor3 b) {
+    return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+
+// Produto externo (sistema de coordenadas mão esquerda: Y para cima, Z para a frente)
+Vetor3 vetor3_produto_externo(Vetor3 a, Vetor3 b) {
+    return (Vetor3){
+        a.y * b.z - a.z * b.y,
+        a.z * b.x - a.x * b.z,
+        a.x * b.y - a.y * b.x
+    };
+}
+
+Vetor3 vetor3_normalizar(Vetor3 v) {
+    float comprimento_quadrado = vetor3_produto_interno(v, v);
+    if (comprimento_quadrado < 1e-8f) {
+        return (Vetor3){ 0.0f, 0.0f, 0.0f };
+    }
+    float inv_comp = inverso_raiz_quadrada(comprimento_quadrado);
+    return vetor3_escalar(v, inv_comp);
+}
+
+// ============================================================================
+// 3. MATRIZES 4x4 (ROW-MAJOR: v' = v * M)
+// ============================================================================
+
+Matriz4 matriz4_identidade(void) {
+    return (Matriz4){{
+        { 1.0f, 0.0f, 0.0f, 0.0f },
+        { 0.0f, 1.0f, 0.0f, 0.0f },
+        { 0.0f, 0.0f, 1.0f, 0.0f },
+        { 0.0f, 0.0f, 0.0f, 1.0f }
+    }};
+}
+
+Matriz4 matriz4_multiplicar(Matriz4 a, Matriz4 b) {
+    Matriz4 resultado = {0};
+    for (int linha = 0; linha < 4; linha++) {
+        for (int coluna = 0; coluna < 4; coluna++) {
+            resultado.m[linha][coluna] =
+                a.m[linha][0] * b.m[0][coluna] +
+                a.m[linha][1] * b.m[1][coluna] +
+                a.m[linha][2] * b.m[2][coluna] +
+                a.m[linha][3] * b.m[3][coluna];
+        }
+    }
+    return resultado;
+}
+
+// Multiplica vetor-linha à esquerda pela matriz: [x, y, z, w] * M
+Vetor4 matriz4_transformar_vetor4(Vetor4 v, Matriz4 m) {
+    return (Vetor4){
+        v.x * m.m[0][0] + v.y * m.m[1][0] + v.z * m.m[2][0] + v.w * m.m[3][0],
+        v.x * m.m[0][1] + v.y * m.m[1][1] + v.z * m.m[2][1] + v.w * m.m[3][1],
+        v.x * m.m[0][2] + v.y * m.m[1][2] + v.z * m.m[2][2] + v.w * m.m[3][2],
+        v.x * m.m[0][3] + v.y * m.m[1][3] + v.z * m.m[2][3] + v.w * m.m[3][3]
+    };
+}
+
+// Em row-major, a translação ocupa a 4.ª linha (índice 3)
+Matriz4 matriz4_translação(Vetor3 d) {
+    return (Matriz4){{
+        { 1.0f, 0.0f, 0.0f, 0.0f },
+        { 0.0f, 1.0f, 0.0f, 0.0f },
+        { 0.0f, 0.0f, 1.0f, 0.0f },
+        { d.x,  d.y,  d.z,  1.0f }
+    }};
+}
+
+Matriz4 matriz4_escala(Vetor3 e) {
+    return (Matriz4){{
+        { e.x,  0.0f, 0.0f, 0.0f },
+        { 0.0f, e.y,  0.0f, 0.0f },
+        { 0.0f, 0.0f, e.z,  0.0f },
+        { 0.0f, 0.0f, 0.0f, 1.0f }
+    }};
+}
+
+Matriz4 matriz4_rotação_x(float radianos) {
+    float s = seno(radianos);
+    float c = cosseno(radianos);
+    return (Matriz4){{
+        { 1.0f, 0.0f, 0.0f, 0.0f },
+        { 0.0f,  c,    s,   0.0f },
+        { 0.0f, -s,    c,   0.0f },
+        { 0.0f, 0.0f, 0.0f, 1.0f }
+    }};
+}
+
+Matriz4 matriz4_rotação_y(float radianos) {
+    float s = seno(radianos);
+    float c = cosseno(radianos);
+    return (Matriz4){{
+        {  c,   0.0f, -s,   0.0f },
+        { 0.0f, 1.0f, 0.0f, 0.0f },
+        {  s,   0.0f,  c,   0.0f },
+        { 0.0f, 0.0f, 0.0f, 1.0f }
+    }};
+}
+
+Matriz4 matriz4_rotação_z(float radianos) {
+    float s = seno(radianos);
+    float c = cosseno(radianos);
+    return (Matriz4){{
+        {  c,    s,   0.0f, 0.0f },
+        { -s,    c,   0.0f, 0.0f },
+        { 0.0f, 0.0f, 1.0f, 0.0f },
+        { 0.0f, 0.0f, 0.0f, 1.0f }
+    }};
+}
+
+// Matriz de Vista (LookAt) em sistema de mão esquerda (+Z aponta para dentro do ecrã)
+Matriz4 matriz4_vista(Câmara câmara) {
+    float cos_arfagem = cosseno(câmara.arfagem);
+    Vetor3 frente = {
+        seno(câmara.guinada) * cos_arfagem,
+        seno(câmara.arfagem),
+        cosseno(câmara.guinada) * cos_arfagem
+    };
+    frente = vetor3_normalizar(frente);
+
+    Vetor3 cima_mundo = { 0.0f, 1.0f, 0.0f };
+    Vetor3 direita = vetor3_normalizar(vetor3_produto_externo(cima_mundo, frente));
+    Vetor3 cima    = vetor3_produto_externo(frente, direita);
+
+    return (Matriz4){{
+        { direita.x, cima.x, frente.x, 0.0f },
+        { direita.y, cima.y, frente.y, 0.0f },
+        { direita.z, cima.z, frente.z, 0.0f },
+        {
+            -vetor3_produto_interno(direita, câmara.posição),
+            -vetor3_produto_interno(cima,    câmara.posição),
+            -vetor3_produto_interno(frente,  câmara.posição),
+            1.0f
+        }
+    }};
+}
+
+// Projeção perspetiva row-major (mapeia Z para [0, 1] e guarda Z original em W)
+Matriz4 matriz4_projeção_perspetiva(float fov_rad, float aspeto, float próximo, float distante) {
+    float escala_y = 1.0f / tangente(fov_rad * 0.5f);
+    float escala_x = escala_y / aspeto;
+    float alcance  = distante / (distante - próximo);
+
+    return (Matriz4){{
+        { escala_x, 0.0f,     0.0f,               0.0f },
+        { 0.0f,     escala_y, 0.0f,               0.0f },
+        { 0.0f,     0.0f,     alcance,            1.0f },
+        { 0.0f,     0.0f,    -próximo * alcance,  0.0f }
+    }};
+}
+
+void tela_limpar(Tela* tela, uint32_t cor_fundo) {
+    size_t total_píxeis = (size_t)tela->largura * (size_t)tela->altura;
+
+    for (size_t i = 0; i < total_píxeis; i++) {
+        tela->píxeis[i] = cor_fundo;
+        tela->profundidade[i] = 1.0f;
+    }
+}
+
+void tela_desenhar_píxel(Tela* tela, int x, int y, float z, uint32_t cor) {
+    // 1. Verificação de limites da tela (evita segfaults e falhas no AddressSanitizer)
+    if (x < 0 || x >= tela->largura || y < 0 || y >= tela->altura) {
+        return;
+    }
+
+    // 2. Descarta píxeis fora do volume de visualização (near/far planes)
+    if (z < 0.0f || z > 1.0f) {
+        return;
+    }
+
+    size_t índice = (size_t)y * (size_t)tela->largura + (size_t)x;
+
+    // 3. Teste de profundidade (Z-Buffer): só desenha se estiver mais próximo que o já desenhado
+    if (z < tela->profundidade[índice]) {
+        tela->profundidade[índice] = z;
+        tela->píxeis[índice] = cor;
+    }
+}
+
+void rasterizar_triângulo(Tela* tela, Vetor4 v0, Vetor4 v1, Vetor4 v2, uint32_t cor) {
+    // 1. Rejeição rápida se algum vértice estiver atrás ou no plano da câmara
+    if (v0.w <= 0.001f || v1.w <= 0.001f || v2.w <= 0.001f) {
+        return;
+    }
+
+    // 2. Divisão perspetiva: Espaço de Recorte -> NDC [-1, 1]
+    float inv_w0 = 1.0f / v0.w;
+    float inv_w1 = 1.0f / v1.w;
+    float inv_w2 = 1.0f / v2.w;
+
+    float ndc0_x = v0.x * inv_w0, ndc0_y = v0.y * inv_w0, z0 = v0.z * inv_w0;
+    float ndc1_x = v1.x * inv_w1, ndc1_y = v1.y * inv_w1, z1 = v1.z * inv_w1;
+    float ndc2_x = v2.x * inv_w2, ndc2_y = v2.y * inv_w2, z2 = v2.z * inv_w2;
+
+    // 3. Transformação Viewport: NDC -> Coordenadas de Ecrã
+    float meia_largura = (float)tela->largura * 0.5f;
+    float meia_altura  = (float)tela->altura * 0.5f;
+
+    float x0 = (ndc0_x + 1.0f) * meia_largura;
+    float y0 = (1.0f - ndc0_y) * meia_altura;
+
+    float x1 = (ndc1_x + 1.0f) * meia_largura;
+    float y1 = (1.0f - ndc1_y) * meia_altura;
+
+    float x2 = (ndc2_x + 1.0f) * meia_largura;
+    float y2 = (1.0f - ndc2_y) * meia_altura;
+
+    // 4. Incrementos das 3 funções de aresta (derivadas parciais em X e Y)
+    // Aresta 0: v1 -> v2 (corresponde ao peso w0)
+    float passo_x_w0 = y1 - y2;
+    float passo_y_w0 = x2 - x1;
+
+    // Aresta 1: v2 -> v0 (corresponde ao peso w1)
+    float passo_x_w1 = y2 - y0;
+    float passo_y_w1 = x0 - x2;
+
+    // Aresta 2: v0 -> v1 (corresponde ao peso w2)
+    float passo_x_w2 = y0 - y1;
+    float passo_y_w2 = x1 - x0;
+
+    // 5. Backface Culling e área total (2x área com sinal)
+    float área_total = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0);
+    if (área_total <= 0.0f) {
+        return;
+    }
+    float inv_área = 1.0f / área_total;
+
+    // 6. Caixa delimitadora recortada aos limites da tela
+    int min_x = (int)máximo(0.0f, mínimo(x0, mínimo(x1, x2)));
+    int max_x = (int)mínimo((float)(tela->largura - 1), máximo(x0, máximo(x1, x2)));
+    int min_y = (int)máximo(0.0f, mínimo(y0, mínimo(y1, y2)));
+    int max_y = (int)mínimo((float)(tela->altura - 1), máximo(y0, máximo(y1, y2)));
+
+    if (min_x > max_x || min_y > max_y) {
+        return;
+    }
+
+    // 7. Gradientes incrementais de profundidade (Z) por píxel
+    float dz10 = z1 - z0;
+    float dz20 = z2 - z0;
+    float dz_dx = (dz10 * passo_x_w1 + dz20 * passo_x_w2) * inv_área;
+    float dz_dy = (dz10 * passo_y_w1 + dz20 * passo_y_w2) * inv_área;
+
+    // 8. Avaliação inicial exata no centro do primeiro píxel (min_x + 0.5, min_y + 0.5)
+    float início_px = (float)min_x + 0.5f;
+    float início_py = (float)min_y + 0.5f;
+
+    float linha_w0 = (x2 - x1) * (início_py - y1) - (y2 - y1) * (início_px - x1);
+    float linha_w1 = (x0 - x2) * (início_py - y2) - (y0 - y2) * (início_px - x2);
+    float linha_w2 = (x1 - x0) * (início_py - y0) - (y1 - y0) * (início_px - x0);
+
+    float linha_z = z0 + ((início_px - x0) * dz_dx) + ((início_py - y0) * dz_dy);
+
+    // 9. Varrimento incremental por linhas e colunas
+    size_t deslocamento_linha = (size_t)min_y * (size_t)tela->largura;
+
+    for (int y = min_y; y <= max_y; y++) {
+        float w0 = linha_w0;
+        float w1 = linha_w1;
+        float w2 = linha_w2;
+        float z  = linha_z;
+
+        uint32_t* píxeis_linha   = tela->píxeis + deslocamento_linha;
+        float* profundidade_linha = tela->profundidade + deslocamento_linha;
+
+        for (int x = min_x; x <= max_x; x++) {
+            // Verifica se o píxel está dentro das 3 arestas (sem divisões!)
+            if (w0 >= 0.0f && w1 >= 0.0f && w2 >= 0.0f) {
+                if (z >= 0.0f && z <= 1.0f && z < profundidade_linha[x]) {
+                    profundidade_linha[x] = z;
+                    píxeis_linha[x]       = cor;
+                }
+            }
+
+            // Avança 1 píxel para a direita apenas com somas
+            w0 += passo_x_w0;
+            w1 += passo_x_w1;
+            w2 += passo_x_w2;
+            z  += dz_dx;
+        }
+
+        // Avança 1 linha para baixo apenas com somas
+        linha_w0 += passo_y_w0;
+        linha_w1 += passo_y_w1;
+        linha_w2 += passo_y_w2;
+        linha_z  += dz_dy;
+        deslocamento_linha += (size_t)tela->largura;
+    }
+}
+
+// Função auxiliar estática para modular os canais RGB de uma cor RGBA8888 pela intensidade da luz
+static inline uint32_t aplicar_iluminação_rgba(uint32_t cor, float intensidade) {
+    // Garante uma luz ambiente mínima de 25% para que as faces na sombra não fiquem totalmente pretas
+    float fator = limitar(intensidade, 0.25f, 1.0f);
+
+    uint32_t r = (uint32_t)((float)((cor >> 24) & 0xFF) * fator);
+    uint32_t g = (uint32_t)((float)((cor >> 16) & 0xFF) * fator);
+    uint32_t b = (uint32_t)((float)((cor >> 8)  & 0xFF) * fator);
+    uint32_t a = cor & 0xFF;
+
+    return (r << 24) | (g << 16) | (b << 8) | a;
+}
+
+void desenhar_caixa(Tela* tela, Entidade caixa, Matriz4 vista_projeção, Vetor3 direção_luz) {
+    // 1. Constrói a matriz de rotação combinada (Z * X * Y)
+    Matriz4 rot_x   = matriz4_rotação_x(caixa.rotação.x);
+    Matriz4 rot_y   = matriz4_rotação_y(caixa.rotação.y);
+    Matriz4 rot_z   = matriz4_rotação_z(caixa.rotação.z);
+    Matriz4 rotação = matriz4_multiplicar(matriz4_multiplicar(rot_z, rot_x), rot_y);
+
+    // 2. Matriz de modelo completa: Escala * Rotação * Translação (row-major)
+    Matriz4 escala     = matriz4_escala(caixa.tamanho);
+    Matriz4 translação = matriz4_translação(caixa.posição);
+    Matriz4 modelo     = matriz4_multiplicar(matriz4_multiplicar(escala, rotação), translação);
+
+    // Combina Modelo * Vista * Projeção numa única matriz
+    Matriz4 mvp = matriz4_multiplicar(modelo, vista_projeção);
+
+    // 3. Cubo unitário centrado na origem [-1, 1]
+    static constexpr Vetor4 vértices_locais[8] = {
+        { -1.0f, -1.0f, -1.0f, 1.0f }, // 0: Frente-Inferior-Esquerda
+        {  1.0f, -1.0f, -1.0f, 1.0f }, // 1: Frente-Inferior-Direita
+        {  1.0f,  1.0f, -1.0f, 1.0f }, // 2: Frente-Superior-Direita
+        { -1.0f,  1.0f, -1.0f, 1.0f }, // 3: Frente-Superior-Esquerda
+        { -1.0f, -1.0f,  1.0f, 1.0f }, // 4: Trás-Inferior-Esquerda
+        {  1.0f, -1.0f,  1.0f, 1.0f }, // 5: Trás-Inferior-Direita
+        {  1.0f,  1.0f,  1.0f, 1.0f }, // 6: Trás-Superior-Direita
+        { -1.0f,  1.0f,  1.0f, 1.0f }  // 7: Trás-Superior-Esquerda
+    };
+
+    Vetor4 v[8];
+    for (int i = 0; i < 8; i++) {
+        v[i] = matriz4_transformar_vetor4(vértices_locais[i], mvp);
+    }
+
+    typedef struct {
+        int índices[4];
+        Vetor3 normal;
+    } FaceCaixa;
+
+    static constexpr FaceCaixa faces[6] = {
+        { { 0, 3, 2, 1 }, {  0.0f,  0.0f, -1.0f } }, // Frente (-Z)
+        { { 5, 6, 7, 4 }, {  0.0f,  0.0f,  1.0f } }, // Trás (+Z)
+        { { 4, 7, 3, 0 }, { -1.0f,  0.0f,  0.0f } }, // Esquerda (-X)
+        { { 1, 2, 6, 5 }, {  1.0f,  0.0f,  0.0f } }, // Direita (+X)
+        { { 3, 7, 6, 2 }, {  0.0f,  1.0f,  0.0f } }, // Topo (+Y)
+        { { 4, 0, 1, 5 }, {  0.0f, -1.0f,  0.0f } }  // Base (-Y)
+    };
+
+    Vetor3 luz_norm = vetor3_normalizar(direção_luz);
+
+    // 4. Roda a normal de cada face para calcular a iluminação dinâmica
+    for (int i = 0; i < 6; i++) {
+        Vetor4 n_local  = { faces[i].normal.x, faces[i].normal.y, faces[i].normal.z, 0.0f };
+        Vetor4 n_rodada = matriz4_transformar_vetor4(n_local, rotação);
+        Vetor3 normal_mundo = { n_rodada.x, n_rodada.y, n_rodada.z };
+
+        float intensidade = vetor3_produto_interno(normal_mundo, luz_norm);
+        uint32_t cor_face = aplicar_iluminação_rgba(caixa.cor, intensidade);
+
+        int i0 = faces[i].índices[0];
+        int i1 = faces[i].índices[1];
+        int i2 = faces[i].índices[2];
+        int i3 = faces[i].índices[3];
+
+        rasterizar_triângulo(tela, v[i0], v[i1], v[i2], cor_face);
+        rasterizar_triângulo(tela, v[i0], v[i2], v[i3], cor_face);
+    }
+}
+
+// Implementação (colocar após desenhar_caixa)
+void desenhar_sombra_projetada(
+    Tela* tela,
+    Entidade entidade,
+    const Entidade* plataformas,
+    size_t total_plataformas,
+    Matriz4 vista_projeção
+) {
+    constexpr float ALTURA_MÁXIMA_SOMBRA = 12.0f;
+    constexpr float DESVIO_Y_ZBUFFER     = 0.005f;
+
+    float base_entidade = entidade.posição.y - entidade.tamanho.y;
+    float melhor_topo_y = -1e9f;
+    const Entidade* plataforma_alvo = NULL;
+
+    // 1. Procura a plataforma mais alta diretamente abaixo da entidade
+    for (size_t i = 0; i < total_plataformas; i++) {
+        const Entidade* plat = &plataformas[i];
+        float topo_plat = plat->posição.y + plat->tamanho.y;
+
+        // Ignora plataformas acima da base da entidade (com pequena margem de tolerância)
+        if (topo_plat > base_entidade + 0.05f) {
+            continue;
+        }
+
+        // Verifica sobreposição horizontal no plano XZ
+        bool sobrepõe_x = valor_absoluto(entidade.posição.x - plat->posição.x) < (entidade.tamanho.x + plat->tamanho.x);
+        bool sobrepõe_z = valor_absoluto(entidade.posição.z - plat->posição.z) < (entidade.tamanho.z + plat->tamanho.z);
+
+        if (sobrepõe_x && sobrepõe_z && topo_plat > melhor_topo_y) {
+            melhor_topo_y = topo_plat;
+            plataforma_alvo = plat;
+        }
+    }
+
+    // Se não houver chão abaixo ou estiver demasiado longe, não desenha sombra
+    if (!plataforma_alvo) {
+        return;
+    }
+
+    float distância_vertical = base_entidade - melhor_topo_y;
+    if (distância_vertical > ALTURA_MÁXIMA_SOMBRA) {
+        return;
+    }
+
+    // 2. Reduz o tamanho da sombra conforme a altura do salto (de 95% até 35% do tamanho original)
+    float fator_altura = 1.0f - limitar(distância_vertical / ALTURA_MÁXIMA_SOMBRA, 0.0f, 1.0f);
+    float escala_sombra = 0.35f + 0.60f * fator_altura;
+
+    float raio_x = entidade.tamanho.x * escala_sombra;
+    float raio_z = entidade.tamanho.z * escala_sombra;
+
+    // 3. Recorta os limites da sombra para não "transbordar" para fora das bordas da plataforma
+    float plat_min_x = plataforma_alvo->posição.x - plataforma_alvo->tamanho.x;
+    float plat_max_x = plataforma_alvo->posição.x + plataforma_alvo->tamanho.x;
+    float plat_min_z = plataforma_alvo->posição.z - plataforma_alvo->tamanho.z;
+    float plat_max_z = plataforma_alvo->posição.z + plataforma_alvo->tamanho.z;
+
+    float min_x = máximo(entidade.posição.x - raio_x, plat_min_x);
+    float max_x = mínimo(entidade.posição.x + raio_x, plat_max_x);
+    float min_z = máximo(entidade.posição.z - raio_z, plat_min_z);
+    float max_z = mínimo(entidade.posição.z + raio_z, plat_max_z);
+
+    if (min_x >= max_x || min_z >= max_z) {
+        return;
+    }
+
+    // 4. Transforma os 4 cantos do plano da sombra (ligeiramente acima do topo da plataforma)
+    float y_sombra = melhor_topo_y + DESVIO_Y_ZBUFFER;
+
+    Vetor4 cantos_mundo[4] = {
+        { min_x, y_sombra, min_z, 1.0f }, // 0: Frente-Esquerda
+        { min_x, y_sombra, max_z, 1.0f }, // 1: Trás-Esquerda
+        { max_x, y_sombra, max_z, 1.0f }, // 2: Trás-Direita
+        { max_x, y_sombra, min_z, 1.0f }  // 3: Frente-Direita
+    };
+
+    Vetor4 v[4];
+    for (int i = 0; i < 4; i++) {
+        v[i] = matriz4_transformar_vetor4(cantos_mundo[i], vista_projeção);
+    }
+
+    // 5. Escurece a cor da plataforma alvo proporcionalmente à proximidade da sombra
+    float escurecimento = 0.40f + 0.35f * (1.0f - fator_altura); // Entre 40% e 75% do brilho da plataforma
+    uint32_t cor_sombra = aplicar_iluminação_rgba(plataforma_alvo->cor, escurecimento);
+
+    // 6. Rasteriza os 2 triângulos da sombra (sentido horário visto de cima: +Y)
+    rasterizar_triângulo(tela, v[0], v[1], v[2], cor_sombra);
+    rasterizar_triângulo(tela, v[0], v[2], v[3], cor_sombra);
+}
+
+bool verificar_colisão_aabb(Entidade a, Entidade b) {
+    // A distância entre os centros em cada eixo deve ser menor que a soma das metades dos tamanhos
+    bool colide_x = valor_absoluto(a.posição.x - b.posição.x) < (a.tamanho.x + b.tamanho.x);
+    bool colide_y = valor_absoluto(a.posição.y - b.posição.y) < (a.tamanho.y + b.tamanho.y);
+    bool colide_z = valor_absoluto(a.posição.z - b.posição.z) < (a.tamanho.z + b.tamanho.z);
+
+    return colide_x && colide_y && colide_z;
+}
+
+void resolver_colisões_jogador(Entidade* jogador, const Entidade* plataformas, size_t total_plataformas) {
+    jogador->no_chão = false;
+    jogador->na_parede = false;
+
+    for (size_t i = 0; i < total_plataformas; i++) {
+        Entidade plat = plataformas[i];
+
+        if (!verificar_colisão_aabb(*jogador, plat)) {
+            continue;
+        }
+
+        // Diferença entre os centros das duas entidades
+        float dx = jogador->posição.x - plat.posição.x;
+        float dy = jogador->posição.y - plat.posição.y;
+        float dz = jogador->posição.z - plat.posição.z;
+
+        // Calcula a profundidade de penetração (sobreposição) em cada eixo
+        float sobreposição_x = (jogador->tamanho.x + plat.tamanho.x) - valor_absoluto(dx);
+        float sobreposição_y = (jogador->tamanho.y + plat.tamanho.y) - valor_absoluto(dy);
+        float sobreposição_z = (jogador->tamanho.z + plat.tamanho.z) - valor_absoluto(dz);
+
+        // Resolve a colisão empurrando pelo eixo com menor penetração
+        if (sobreposição_x < sobreposição_y && sobreposição_x < sobreposição_z) {
+            float sinal = (dx > 0.0f) ? 1.0f : -1.0f;
+            jogador->posição.x += sinal * sobreposição_x;
+            jogador->velocidade.x = 0.0f;
+
+            if (!jogador->no_chão) {
+                jogador->na_parede = true;
+                jogador->normal_parede = (Vetor3){ sinal, 0.0f, 0.0f };
+            }
+        } else if (sobreposição_y < sobreposição_z) {
+            if (dy > 0.0f) {
+                // O jogador aterrou no topo da plataforma (+Y)
+                jogador->posição.y += sobreposição_y;
+                if (jogador->velocidade.y < 0.0f) {
+                    jogador->velocidade.y = 0.0f;
+                }
+                jogador->no_chão = true;
+
+                // Acompanha o deslocamento da plataforma móvel
+                jogador->posição.x += plat.velocidade.x;
+                jogador->posição.y += plat.velocidade.y;
+                jogador->posição.z += plat.velocidade.z;
+            } else {
+                // O jogador bateu com a cabeça na base da plataforma (-Y)
+                jogador->posição.y -= sobreposição_y;
+                if (jogador->velocidade.y > 0.0f) {
+                    jogador->velocidade.y = 0.0f;
+                }
+            }
+        } else {
+            float sinal = (dz > 0.0f) ? 1.0f : -1.0f;
+            jogador->posição.z += sinal * sobreposição_z;
+            jogador->velocidade.z = 0.0f;
+
+            if (!jogador->no_chão) {
+                jogador->na_parede = true;
+                jogador->normal_parede = (Vetor3){ 0.0f, 0.0f, sinal };
+            }
+        }
+    }
+}
+
+void atualizar_física(Entidade* jogador, const bool* estado_teclado, float delta_tempo) {
+    constexpr float VELOCIDADE_MOVIMENTO   = 7.0f;
+    constexpr float FORÇA_SALTO            = 12.0f;
+    constexpr float GRAVIDADE              = 28.0f;
+    constexpr float VELOCIDADE_DESLIZE_MAX = -2.8f; // Queda controlada ao encostar numa parede
+    constexpr float IMPULSO_PAREDE_H       = 8.5f;  // Impulso horizontal para longe da parede
+    constexpr float IMPULSO_PAREDE_V       = 11.5f; // Impulso vertical do salto na parede
+
+    if (jogador->tempo_salto_parede > 0.0f) {
+        jogador->tempo_salto_parede -= delta_tempo;
+    }
+
+    // Controlo horizontal normal (suspenso brevemente logo após um salto na parede)
+    if (jogador->tempo_salto_parede <= 0.0f) {
+        Vetor3 direção_movimento = { 0.0f, 0.0f, 0.0f };
+
+        if (estado_teclado[SDL_SCANCODE_W] || estado_teclado[SDL_SCANCODE_UP])    direção_movimento.z += 1.0f;
+        if (estado_teclado[SDL_SCANCODE_S] || estado_teclado[SDL_SCANCODE_DOWN])  direção_movimento.z -= 1.0f;
+        if (estado_teclado[SDL_SCANCODE_D] || estado_teclado[SDL_SCANCODE_RIGHT]) direção_movimento.x += 1.0f;
+        if (estado_teclado[SDL_SCANCODE_A] || estado_teclado[SDL_SCANCODE_LEFT])  direção_movimento.x -= 1.0f;
+
+        if (direção_movimento.x != 0.0f || direção_movimento.z != 0.0f) {
+            direção_movimento = vetor3_normalizar(direção_movimento);
+        }
+
+        jogador->velocidade.x = direção_movimento.x * VELOCIDADE_MOVIMENTO;
+        jogador->velocidade.z = direção_movimento.z * VELOCIDADE_MOVIMENTO;
+    }
+
+    bool tecla_salto_premida =
+        estado_teclado[SDL_SCANCODE_SPACE]  ||
+        estado_teclado[SDL_SCANCODE_LSHIFT] ||
+        estado_teclado[SDL_SCANCODE_RETURN] ||
+        estado_teclado[SDL_SCANCODE_K];
+
+    // Verdadeiro apenas no fotograma em que a tecla passa de solta a premida
+    bool acabou_de_premir_salto = tecla_salto_premida && !jogador->salto_premido_antes;
+    jogador->salto_premido_antes = tecla_salto_premida;
+
+    // Salto no chão ou salto na parede (apenas ao premir)
+    if (acabou_de_premir_salto) {
+        if (jogador->no_chão) {
+            jogador->velocidade.y = FORÇA_SALTO;
+            jogador->no_chão      = false;
+            jogador->a_saltar     = true;
+        } else if (jogador->na_parede && jogador->tempo_salto_parede <= 0.0f) {
+            jogador->velocidade.x       = jogador->normal_parede.x * IMPULSO_PAREDE_H;
+            jogador->velocidade.y       = IMPULSO_PAREDE_V;
+            jogador->velocidade.z       = jogador->normal_parede.z * IMPULSO_PAREDE_H;
+            jogador->na_parede          = false;
+            jogador->a_saltar           = true;
+            jogador->tempo_salto_parede = 0.18f;
+        }
+    } else if (!tecla_salto_premida && jogador->a_saltar && jogador->velocidade.y > 0.0f) {
+        // Corta a subida se largar o botão de salto cedo
+        jogador->velocidade.y *= 0.5f;
+        jogador->a_saltar = false;
+    }
+
+    // Aplicação da gravidade
+    jogador->velocidade.y -= GRAVIDADE * delta_tempo;
+
+    // Limita a velocidade de queda se estiver a deslizar numa parede
+    if (jogador->na_parede && jogador->velocidade.y < VELOCIDADE_DESLIZE_MAX) {
+        jogador->velocidade.y = VELOCIDADE_DESLIZE_MAX;
+    }
+
+    // Integração da posição
+    jogador->posição.x += jogador->velocidade.x * delta_tempo;
+    jogador->posição.y += jogador->velocidade.y * delta_tempo;
+    jogador->posição.z += jogador->velocidade.z * delta_tempo;
+}
+
+void atualizar_câmara(Câmara* câmara, Entidade alvo, float delta_tempo) {
+    // Deslocamento da câmara em relação ao jogador (atrás em -Z e acima em +Y)
+    constexpr Vetor3 DESLOCAMENTO = { 0.0f, 3.5f, -8.5f };
+    constexpr float SUAVIZAÇÃO    = 8.0f;
+
+    // 1. Calcula a posição ideal atrás do jogador
+    Vetor3 posição_ideal = vetor3_somar(alvo.posição, DESLOCAMENTO);
+
+    // 2. Interpolação linear (lerp) limitada para evitar saltos em quebras de FPS
+    float fator = limitar(SUAVIZAÇÃO * delta_tempo, 0.0f, 1.0f);
+    Vetor3 diferença = vetor3_subtrair(posição_ideal, câmara->posição);
+    câmara->posição = vetor3_somar(câmara->posição, vetor3_escalar(diferença, fator));
+
+    // 3. Mantém a câmara orientada para a frente (+Z) e ligeiramente inclinada para baixo (~ -0.35 rad)
+    câmara->guinada = 0.0f;
+    câmara->arfagem = -0.35f;
+}
+
+void atualizar_plataformas(Entidade* plataformas, size_t quantidade, float tempo_total) {
+    for (size_t i = 0; i < quantidade; i++) {
+        if (plataformas[i].frequência <= 0.0f) {
+            plataformas[i].velocidade = (Vetor3){ 0.0f, 0.0f, 0.0f };
+            continue;
+        }
+
+        Vetor3 posição_anterior = plataformas[i].posição;
+        float onda = seno(tempo_total * plataformas[i].frequência + plataformas[i].fase);
+
+        plataformas[i].posição.x = plataformas[i].posição_base.x + plataformas[i].amplitude.x * onda;
+        plataformas[i].posição.y = plataformas[i].posição_base.y + plataformas[i].amplitude.y * onda;
+        plataformas[i].posição.z = plataformas[i].posição_base.z + plataformas[i].amplitude.z * onda;
+
+        // Guarda o deslocamento exato deste fotograma para arrastar o jogador
+        plataformas[i].velocidade.x = plataformas[i].posição.x - posição_anterior.x;
+        plataformas[i].velocidade.y = plataformas[i].posição.y - posição_anterior.y;
+        plataformas[i].velocidade.z = plataformas[i].posição.z - posição_anterior.z;
+    }
+}
+
+void inicializar_nível(EstadoJogo* jogo, int largura_tela, int altura_tela) {
+    constexpr Vetor3 POSIÇÃO_INICIAL = { 0.0f, 2.0f, 0.0f };
+
+    jogo->jogador = (Entidade){
+        .posição    = POSIÇÃO_INICIAL, // Garante que a constante é utilizada
+        .tamanho    = { 0.5f, 0.5f, 0.5f },
+        .cor        = 0xE63946FF
+    };
+
+    // Na função inicializar_nível:
+    jogo->objetivo = (Entidade){
+        .posição    = { 0.0f, 11.2f, 34.0f },
+        .tamanho    = { 0.6f, 0.6f, 0.6f },
+        .cor        = 0xFFD166FF
+    };
+
+    Entidade lista[] = {
+        // Plataforma de partida
+        { .posição = { 0.0f, -0.5f,  0.0f }, .tamanho = { 3.0f, 0.5f, 3.0f }, .cor = 0x457B9DFF },
+
+        // Plataforma móvel horizontal
+        {
+            .posição      = { 0.0f, 0.5f, 7.0f },
+            .posição_base = { 0.0f, 0.5f, 7.0f },
+            .amplitude    = { 2.5f, 0.0f, 0.0f },
+            .frequência   = 1.8f,
+            .tamanho      = { 2.0f, 0.5f, 2.0f },
+            .cor          = 0x2A9D8FFF
+        },
+
+        // Plataforma intermédia
+        { .posição = { 3.5f, 1.8f, 13.0f }, .tamanho = { 2.0f, 0.5f, 2.0f }, .cor = 0x2A9D8FFF },
+
+        // Plataforma ascendente (elevador)
+        {
+            .posição      = { -2.5f, 3.0f, 19.0f },
+            .posição_base = { -2.5f, 3.0f, 19.0f },
+            .amplitude    = {  0.0f, 1.2f,  0.0f },
+            .frequência   = 1.5f,
+            .tamanho      = { 2.0f, 0.5f, 2.0f },
+            .cor          = 0x2A9D8FFF
+        },
+
+        // Base da secção das duas paredes
+        { .posição = { 0.0f, 4.0f, 26.0f }, .tamanho = { 3.0f, 0.5f, 3.0f }, .cor = 0x1D3557FF },
+
+        // Parede Esquerda (face interior em x = -1.4f; topo em y = 10.0f)
+        { .posição = { -1.8f, 7.25f, 26.5f }, .tamanho = { 0.4f, 2.75f, 2.2f }, .cor = 0x457B9DFF },
+
+        // Parede Direita (face interior em x = +1.4f; topo em y = 10.0f)
+        { .posição = {  1.8f, 7.25f, 26.5f }, .tamanho = { 0.4f, 2.75f, 2.2f }, .cor = 0x457B9DFF },
+
+        // Última plataforma (alcançada no topo das duas paredes)
+        { .posição = { 0.0f, 10.0f, 34.0f }, .tamanho = { 3.0f, 0.5f, 3.0f }, .cor = 0x1D3557FF }
+    };
+
+    jogo->total_plataformas = sizeof(lista) / sizeof(lista[0]);
+    for (size_t i = 0; i < jogo->total_plataformas; i++) {
+        jogo->plataformas[i] = lista[i];
+    }
+
+    jogo->câmara = (Câmara){
+        .posição        = { 0.0f, 5.5f, -8.5f },
+        .arfagem        = -0.35f,
+        .campo_visão    = 1.04719755f,
+        .plano_próximo  = 0.1f,
+        .plano_distante = 100.0f
+    };
+
+    jogo->projeção = matriz4_projeção_perspetiva(
+        jogo->câmara.campo_visão,
+        (float)largura_tela / (float)altura_tela,
+        jogo->câmara.plano_próximo,
+        jogo->câmara.plano_distante
+    );
+
+    jogo->tempo_decorrido = 0.0f;
+}
+
+void atualizar_jogo(EstadoJogo* jogo, const bool* estado_teclado, float delta_tempo) {
+    constexpr Vetor3 POSIÇÃO_INICIAL = { 0.0f, 2.0f, 0.0f };
+    jogo->tempo_decorrido += delta_tempo;
+
+    // 1. Atualiza plataformas móveis primeiro
+    atualizar_plataformas(jogo->plataformas, jogo->total_plataformas, jogo->tempo_decorrido);
+
+    // 2. Física, colisões e câmara
+    atualizar_física(&jogo->jogador, estado_teclado, delta_tempo);
+    resolver_colisões_jogador(&jogo->jogador, jogo->plataformas, jogo->total_plataformas);
+    atualizar_câmara(&jogo->câmara, jogo->jogador, delta_tempo);
+
+    // 3. Animação de rotação do cubo objetivo
+    jogo->objetivo.rotação.y = normalizar_ângulo(jogo->objetivo.rotação.y + 1.8f * delta_tempo);
+    jogo->objetivo.rotação.x = normalizar_ângulo(jogo->objetivo.rotação.x + 0.9f * delta_tempo);
+
+    // 4. Verifica queda ou vitória
+    if (jogo->jogador.posição.y < -15.0f || verificar_colisão_aabb(jogo->jogador, jogo->objetivo)) {
+        jogo->jogador.posição    = POSIÇÃO_INICIAL;
+        jogo->jogador.velocidade = (Vetor3){ 0.0f, 0.0f, 0.0f };
+    }
+}
+
+void renderizar_jogo(Tela* tela, const EstadoJogo* jogo) {
+    constexpr Vetor3 DIREÇÃO_LUZ = { 0.4f, 0.8f, -0.5f };
+
+    tela_limpar(tela, 0x8ECAE6FF);
+
+    Matriz4 vista = matriz4_vista(jogo->câmara);
+    Matriz4 vista_projeção = matriz4_multiplicar(vista, jogo->projeção);
+
+    for (size_t i = 0; i < jogo->total_plataformas; i++) {
+        desenhar_caixa(tela, jogo->plataformas[i], vista_projeção, DIREÇÃO_LUZ);
+    }
+
+    desenhar_sombra_projetada(tela, jogo->jogador, jogo->plataformas, jogo->total_plataformas, vista_projeção);
+    desenhar_sombra_projetada(tela, jogo->objetivo, jogo->plataformas, jogo->total_plataformas, vista_projeção);
+
+    desenhar_caixa(tela, jogo->objetivo, vista_projeção, DIREÇÃO_LUZ);
+    desenhar_caixa(tela, jogo->jogador, vista_projeção, DIREÇÃO_LUZ);
+}
+
+int main(void) {
+    constexpr int LARGURA = 800;
+    constexpr int ALTURA  = 600;
+
+    if (!SDL_Init(SDL_INIT_VIDEO)) return 1;
+
+    SDL_Window* janela = SDL_CreateWindow("Plataformas 3D - C23", LARGURA, ALTURA, 0);
+    SDL_Renderer* renderizador = janela ? SDL_CreateRenderer(janela, NULL) : NULL;
+    SDL_Texture* textura = renderizador ? SDL_CreateTexture(
+        renderizador, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_STREAMING, LARGURA, ALTURA
+    ) : NULL;
+
+    size_t total_píxeis = (size_t)LARGURA * (size_t)ALTURA;
+    Tela tela = {
+        .píxeis       = malloc(total_píxeis * sizeof(uint32_t)),
+        .profundidade = malloc(total_píxeis * sizeof(float)),
+        .largura      = LARGURA,
+        .altura       = ALTURA
+    };
+
+    if (!textura || !tela.píxeis || !tela.profundidade) {
+        free(tela.píxeis);
+        free(tela.profundidade);
+        if (textura) SDL_DestroyTexture(textura);
+        if (renderizador) SDL_DestroyRenderer(renderizador);
+        if (janela) SDL_DestroyWindow(janela);
+        SDL_Quit();
+        return 1;
+    }
+
+    EstadoJogo jogo = {0};
+    inicializar_nível(&jogo, LARGURA, ALTURA);
+
+    uint64_t tempo_anterior = SDL_GetTicksNS();
+    bool a_correr = true;
+
+    while (a_correr) {
+        uint64_t tempo_atual = SDL_GetTicksNS();
+        float delta_tempo = (float)(tempo_atual - tempo_anterior) * 1e-9f;
+        tempo_anterior = tempo_atual;
+        if (delta_tempo > 0.05f) delta_tempo = 0.05f;
+
+        SDL_Event evento;
+        while (SDL_PollEvent(&evento)) {
+            if (evento.type == SDL_EVENT_QUIT ||
+               (evento.type == SDL_EVENT_KEY_DOWN && evento.key.scancode == SDL_SCANCODE_ESCAPE)) {
+                a_correr = false;
+            }
+        }
+
+        const bool* estado_teclado = SDL_GetKeyboardState(NULL);
+        atualizar_jogo(&jogo, estado_teclado, delta_tempo);
+        renderizar_jogo(&tela, &jogo);
+
+        SDL_UpdateTexture(textura, NULL, tela.píxeis, LARGURA * (int)sizeof(uint32_t));
+        SDL_RenderClear(renderizador);
+        SDL_RenderTexture(renderizador, textura, NULL, NULL);
+        SDL_RenderPresent(renderizador);
+    }
+
+    free(tela.píxeis);
+    free(tela.profundidade);
+    SDL_DestroyTexture(textura);
+    SDL_DestroyRenderer(renderizador);
+    SDL_DestroyWindow(janela);
+    SDL_Quit();
+
+    return 0;
+}
