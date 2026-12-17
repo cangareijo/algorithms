@@ -197,6 +197,8 @@ float  vetor3_produto_escalar(Vetor3 a, Vetor3 b);
 Vetor3 vetor3_produto_vetorial(Vetor3 a, Vetor3 b);
 Vetor3 vetor3_normalizar(Vetor3 v);
 
+Vetor4 vetor4_interpolar(Vetor4 a, Vetor4 b, float t);
+
 Matriz4 matriz4_identidade(void);
 Matriz4 matriz4_multiplicar(Matriz4 a, Matriz4 b);
 Vetor4  matriz4_multiplicar_vetor4(Matriz4 m, Vetor4 v); /* v * M */
@@ -374,6 +376,52 @@ Vetor3 vetor3_normalizar(Vetor3 v) {
     }
     float inv_comp = matemática_inverso_raiz_quadrada(comp_sq);
     return vetor3_escalar(v, inv_comp);
+}
+
+/* --- Operações com Vetor4 --- */
+
+Vetor4 vetor4_interpolar(Vetor4 a, Vetor4 b, float t) {
+    return (Vetor4){
+        .x = a.x + t * (b.x - a.x),
+        .y = a.y + t * (b.y - a.y),
+        .z = a.z + t * (b.z - a.z),
+        .w = a.w + t * (b.w - a.w)
+    };
+}
+
+/* Recorta um triângulo em Clip Space contra o plano próximo (w >= plano_próximo e z >= 0).
+ * Devolve o número de vértices resultantes (0, 3 ou 4) no array 'saída'. */
+static size_t recortar_triângulo_plano_próximo(
+    const Vetor4 entrada[3],
+    float plano_próximo,
+    Vetor4 saída[4]
+) {
+    size_t contagem_saída = 0;
+
+    for (size_t i = 0; i < 3; ++i) {
+        Vetor4 atual = entrada[i];
+        Vetor4 anterior = entrada[(i + 2) % 3];
+
+        /* Distância assinada ao plano próximo: dentro se >= 0 */
+        float dist_atual = atual.w - plano_próximo;
+        float dist_anterior = anterior.w - plano_próximo;
+
+        bool atual_dentro = (dist_atual >= 0.0f) && (atual.z >= 0.0f);
+        bool anterior_dentro = (dist_anterior >= 0.0f) && (anterior.z >= 0.0f);
+
+        if (atual_dentro != anterior_dentro) {
+            float denom = dist_anterior - dist_atual;
+            float t = (matemática_absoluto(denom) > ÉPSILON) ? (dist_anterior / denom) : 0.0f;
+            t = matemática_limitar(t, 0.0f, 1.0f);
+            saída[contagem_saída++] = vetor4_interpolar(anterior, atual, t);
+        }
+
+        if (atual_dentro) {
+            saída[contagem_saída++] = atual;
+        }
+    }
+
+    return contagem_saída;
 }
 
 /* --- Operações com Matriz4 (Row-Major) --- */
@@ -1599,7 +1647,7 @@ void renderizar_cena(Modelador *modelador) {
     float meia_largura = (float)tela->largura * 0.5f;
     float meia_altura = (float)tela->altura * 0.5f;
 
-    /* 3. Transformar, iluminar e rasterizar cada triângulo */
+    /* 3. Transformar, recortar, iluminar e rasterizar cada triângulo */
     for (size_t i = 0; i < malha->contagem_triângulos; ++i) {
         const Triângulo *tri = &malha->triângulos[i];
 
@@ -1610,59 +1658,68 @@ void renderizar_cena(Modelador *modelador) {
         };
 
         /* Transformar para espaço de recorte (Clip Space): v' = v * VP */
-        Vetor4 clip[3];
-        bool atrás_da_câmara = false;
-
+        Vetor4 clip_entrada[3];
         for (int k = 0; k < 3; ++k) {
             Vetor4 v4 = { p[k].x, p[k].y, p[k].z, 1.0f };
-            clip[k] = matriz4_multiplicar_vetor4(vp, v4);
-
-            /* Descarte simples se algum vértice cruzar o plano próximo (w <= 0) */
-            if (clip[k].w <= câmara->plano_próximo) {
-                atrás_da_câmara = true;
-                break;
-            }
+            clip_entrada[k] = matriz4_multiplicar_vetor4(vp, v4);
         }
 
-        if (atrás_da_câmara) {
+        /* Recortar contra o plano próximo (gera 0, 3 ou 4 vértices) */
+        Vetor4 polígono_recortado[4];
+        size_t total_vértices = recortar_triângulo_plano_próximo(
+            clip_entrada,
+            câmara->plano_próximo,
+            polígono_recortado
+        );
+
+        if (total_vértices < 3) {
             continue;
         }
 
-        /* Divisão perspetiva (NDC) e mapeamento para coordenadas de ecrã (Viewport) */
-        Vetor4 ecrã[3];
-        for (int k = 0; k < 3; ++k) {
-            float inv_w = 1.0f / clip[k].w;
-            float ndc_x = clip[k].x * inv_w;
-            float ndc_y = clip[k].y * inv_w;
-            float ndc_z = clip[k].z * inv_w;
-
-            ecrã[k] = (Vetor4){
-                .x = (ndc_x + 1.0f) * meia_largura,
-                .y = (1.0f - ndc_y) * meia_altura, /* Y invertido para o ecrã */
-                .z = ndc_z,
-                .w = inv_w
-            };
-        }
-
-        /* Cálculo da iluminação difusa (Lambert) */
+        /* Cálculo da iluminação difusa (Lambert) e cores da face */
         float intensidade = vetor3_produto_escalar(tri->normal_face, direção_luz);
 
-        /* Destacar a cor se a face estiver selecionada */
         Cor_RGBA cor_face = tri->cor;
         if (tri->selecionado) {
             cor_face = (Cor_RGBA){ .r = 255, .g = 150, .b = 40, .a = 255 };
         }
 
-        tela_desenhar_triângulo(tela, ecrã[0], ecrã[1], ecrã[2], cor_face, intensidade);
-
-        /* Desenhar arestas em wireframe subtil para facilitar a leitura da topologia */
         Cor_RGBA cor_aresta = tri->selecionado
             ? (Cor_RGBA){ .r = 255, .g = 220, .b = 120, .a = 255 }
             : (Cor_RGBA){ .r = 20, .g = 22, .b = 25, .a = 255 };
 
-        tela_desenhar_linha(tela, (int32_t)ecrã[0].x, (int32_t)ecrã[0].y, (int32_t)ecrã[1].x, (int32_t)ecrã[1].y, cor_aresta);
-        tela_desenhar_linha(tela, (int32_t)ecrã[1].x, (int32_t)ecrã[1].y, (int32_t)ecrã[2].x, (int32_t)ecrã[2].y, cor_aresta);
-        tela_desenhar_linha(tela, (int32_t)ecrã[2].x, (int32_t)ecrã[2].y, (int32_t)ecrã[0].x, (int32_t)ecrã[0].y, cor_aresta);
+        /* Triangular em leque (triangle fan): 1 triângulo (0,1,2) ou 2 triângulos (0,1,2 e 0,2,3) */
+        for (size_t t = 1; t + 1 < total_vértices; ++t) {
+            const Vetor4 sub_clip[3] = {
+                polígono_recortado[0],
+                polígono_recortado[t],
+                polígono_recortado[t + 1]
+            };
+
+            Vetor4 ecrã[3];
+            for (int k = 0; k < 3; ++k) {
+                float inv_w = 1.0f / sub_clip[k].w;
+                float ndc_x = sub_clip[k].x * inv_w;
+                float ndc_y = sub_clip[k].y * inv_w;
+                float ndc_z = sub_clip[k].z * inv_w;
+
+                ecrã[k] = (Vetor4){
+                    .x = (ndc_x + 1.0f) * meia_largura,
+                    .y = (1.0f - ndc_y) * meia_altura,
+                    .z = ndc_z,
+                    .w = inv_w
+                };
+            }
+
+            tela_desenhar_triângulo(tela, ecrã[0], ecrã[1], ecrã[2], cor_face, intensidade);
+
+            /* Desenhar apenas as arestas originais (evita desenhar a diagonal interna do corte) */
+            tela_desenhar_linha(tela, (int32_t)ecrã[0].x, (int32_t)ecrã[0].y, (int32_t)ecrã[1].x, (int32_t)ecrã[1].y, cor_aresta);
+            tela_desenhar_linha(tela, (int32_t)ecrã[1].x, (int32_t)ecrã[1].y, (int32_t)ecrã[2].x, (int32_t)ecrã[2].y, cor_aresta);
+            if (t + 2 == total_vértices) {
+                tela_desenhar_linha(tela, (int32_t)ecrã[2].x, (int32_t)ecrã[2].y, (int32_t)ecrã[0].x, (int32_t)ecrã[0].y, cor_aresta);
+            }
+        }
     }
 
     /* 4. No Modo Vértice, desenhar pequenos quadrados nos vértices (laranja se selecionados) */
