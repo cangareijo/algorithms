@@ -2497,7 +2497,7 @@ void câmara_atualizar_órbita(Câmara *câmara, Estado_Rato rato) {
     const float sensibilidade_zoom = 0.5f;
 
     /* 1. Rodar em torno do alvo ao arrastar com o botão do meio do rato */
-    if (rato.botão_meio) {
+    if (rato.botão_direito) {
         câmara->guinada_rad -= (float)rato.delta_x * sensibilidade_órbita;
         câmara->arfagem_rad += (float)rato.delta_y * sensibilidade_órbita;
 
@@ -3075,7 +3075,7 @@ int main(int argc, char *argv[]) {
  *   gcc modelador.c -o modelador -std=c23 -O3 -Wall -Wextra -Wpedantic -fsanitize=address,leak -g -lSDL3
  *
  * CONTROLOS DA CÂMARA (Rato):
- *   - Botão do Meio (arrastar) : Orbitar em torno do alvo
+ *   - Botão Direito (arrastar) : Orbitar em torno do alvo
  *   - Roda do Rato             : Aproximar / Afastar (Zoom)
  *
  * SELEÇÃO E MANIPULAÇÃO (Rato):

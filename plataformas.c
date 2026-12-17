@@ -76,12 +76,12 @@ constexpr float MEIO_PI     = 1.57079632679489661923f;
 constexpr float INV_DOIS_PI = 0.15915494309189533577f;
 
 // Normaliza qualquer ângulo para o intervalo [-PI, PI]
-float normalizar_ângulo(float radianos);
+float matemática_normalizar_ângulo(float radianos);
 
 // Aproximação rápida de seno e cosseno (Bhaskara I ou Taylor reduzido)
-float seno(float radianos);
-float cosseno(float radianos);
-float tangente(float radianos);
+float matemática_seno(float radianos);
+float matemática_cosseno(float radianos);
+float matemática_tangente(float radianos);
 
 // Método de Newton-Raphson ou Fast Inverse Square Root para precisão controlada
 float raiz_quadrada(float valor);
@@ -172,7 +172,7 @@ float limitar(float valor, float mín, float máx) {
 }
 
 // Reduz qualquer ângulo para o intervalo [-PI, PI] sem usar fmodf
-float normalizar_ângulo(float radianos) {
+float matemática_normalizar_ângulo(float radianos) {
     // Subtrai múltiplos inteiros de 2*PI
     int voltas = (int)(radianos * INV_DOIS_PI);
     radianos -= (float)voltas * DOIS_PI;
@@ -186,8 +186,8 @@ float normalizar_ângulo(float radianos) {
 }
 
 // Aproximação parabólica refinada para seno (erro máximo ~0.0009)
-float seno(float radianos) {
-    float x = normalizar_ângulo(radianos);
+float matemática_seno(float radianos) {
+    float x = matemática_normalizar_ângulo(radianos);
 
     constexpr float B = 4.0f / PI;
     constexpr float C = -4.0f / (PI * PI);
@@ -198,16 +198,16 @@ float seno(float radianos) {
 }
 
 // cos(x) = sin(x + PI/2)
-float cosseno(float radianos) {
-    return seno(radianos + MEIO_PI);
+float matemática_cosseno(float radianos) {
+    return matemática_seno(radianos + MEIO_PI);
 }
 
-float tangente(float radianos) {
-    float cos_val = cosseno(radianos);
+float matemática_tangente(float radianos) {
+    float cos_val = matemática_cosseno(radianos);
     if (valor_absoluto(cos_val) < 1e-6f) {
         return cos_val >= 0.0f ? 1e6f : -1e6f;
     }
-    return seno(radianos) / cos_val;
+    return matemática_seno(radianos) / cos_val;
 }
 
 // Raiz quadrada por manipulação de bits IEEE 754 + Newton-Raphson (sem UB de strict aliasing)
@@ -331,8 +331,8 @@ Matriz4 matriz4_escala(Vetor3 e) {
 }
 
 Matriz4 matriz4_rotação_x(float radianos) {
-    float s = seno(radianos);
-    float c = cosseno(radianos);
+    float s = matemática_seno(radianos);
+    float c = matemática_cosseno(radianos);
     return (Matriz4){{
         { 1.0f, 0.0f, 0.0f, 0.0f },
         { 0.0f,  c,    s,   0.0f },
@@ -342,8 +342,8 @@ Matriz4 matriz4_rotação_x(float radianos) {
 }
 
 Matriz4 matriz4_rotação_y(float radianos) {
-    float s = seno(radianos);
-    float c = cosseno(radianos);
+    float s = matemática_seno(radianos);
+    float c = matemática_cosseno(radianos);
     return (Matriz4){{
         {  c,   0.0f, -s,   0.0f },
         { 0.0f, 1.0f, 0.0f, 0.0f },
@@ -353,8 +353,8 @@ Matriz4 matriz4_rotação_y(float radianos) {
 }
 
 Matriz4 matriz4_rotação_z(float radianos) {
-    float s = seno(radianos);
-    float c = cosseno(radianos);
+    float s = matemática_seno(radianos);
+    float c = matemática_cosseno(radianos);
     return (Matriz4){{
         {  c,    s,   0.0f, 0.0f },
         { -s,    c,   0.0f, 0.0f },
@@ -365,11 +365,11 @@ Matriz4 matriz4_rotação_z(float radianos) {
 
 // Matriz de Vista (LookAt) em sistema de mão esquerda (+Z aponta para dentro do ecrã)
 Matriz4 matriz4_vista(Câmara câmara) {
-    float cos_arfagem = cosseno(câmara.arfagem);
+    float cos_arfagem = matemática_cosseno(câmara.arfagem);
     Vetor3 frente = {
-        seno(câmara.guinada) * cos_arfagem,
-        seno(câmara.arfagem),
-        cosseno(câmara.guinada) * cos_arfagem
+        matemática_seno(câmara.guinada) * cos_arfagem,
+        matemática_seno(câmara.arfagem),
+        matemática_cosseno(câmara.guinada) * cos_arfagem
     };
     frente = vetor3_normalizar(frente);
 
@@ -392,7 +392,7 @@ Matriz4 matriz4_vista(Câmara câmara) {
 
 // Projeção perspetiva row-major (mapeia Z para [0, 1] e guarda Z original em W)
 Matriz4 matriz4_projeção_perspetiva(float fov_rad, float aspeto, float próximo, float distante) {
-    float escala_y = 1.0f / tangente(fov_rad * 0.5f);
+    float escala_y = 1.0f / matemática_tangente(fov_rad * 0.5f);
     float escala_x = escala_y / aspeto;
     float alcance  = distante / (distante - próximo);
 
@@ -808,34 +808,55 @@ void resolver_colisões_jogador(Entidade* jogador, const Entidade* plataformas, 
     }
 }
 
-void atualizar_física(Entidade* jogador, const bool* estado_teclado, float delta_tempo) {
-    constexpr float VELOCIDADE_MOVIMENTO   = 7.0f;
-    constexpr float FORÇA_SALTO            = 12.0f;
-    constexpr float GRAVIDADE              = 28.0f;
-    constexpr float VELOCIDADE_DESLIZE_MAX = -2.8f; // Queda controlada ao encostar numa parede
-    constexpr float IMPULSO_PAREDE_H       = 8.5f;  // Impulso horizontal para longe da parede
-    constexpr float IMPULSO_PAREDE_V       = 11.5f; // Impulso vertical do salto na parede
+static inline float aproximar_valor(float atual, float alvo, float passo_máximo) {
+    float diferença = alvo - atual;
+    if (diferença > passo_máximo)  return atual + passo_máximo;
+    if (diferença < -passo_máximo) return atual - passo_máximo;
+    return alvo;
+}
+
+static void atualizar_movimento_horizontal(Entidade* jogador, const bool* estado_teclado, float delta_tempo) {
+    constexpr float VELOCIDADE_MÁXIMA = 7.0f;
+    constexpr float ACELERAÇÃO_CHÃO   = 55.0f;
+    constexpr float ATRITO_CHÃO       = 65.0f;
+    constexpr float ACELERAÇÃO_AR     = 22.0f;
+    constexpr float ATRITO_AR         = 6.0f;
 
     if (jogador->tempo_salto_parede > 0.0f) {
         jogador->tempo_salto_parede -= delta_tempo;
+        return;
     }
 
-    // Controlo horizontal normal (suspenso brevemente logo após um salto na parede)
-    if (jogador->tempo_salto_parede <= 0.0f) {
-        Vetor3 direção_movimento = { 0.0f, 0.0f, 0.0f };
+    Vetor3 direção = { 0.0f, 0.0f, 0.0f };
+    if (estado_teclado[SDL_SCANCODE_W] || estado_teclado[SDL_SCANCODE_UP])    direção.z += 1.0f;
+    if (estado_teclado[SDL_SCANCODE_S] || estado_teclado[SDL_SCANCODE_DOWN])  direção.z -= 1.0f;
+    if (estado_teclado[SDL_SCANCODE_D] || estado_teclado[SDL_SCANCODE_RIGHT]) direção.x += 1.0f;
+    if (estado_teclado[SDL_SCANCODE_A] || estado_teclado[SDL_SCANCODE_LEFT])  direção.x -= 1.0f;
 
-        if (estado_teclado[SDL_SCANCODE_W] || estado_teclado[SDL_SCANCODE_UP])    direção_movimento.z += 1.0f;
-        if (estado_teclado[SDL_SCANCODE_S] || estado_teclado[SDL_SCANCODE_DOWN])  direção_movimento.z -= 1.0f;
-        if (estado_teclado[SDL_SCANCODE_D] || estado_teclado[SDL_SCANCODE_RIGHT]) direção_movimento.x += 1.0f;
-        if (estado_teclado[SDL_SCANCODE_A] || estado_teclado[SDL_SCANCODE_LEFT])  direção_movimento.x -= 1.0f;
-
-        if (direção_movimento.x != 0.0f || direção_movimento.z != 0.0f) {
-            direção_movimento = vetor3_normalizar(direção_movimento);
-        }
-
-        jogador->velocidade.x = direção_movimento.x * VELOCIDADE_MOVIMENTO;
-        jogador->velocidade.z = direção_movimento.z * VELOCIDADE_MOVIMENTO;
+    bool há_comando = (direção.x != 0.0f || direção.z != 0.0f);
+    if (há_comando) {
+        direção = vetor3_normalizar(direção);
     }
+
+    float velocidade_alvo_x = direção.x * VELOCIDADE_MÁXIMA;
+    float velocidade_alvo_z = direção.z * VELOCIDADE_MÁXIMA;
+
+    float taxa_variação = 0.0f;
+    if (jogador->no_chão) {
+        taxa_variação = há_comando ? ACELERAÇÃO_CHÃO : ATRITO_CHÃO;
+    } else {
+        taxa_variação = há_comando ? ACELERAÇÃO_AR : ATRITO_AR;
+    }
+
+    float passo = taxa_variação * delta_tempo;
+    jogador->velocidade.x = aproximar_valor(jogador->velocidade.x, velocidade_alvo_x, passo);
+    jogador->velocidade.z = aproximar_valor(jogador->velocidade.z, velocidade_alvo_z, passo);
+}
+
+static void atualizar_salto(Entidade* jogador, const bool* estado_teclado) {
+    constexpr float FORÇA_SALTO      = 12.0f;
+    constexpr float IMPULSO_PAREDE_H = 8.5f;
+    constexpr float IMPULSO_PAREDE_V = 11.5f;
 
     bool tecla_salto_premida =
         estado_teclado[SDL_SCANCODE_SPACE]  ||
@@ -843,11 +864,9 @@ void atualizar_física(Entidade* jogador, const bool* estado_teclado, float delt
         estado_teclado[SDL_SCANCODE_RETURN] ||
         estado_teclado[SDL_SCANCODE_K];
 
-    // Verdadeiro apenas no fotograma em que a tecla passa de solta a premida
     bool acabou_de_premir_salto = tecla_salto_premida && !jogador->salto_premido_antes;
     jogador->salto_premido_antes = tecla_salto_premida;
 
-    // Salto no chão ou salto na parede (apenas ao premir)
     if (acabou_de_premir_salto) {
         if (jogador->no_chão) {
             jogador->velocidade.y = FORÇA_SALTO;
@@ -862,23 +881,33 @@ void atualizar_física(Entidade* jogador, const bool* estado_teclado, float delt
             jogador->tempo_salto_parede = 0.18f;
         }
     } else if (!tecla_salto_premida && jogador->a_saltar && jogador->velocidade.y > 0.0f) {
-        // Corta a subida se largar o botão de salto cedo
         jogador->velocidade.y *= 0.5f;
         jogador->a_saltar = false;
     }
+}
 
-    // Aplicação da gravidade
+static void aplicar_gravidade_e_integrar(Entidade* jogador, float delta_tempo) {
+    constexpr float GRAVIDADE              = 28.0f;
+    constexpr float VELOCIDADE_QUEDA_MÁX   = -22.0f;
+    constexpr float VELOCIDADE_DESLIZE_MÁX = -3.5f;
+
     jogador->velocidade.y -= GRAVIDADE * delta_tempo;
 
-    // Limita a velocidade de queda se estiver a deslizar numa parede
-    if (jogador->na_parede && jogador->velocidade.y < VELOCIDADE_DESLIZE_MAX) {
-        jogador->velocidade.y = VELOCIDADE_DESLIZE_MAX;
+    if (jogador->na_parede && jogador->velocidade.y < VELOCIDADE_DESLIZE_MÁX) {
+        jogador->velocidade.y = VELOCIDADE_DESLIZE_MÁX;
+    } else if (jogador->velocidade.y < VELOCIDADE_QUEDA_MÁX) {
+        jogador->velocidade.y = VELOCIDADE_QUEDA_MÁX;
     }
 
-    // Integração da posição
     jogador->posição.x += jogador->velocidade.x * delta_tempo;
     jogador->posição.y += jogador->velocidade.y * delta_tempo;
     jogador->posição.z += jogador->velocidade.z * delta_tempo;
+}
+
+void atualizar_física(Entidade* jogador, const bool* estado_teclado, float delta_tempo) {
+    atualizar_movimento_horizontal(jogador, estado_teclado, delta_tempo);
+    atualizar_salto(jogador, estado_teclado);
+    aplicar_gravidade_e_integrar(jogador, delta_tempo);
 }
 
 void atualizar_câmara(Câmara* câmara, Entidade alvo, float delta_tempo) {
@@ -907,7 +936,7 @@ void atualizar_plataformas(Entidade* plataformas, size_t quantidade, float tempo
         }
 
         Vetor3 posição_anterior = plataformas[i].posição;
-        float onda = seno(tempo_total * plataformas[i].frequência + plataformas[i].fase);
+        float onda = matemática_seno(tempo_total * plataformas[i].frequência + plataformas[i].fase);
 
         plataformas[i].posição.x = plataformas[i].posição_base.x + plataformas[i].amplitude.x * onda;
         plataformas[i].posição.y = plataformas[i].posição_base.y + plataformas[i].amplitude.y * onda;
@@ -1012,8 +1041,8 @@ void atualizar_jogo(EstadoJogo* jogo, const bool* estado_teclado, float delta_te
     atualizar_câmara(&jogo->câmara, jogo->jogador, delta_tempo);
 
     // 3. Animação de rotação do cubo objetivo
-    jogo->objetivo.rotação.y = normalizar_ângulo(jogo->objetivo.rotação.y + 1.8f * delta_tempo);
-    jogo->objetivo.rotação.x = normalizar_ângulo(jogo->objetivo.rotação.x + 0.9f * delta_tempo);
+    jogo->objetivo.rotação.y = matemática_normalizar_ângulo(jogo->objetivo.rotação.y + 1.8f * delta_tempo);
+    jogo->objetivo.rotação.x = matemática_normalizar_ângulo(jogo->objetivo.rotação.x + 0.9f * delta_tempo);
 
     // 4. Verifica queda ou vitória
     if (jogo->jogador.posição.y < -15.0f || verificar_colisão_aabb(jogo->jogador, jogo->objetivo)) {
