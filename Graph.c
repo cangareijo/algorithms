@@ -27,6 +27,7 @@ unsigned uf_find(unsigned parent[], unsigned i);
 void jacobi_eigenvalues(unsigned n, double A[n][n], double eigenvalues[n]);
 void qr_real_eigenvalues(unsigned n, const double A[n][n], double evals[n]);
 bool solve_linear_system(unsigned n, const double A[n][n], const double b[n], double x[n]);
+bool invert_matrix(unsigned n, const double A[n][n], double inv[n][n]);
 void multiply_matrices(unsigned n, const double A[n][n], const double B[n][n], double C[n][n]);
 void qr_eigenvalues(unsigned n, const double complex A[n][n], double complex evals[n]);
 void free_matrix(unsigned m, double **matrix);
@@ -67,10 +68,11 @@ bool is_directed_path_graph(const Graph *g);
 bool is_undirected_path_graph(const Graph *g);
 bool isCycleGraph(const Graph *g);
 bool isStarGraph(const Graph *g);
-bool isWheelGraph(const Graph *g);
+bool is_wheel_graph(const Graph *g);
 bool has_isolated_vertices(const Graph *g);
 bool is_tournament(const Graph *g);
 bool hasNegativeWeights(const Graph *g);
+bool has_infinite_weights(const Graph *g);
 bool isCubic(const Graph *g);
 bool has_directed_cycle(const Graph *g);
 bool has_undirected_cycle(const Graph *g);
@@ -397,7 +399,7 @@ unsigned *get_post_order_sort(const Graph *g, unsigned v);
 unsigned *get_breadth_first_sort(const Graph *g, unsigned v);
 unsigned *calculate_graphlet_degree_vector(const Graph *g, unsigned v);
 unsigned *findChinesePostmanTour(const Graph *g, unsigned *length);
-unsigned *findEulerianPathOrCircuit(const Graph *g, unsigned *length);
+unsigned *find_eulerian_path_or_circuit(const Graph *g, unsigned *length);
 unsigned *get_shortest_path(const Graph *g, unsigned u, unsigned v);
 unsigned *find_isomorphic_mapping(const Graph *g1, const Graph *g2);
 
@@ -994,8 +996,8 @@ bool is_directed_tree(const Graph *g) {
 }
 
 bool is_undirected_tree(const Graph *g) {
-  return is_valid(g) && g->size > 0 && isUndirected(g) && !has_self_loops(g) &&
-    count_undirected_edges(g) == g->size - 1 && is_weakly_connected(g);
+  return is_valid(g) && g->size > 0 && is_weakly_connected(g) &&
+    isUndirected(g) && !has_self_loops(g) && count_undirected_edges(g) == g->size - 1;
 }
 
 bool is_directed_path_graph(const Graph *g) {
@@ -1072,7 +1074,7 @@ bool isStarGraph(const Graph *g) {
   return (g->size == 2 && count == 2) || (g->size > 2 && count == 1);
 }
 
-bool isWheelGraph(const Graph *g) {
+bool is_wheel_graph(const Graph *g) {
   if (!is_valid(g) || g->size < 4 || !isUndirected(g)) return false;
   unsigned hub = UINT_MAX;
   unsigned hubCount = 0;
@@ -1129,7 +1131,7 @@ bool hasNegativeWeights(const Graph *g) {
   return false;
 }
 
-bool hasInfiniteWeights(const Graph *g) {
+bool has_infinite_weights(const Graph *g) {
   if (!g || !g->edges) return false;
   for (unsigned v = 0; v < g->size; v++)
     for (Edge *e = g->edges[v]; e; e = e->next)
@@ -1569,7 +1571,7 @@ bool isKRegular(const Graph *g, unsigned k) {
 }
 
 bool is_k_connected(const Graph *g, unsigned k) {
-  return calculate_vertex_connectivity(g) >= k;
+  return g && g->size > k && calculate_vertex_connectivity(g) >= k;
 }
 
 bool is_proper_coloring(const Graph *g, const unsigned *coloring) {
@@ -1921,23 +1923,12 @@ bool is_automorphism(const Graph *g, const unsigned *mapping) {
 }
 
 bool is_self_complement(const Graph *g, const unsigned *mapping) {
-  if (!g || (g->size > 0 && (!g->edges || !mapping))) return false;
-  for (unsigned v = 0; v < g->size; v++)
-    for (Edge *e = g->edges[v]; e; e = e->next)
-      if (e->destination >= g->size || v == e->destination || count_matching_edges(g, v, e->destination) >= 2)
-        return false;
-  for (unsigned v = 0; v < g->size; v++)
-    if (mapping[v] >= g->size)
-      return false;
-  for (unsigned u = 0; u < g->size; u++)
-    for (unsigned v = 0; v < g->size; v++)
-      if (u != v && mapping[u] == mapping[v])
-        return false;
-  for (unsigned u = 0; u < g->size; u++)
-    for (unsigned v = 0; v < g->size; v++)
-      if (u != v && has_directed_edge(g, u, v) == has_directed_edge(g, mapping[u], mapping[v]))
-        return false;
-  return true;
+  if (!is_valid(g) || has_self_loops(g) || has_parallel_edges(g)) return false;
+  Graph *complement = createComplement(g);
+  if (!complement) return false;
+  bool result = is_isomorphism(g, complement, mapping);
+  destroy_graph(complement);
+  return result;
 }
 
 bool isWalk(const Graph *g, const unsigned *sequence, unsigned length) {
@@ -2112,9 +2103,7 @@ bool is_spanning_directed_tree(const Graph *tree, const Graph *g) {
 }
 
 bool is_spanning_undirected_tree(const Graph *tree, const Graph *g) {
-  return is_valid(tree) && tree->size > 0 && isUndirected(tree) && !has_self_loops(tree) &&
-    count_undirected_edges(tree) == tree->size - 1 && is_weakly_connected(tree) &&
-    is_spanning_subgraph(tree, g);
+  return is_undirected_tree(tree) && is_spanning_subgraph(tree, g);
 }
 
 bool is_isomorphic(const Graph *g1, const Graph *g2) {
@@ -3175,42 +3164,23 @@ static void graph_to_canonical_string_recursive(const Graph *g, unsigned *permut
   return g2;
 }
 
-[[nodiscard]] Graph *create_undirected_barycentric_subdivision(const Graph *g) {
-  if (!g || (g->size > 0 && !g->edges)) return nullptr;
-  unsigned total = 0;
-  for (unsigned v = 0; v < g->size; v++)
-    for (Edge *e = g->edges[v]; e; e = e->next)
-      total++;
-  Graph *sub = create_graph(g->size + (total / 2));
+Graph *create_undirected_barycentric_subdivision(const Graph *g) {
+  if (!is_valid(g) || !isUndirected(g)) return nullptr;
+  unsigned n = g->size, m = count_undirected_edges(g);
+  Graph *sub = create_graph(n + m);
   if (!sub) return nullptr;
-  unsigned sources[total];
-  unsigned targets[total];
-  double weights[total];
-  bool paired[total] = {};
-  unsigned i = 0;
-  for (unsigned v = 0; v < g->size; v++)
-    for (Edge *e = g->edges[v]; e; e = e->next) {
-      sources[i] = v;
-      targets[i] = e->destination;
-      weights[i] = e->weight;
-      i++;
+
+  unsigned mid = n;
+  for (unsigned u = 0; u < n; u++) {
+    bool skip_loop = false;
+    for (Edge *e = g->edges[u]; e; e = e->next) {
+      unsigned v = e->destination;
+      if (u > v) continue;
+      if (u == v && (skip_loop = !skip_loop)) continue;
+      add_weighted_undirected_edge(sub, u, mid, e->weight / 2.0);
+      add_weighted_undirected_edge(sub, mid, v, e->weight / 2.0);
+      mid++;
     }
-  unsigned v = g->size;
-  for (unsigned i = 0; i < total; i++) {
-    if (paired[i]) continue;
-    bool found = false;
-    for (unsigned j = i + 1; j < total && !found; j++)
-      if (!paired[j] && sources[i] == targets[j] && targets[i] == sources[j] && weights[i] == weights[j]) {
-        paired[j] = true;
-        found = true;
-      }
-    if (!found) {
-      destroy_graph(sub);
-      return nullptr;
-    }
-    add_weighted_undirected_edge(sub, sources[i], v, weights[i]);
-    add_weighted_undirected_edge(sub, targets[i], v, weights[i]);
-    v++;
   }
   return sub;
 }
@@ -5089,7 +5059,7 @@ unsigned find_source(const Graph *g) {
   for (unsigned vertex = 0; vertex < g->size; vertex++)
     if (!target[vertex])
       return vertex;
-  return -1;
+  return UINT_MAX;
 }
 
 unsigned find_sink(const Graph *g) {
@@ -5097,7 +5067,7 @@ unsigned find_sink(const Graph *g) {
   for (unsigned vertex = 0; vertex < g->size; vertex++)
     if (!g->edges[vertex])
       return vertex;
-  return -1;
+  return UINT_MAX;
 }
 
 unsigned calculate_graph_integrity(const Graph *g) {
@@ -5515,14 +5485,10 @@ unsigned count_matching_edges(const Graph *g, unsigned u, unsigned v) {
 }
 
 unsigned calculate_local_vertex_connectivity(const Graph *g, unsigned u, unsigned v) {
-  if (!g || u >= g->size || v >= g->size || u == v) return 0;
+  if (!is_valid(g) || u >= g->size || v >= g->size || u == v) return 0;
   if (has_directed_edge(g, u, v)) return g->size - 1;
   bool *cut = get_local_vertex_cut(g, u, v);
-  if (!cut) return 0;
-  unsigned connectivity = 0;
-  for (unsigned w = 0; w < g->size; w++)
-    if (cut[w])
-      connectivity++;
+  unsigned connectivity = count_subset_elements(g->size, cut);
   free(cut);
   return connectivity;
 }
@@ -6702,55 +6668,48 @@ static void find_max_clique(
   return tour;
 }
 
-[[nodiscard]] unsigned *findEulerianPathOrCircuit(const Graph *g, unsigned *length) {
+unsigned *find_eulerian_path_or_circuit(const Graph *g, unsigned *length) {
   if (!length) return nullptr;
   *length = 0;
-  if (!g || g->size == 0 || !g->edges) return nullptr;
-  int balance[g->size] = {};
-  unsigned total_edges = 0, start_node = g->size;
-  for (unsigned v = 0; v < g->size; v++)
-    for (Edge *e = g->edges[v]; e; e = e->next)
-      if (e->destination < g->size) {
-        balance[v]++;
-        balance[e->destination]--;
-        total_edges++;
-        if (start_node == g->size) start_node = v;
-      }
-  if (total_edges == 0) return nullptr;
-  unsigned positive_balances = 0;
-  unsigned negative_balances = 0;
+  unsigned m = count_directed_edges(g);
+  if (!is_valid(g) || m == 0) return nullptr;
+
+  unsigned start = getFirstActiveVertex(g), pos = 0, neg = 0;
   for (unsigned v = 0; v < g->size; v++) {
-    if (balance[v] > 1 || balance[v] < -1) return nullptr;
-    if (balance[v] == 1) {
-      start_node = v;
-      positive_balances++;
-    } else if (balance[v] == -1) {
-      negative_balances++;
-    }
+    int diff = (int)get_out_degree(g, v) - (int)getInDegree(g, v);
+    if (diff > 1 || diff < -1) return nullptr;
+    if (diff == 1) { start = v; pos++; }
+    else if (diff == -1) neg++;
   }
-  if (positive_balances > 1 || positive_balances != negative_balances) return nullptr;
-  Edge *current_edge[g->size];
-  for (unsigned v = 0; v < g->size; v++) current_edge[v] = g->edges[v];
-  unsigned stack[total_edges + 1], stack_size = 0, path_size = 0;
-  unsigned *result = malloc((total_edges + 1) * sizeof(unsigned));
-  if (!result) return nullptr;
-  stack[stack_size++] = start_node;
-  while (stack_size > 0) {
-    unsigned v = stack[stack_size - 1];
-    Edge *e = current_edge[v];
-    while (e && e->destination >= g->size) e = e->next;
-    if (e) {
-      current_edge[v] = e->next;
-      stack[stack_size++] = e->destination;
-    } else {
-      result[total_edges - path_size++] = stack[--stack_size];
-    }
-  }
-  if (path_size != total_edges + 1) {
+  if (pos > 1 || pos != neg) return nullptr;
+
+  Graph *copy = copy_graph(g);
+  unsigned *result = malloc((m + 1) * sizeof(unsigned));
+  if (!copy || !result) {
+    destroy_graph(copy);
     free(result);
     return nullptr;
   }
-  *length = path_size;
+
+  unsigned stack[m + 1], top = 0, idx = m + 1;
+  stack[top++] = start;
+  while (top > 0) {
+    unsigned v = stack[top - 1];
+    if (copy->edges[v]) {
+      unsigned next = copy->edges[v]->destination;
+      delete_first_directed_edge(copy, v, next);
+      stack[top++] = next;
+    } else {
+      result[--idx] = stack[--top];
+    }
+  }
+  destroy_graph(copy);
+
+  if (idx != 0) {
+    free(result);
+    return nullptr;
+  }
+  *length = m + 1;
   return result;
 }
 
