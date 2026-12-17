@@ -252,13 +252,17 @@ void malha_inicializar(Malha *malha);
 void malha_libertar(Malha *malha);
 void malha_recalcular_normais(Malha *malha);
 void malha_reconstruir_arestas(Malha *malha);
-void malha_extrudir_faces_selecionadas(Malha *malha, float distância);
 void malha_mover_seleção(Malha *malha, Vetor3 deslocamento);
 void malha_rodar_seleção(Malha *malha, Vetor3 pivô, Eixo_Gizmo eixo, float ângulo_rad);
-void malha_escalar_seleção(Malha *malha, Vetor3 pivô, Eixo_Gizmo eixo, float fator);
-void malha_criar_cubo(Malha *malha, float tamanho);
-bool malha_exportar_obj(const Malha *malha, const char *caminho_ficheiro);
+void malha_extrudir_faces_selecionadas(Malha *malha, float distância);
 bool malha_subdividir(Malha *malha, bool apenas_selecionados);
+void malha_escalar_seleção(Malha *malha, Vetor3 pivô, Eixo_Gizmo eixo, float fator);
+void malha_criar_plano(Malha *malha, float tamanho);
+void malha_criar_cubo(Malha *malha, float tamanho);
+void malha_criar_cilindro(Malha *malha, float raio, float altura, uint32_t segmentos);
+void malha_criar_esfera_uv(Malha *malha, float raio, uint32_t fatias, uint32_t anéis);
+bool malha_importar_obj(Malha *malha, const char *caminho);
+bool malha_exportar_obj(const Malha *malha, const char *caminho_ficheiro);
 
 void histórico_registar(Histórico_Ações *histórico, const Malha *malha);
 bool histórico_desfazer(Histórico_Ações *histórico, Malha *malha);
@@ -924,6 +928,35 @@ void malha_reconstruir_arestas(Malha *malha) {
     }
 }
 
+void malha_criar_plano(Malha *malha, float tamanho) {
+    if (!malha) return;
+
+    malha->contagem_vértices = 0;
+    malha->contagem_triângulos = 0;
+    malha->contagem_arestas = 0;
+
+    float m = tamanho * 0.5f;
+    Cor_RGBA cor = { .r = 185, .g = 190, .b = 200, .a = 255 };
+
+    Vetor3 pos[4] = {
+        { -m, 0.0f,  m },
+        {  m, 0.0f,  m },
+        {  m, 0.0f, -m },
+        { -m, 0.0f, -m }
+    };
+
+    uint32_t idx[4];
+    for (int i = 0; i < 4; ++i) {
+        malha_adicionar_vértice(malha, (Vértice){ .posição = pos[i] }, &idx[i]);
+    }
+
+    malha_adicionar_triângulo(malha, (Triângulo){ .índices = { idx[0], idx[1], idx[2] }, .cor = cor });
+    malha_adicionar_triângulo(malha, (Triângulo){ .índices = { idx[0], idx[2], idx[3] }, .cor = cor });
+
+    malha_recalcular_normais(malha);
+    malha_reconstruir_arestas(malha);
+}
+
 void malha_criar_cubo(Malha *malha, float tamanho) {
     /* Reiniciar contagens sem libertar a capacidade já alocada */
     malha->contagem_vértices = 0;
@@ -984,6 +1017,122 @@ void malha_criar_cubo(Malha *malha, float tamanho) {
         if (!malha_adicionar_triângulo(malha, tri)) {
             return;
         }
+    }
+
+    malha_recalcular_normais(malha);
+    malha_reconstruir_arestas(malha);
+}
+
+void malha_criar_cilindro(Malha *malha, float raio, float altura, uint32_t segmentos) {
+    if (!malha || segmentos < 3) return;
+
+    malha->contagem_vértices = 0;
+    malha->contagem_triângulos = 0;
+    malha->contagem_arestas = 0;
+
+    float meia_altura = altura * 0.5f;
+    Cor_RGBA cor = { .r = 185, .g = 190, .b = 200, .a = 255 };
+
+    uint32_t centro_topo = 0, centro_base = 0;
+    malha_adicionar_vértice(malha, (Vértice){ .posição = { 0.0f,  meia_altura, 0.0f } }, &centro_topo);
+    malha_adicionar_vértice(malha, (Vértice){ .posição = { 0.0f, -meia_altura, 0.0f } }, &centro_base);
+
+    uint32_t início_anel = (uint32_t)malha->contagem_vértices;
+
+    for (uint32_t i = 0; i < segmentos; ++i) {
+        float ângulo = (2.0f * (float)PI * (float)i) / (float)segmentos;
+        float x = raio * matemática_cosseno(ângulo);
+        float z = raio * matemática_seno(ângulo);
+
+        uint32_t v_topo = 0, v_base = 0;
+        malha_adicionar_vértice(malha, (Vértice){ .posição = { x,  meia_altura, z } }, &v_topo);
+        malha_adicionar_vértice(malha, (Vértice){ .posição = { x, -meia_altura, z } }, &v_base);
+    }
+
+    for (uint32_t i = 0; i < segmentos; ++i) {
+        uint32_t próx = (i + 1) % segmentos;
+
+        uint32_t t0 = início_anel + i * 2;
+        uint32_t b0 = início_anel + i * 2 + 1;
+        uint32_t t1 = início_anel + próx * 2;
+        uint32_t b1 = início_anel + próx * 2 + 1;
+
+        /* Tampa superior e base inferior */
+        malha_adicionar_triângulo(malha, (Triângulo){ .índices = { centro_topo, t1, t0 }, .cor = cor });
+        malha_adicionar_triângulo(malha, (Triângulo){ .índices = { centro_base, b0, b1 }, .cor = cor });
+
+        /* Parede lateral (2 triângulos) */
+        malha_adicionar_triângulo(malha, (Triângulo){ .índices = { t0, t1, b1 }, .cor = cor });
+        malha_adicionar_triângulo(malha, (Triângulo){ .índices = { t0, b1, b0 }, .cor = cor });
+    }
+
+    malha_recalcular_normais(malha);
+    malha_reconstruir_arestas(malha);
+}
+
+void malha_criar_esfera_uv(Malha *malha, float raio, uint32_t fatias, uint32_t anéis) {
+    if (!malha || fatias < 3 || anéis < 2) return;
+
+    malha->contagem_vértices = 0;
+    malha->contagem_triângulos = 0;
+    malha->contagem_arestas = 0;
+
+    Cor_RGBA cor = { .r = 185, .g = 190, .b = 200, .a = 255 };
+
+    uint32_t polo_norte = 0, polo_sul = 0;
+    malha_adicionar_vértice(malha, (Vértice){ .posição = { 0.0f,  raio, 0.0f } }, &polo_norte);
+
+    uint32_t início_anéis = (uint32_t)malha->contagem_vértices;
+
+    for (uint32_t a = 1; a < anéis; ++a) {
+        float phi = ((float)PI * (float)a) / (float)anéis;
+        float y = raio * matemática_cosseno(phi);
+        float r_anel = raio * matemática_seno(phi);
+
+        for (uint32_t f = 0; f < fatias; ++f) {
+            float theta = (2.0f * (float)PI * (float)f) / (float)fatias;
+            float x = r_anel * matemática_cosseno(theta);
+            float z = r_anel * matemática_seno(theta);
+
+            uint32_t idx = 0;
+            malha_adicionar_vértice(malha, (Vértice){ .posição = { x, y, z } }, &idx);
+        }
+    }
+
+    malha_adicionar_vértice(malha, (Vértice){ .posição = { 0.0f, -raio, 0.0f } }, &polo_sul);
+
+    /* Calota superior */
+    for (uint32_t f = 0; f < fatias; ++f) {
+        uint32_t próx_f = (f + 1) % fatias;
+        uint32_t v0 = início_anéis + f;
+        uint32_t v1 = início_anéis + próx_f;
+        malha_adicionar_triângulo(malha, (Triângulo){ .índices = { polo_norte, v1, v0 }, .cor = cor });
+    }
+
+    /* Faixas intermédias */
+    for (uint32_t a = 0; a + 2 < anéis; ++a) {
+        uint32_t linha_atual = início_anéis + a * fatias;
+        uint32_t linha_próx  = início_anéis + (a + 1) * fatias;
+
+        for (uint32_t f = 0; f < fatias; ++f) {
+            uint32_t próx_f = (f + 1) % fatias;
+            uint32_t v00 = linha_atual + f;
+            uint32_t v01 = linha_atual + próx_f;
+            uint32_t v10 = linha_próx + f;
+            uint32_t v11 = linha_próx + próx_f;
+
+            malha_adicionar_triângulo(malha, (Triângulo){ .índices = { v00, v01, v11 }, .cor = cor });
+            malha_adicionar_triângulo(malha, (Triângulo){ .índices = { v00, v11, v10 }, .cor = cor });
+        }
+    }
+
+    /* Calota inferior */
+    uint32_t último_anel = início_anéis + (anéis - 2) * fatias;
+    for (uint32_t f = 0; f < fatias; ++f) {
+        uint32_t próx_f = (f + 1) % fatias;
+        uint32_t v0 = último_anel + f;
+        uint32_t v1 = último_anel + próx_f;
+        malha_adicionar_triângulo(malha, (Triângulo){ .índices = { polo_sul, v0, v1 }, .cor = cor });
     }
 
     malha_recalcular_normais(malha);
@@ -1260,6 +1409,177 @@ void malha_extrudir_faces_selecionadas(Malha *malha, float distância) {
     free(mapa_vértices);
     malha_recalcular_normais(malha);
     malha_reconstruir_arestas(malha);
+}
+
+static const char *ignorar_espaços(const char *p) {
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') {
+        ++p;
+    }
+    return p;
+}
+
+static bool ler_float_manual(const char **cursor, float *saída) {
+    const char *p = ignorar_espaços(*cursor);
+    if (*p == '\0') return false;
+
+    float sinal = 1.0f;
+    if (*p == '-') {
+        sinal = -1.0f;
+        ++p;
+    } else if (*p == '+') {
+        ++p;
+    }
+
+    bool tem_dígitos = false;
+    double valor = 0.0;
+
+    while (*p >= '0' && *p <= '9') {
+        valor = valor * 10.0 + (double)(*p - '0');
+        tem_dígitos = true;
+        ++p;
+    }
+
+    if (*p == '.') {
+        ++p;
+        double escala = 0.1;
+        while (*p >= '0' && *p <= '9') {
+            valor += (double)(*p - '0') * escala;
+            escala *= 0.1;
+            tem_dígitos = true;
+            ++p;
+        }
+    }
+
+    if (!tem_dígitos) return false;
+
+    /* Notação científica opcional (ex.: 1.5e-3) */
+    if (*p == 'e' || *p == 'E') {
+        ++p;
+        int sinal_exp = 1;
+        if (*p == '-') {
+            sinal_exp = -1;
+            ++p;
+        } else if (*p == '+') {
+            ++p;
+        }
+
+        int exp = 0;
+        while (*p >= '0' && *p <= '9') {
+            exp = exp * 10 + (*p - '0');
+            ++p;
+        }
+
+        double fator_exp = 1.0;
+        for (int i = 0; i < exp; ++i) {
+            fator_exp *= 10.0;
+        }
+        if (sinal_exp < 0) valor /= fator_exp;
+        else               valor *= fator_exp;
+    }
+
+    *saída = (float)(valor * sinal);
+    *cursor = p;
+    return true;
+}
+
+static bool ler_índice_face_obj(const char **cursor, int32_t *índice_v) {
+    const char *p = ignorar_espaços(*cursor);
+    if (*p == '\0') return false;
+
+    int32_t sinal = 1;
+    if (*p == '-') {
+        sinal = -1;
+        ++p;
+    } else if (*p == '+') {
+        ++p;
+    }
+
+    if (*p < '0' || *p > '9') return false;
+
+    int32_t valor = 0;
+    while (*p >= '0' && *p <= '9') {
+        valor = valor * 10 + (*p - '0');
+        ++p;
+    }
+
+    /* Saltar componentes /vt/vn até ao próximo espaço */
+    while (*p != '\0' && *p != ' ' && *p != '\t' && *p != '\r' && *p != '\n') {
+        ++p;
+    }
+
+    *índice_v = valor * sinal;
+    *cursor = p;
+    return true;
+}
+
+bool malha_importar_obj(Malha *malha, const char *caminho) {
+    if (!malha || !caminho) return false;
+
+    FILE *ficheiro = fopen(caminho, "r");
+    if (!ficheiro) return false;
+
+    Malha nova_malha = { 0 };
+    malha_inicializar(&nova_malha);
+
+    Cor_RGBA cor_padrão = { .r = 185, .g = 190, .b = 200, .a = 255 };
+    char linha[1024];
+
+    while (fgets(linha, sizeof(linha), ficheiro)) {
+        const char *p = ignorar_espaços(linha);
+
+        if (*p == '\0' || *p == '#') {
+            continue;
+        }
+
+        if (p[0] == 'v' && (p[1] == ' ' || p[1] == '\t')) {
+            const char *c = p + 2;
+            float x = 0.0f, y = 0.0f, z = 0.0f;
+            if (ler_float_manual(&c, &x) && ler_float_manual(&c, &y) && ler_float_manual(&c, &z)) {
+                Vértice v = { .posição = { x, y, z }, .selecionado = false };
+                uint32_t idx = 0;
+                malha_adicionar_vértice(&nova_malha, v, &idx);
+            }
+        } else if (p[0] == 'f' && (p[1] == ' ' || p[1] == '\t')) {
+            const char *c = p + 2;
+            uint32_t índices_polígono[64];
+            size_t contagem_polígono = 0;
+
+            int32_t idx_bruto = 0;
+            while (contagem_polígono < 64 && ler_índice_face_obj(&c, &idx_bruto)) {
+                int32_t idx_final = (idx_bruto > 0)
+                    ? (idx_bruto - 1)
+                    : ((int32_t)nova_malha.contagem_vértices + idx_bruto);
+
+                if (idx_final >= 0 && (size_t)idx_final < nova_malha.contagem_vértices) {
+                    índices_polígono[contagem_polígono++] = (uint32_t)idx_final;
+                }
+            }
+
+            /* Triangular em leque (triangle fan) para suportar triângulos, quads e n-gons */
+            for (size_t i = 1; i + 1 < contagem_polígono; ++i) {
+                Triângulo tri = {
+                    .índices = { índices_polígono[0], índices_polígono[i], índices_polígono[i + 1] },
+                    .cor = cor_padrão,
+                    .selecionado = false
+                };
+                malha_adicionar_triângulo(&nova_malha, tri);
+            }
+        }
+    }
+
+    fclose(ficheiro);
+
+    if (nova_malha.contagem_vértices == 0 || nova_malha.contagem_triângulos == 0) {
+        malha_libertar(&nova_malha);
+        return false;
+    }
+
+    malha_libertar(malha);
+    *malha = nova_malha;
+
+    malha_recalcular_normais(malha);
+    malha_reconstruir_arestas(malha);
+    return true;
 }
 
 bool malha_exportar_obj(const Malha *malha, const char *caminho_ficheiro) {
@@ -2524,6 +2844,28 @@ static void aplicação_processar_teclado(Aplicação *app, SDL_KeyboardEvent te
         case SDLK_ESCAPE:
             mod->em_execução = false;
             break;
+        case SDLK_F1:
+            malha_criar_cubo(&mod->malha_ativa, 1.5f);
+            histórico_registar(&app->histórico, &mod->malha_ativa);
+            break;
+        case SDLK_F2:
+            malha_criar_plano(&mod->malha_ativa, 2.5f);
+            histórico_registar(&app->histórico, &mod->malha_ativa);
+            break;
+        case SDLK_F3:
+            malha_criar_cilindro(&mod->malha_ativa, 0.8f, 1.8f, 16);
+            histórico_registar(&app->histórico, &mod->malha_ativa);
+            break;
+        case SDLK_F4:
+            malha_criar_esfera_uv(&mod->malha_ativa, 1.0f, 16, 12);
+            histórico_registar(&app->histórico, &mod->malha_ativa);
+            break;
+        case SDLK_O:
+            if (malha_importar_obj(&mod->malha_ativa, "modelo_exportado.obj")) {
+                histórico_registar(&app->histórico, &mod->malha_ativa);
+                SDL_Log("Malha importada com sucesso de modelo_exportado.obj");
+            }
+            break;
         case SDLK_1:
             mod->modo = MODO_FACE;
             break;
@@ -2752,12 +3094,18 @@ int main(int argc, char *argv[]) {
  *   - [T] : Ferramenta Rodar (Rotação)
  *   - [X] : Ferramenta Escalar (Escala)
  *
- * OPERAÇÕES DE MODELAÇÃO E FICHEIRO:
+ * PRIMITIVAS 3D:
+ *   - [F1] / [R] : Criar Cubo
+ *   - [F2]       : Criar Plano
+ *   - [F3]       : Criar Cilindro
+ *   - [F4]       : Criar Esfera UV
+ *
+ * OPERAÇÕES DE MODELAÇÃO E FICHEIROS:
  *   - [E]           : Extrudir faces selecionadas (no Modo Face)
  *   - [D]           : Subdividir faces selecionadas (ou toda a malha se nada estiver selecionado)
  *   - [A]           : Limpar seleção atual
- *   - [R]           : Reiniciar malha para o cubo padrão
  *   - [S]           : Exportar malha atual para "modelo_exportado.obj"
+ *   - [O]           : Importar malha a partir de "modelo_exportado.obj"
  *   - [Setas / PgUp / PgDn] : Mover seleção em passos fixos nos eixos X, Z e Y
  *
  * HISTÓRICO DE AÇÕES:
