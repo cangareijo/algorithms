@@ -84,6 +84,22 @@ typedef struct Malha {
     size_t capacidade_triângulos;
 } Malha;
 
+#define MÁXIMO_HISTÓRICO 32
+
+typedef struct {
+    Vértice *vértices;
+    size_t contagem_vértices;
+    Triângulo *triângulos;
+    size_t contagem_triângulos;
+} Estado_Malha;
+
+typedef struct {
+    Estado_Malha estados[MÁXIMO_HISTÓRICO];
+    size_t início;      /* Índice do estado mais antigo no buffer circular */
+    size_t contagem;    /* Número total de estados válidos guardados */
+    size_t atual;       /* Deslocamento relativo a 'início' do estado presente */
+} Histórico_Ações;
+
 /* ============================================================================
  * 4. RENDERIZAÇÃO POR SOFTWARE E CÂMARA
  * ============================================================================ */
@@ -118,13 +134,13 @@ typedef enum Modo_Edição : uint8_t {
     MODO_ARESTA
 } Modo_Edição;
 
-typedef enum Ferramenta_Ativa : uint8_t {
+typedef enum Ferramenta : uint8_t {
     FERRAMENTA_SELECIONAR,
     FERRAMENTA_MOVER,
     FERRAMENTA_RODAR,
     FERRAMENTA_ESCALAR,
     FERRAMENTA_EXTRUDIR
-} Ferramenta_Ativa;
+} Ferramenta;
 
 typedef struct Estado_Rato {
     int32_t x, y;
@@ -158,9 +174,18 @@ typedef struct Modelador {
     Estado_Rato rato;
     Estado_Gizmo gizmo; /* <--- Campo adicionado */
     Modo_Edição modo;
-    Ferramenta_Ativa ferramenta;
+    Ferramenta ferramenta;
     bool em_execução;
 } Modelador;
+
+typedef struct Aplicação {
+    SDL_Window *janela;
+    SDL_Renderer *renderizador_sdl;
+    SDL_Texture *textura_ecrã;
+    Modelador modelador;
+    Histórico_Ações histórico;
+    Eixo_Gizmo eixo_gizmo_anterior;
+} Aplicação;
 
 /* ============================================================================
  * 6. PROTÓTIPOS DE FUNÇÕES
@@ -228,6 +253,11 @@ void malha_escalar_seleção(Malha *malha, Vetor3 pivô, Eixo_Gizmo eixo, float 
 void malha_criar_cubo(Malha *malha, float tamanho);
 bool malha_exportar_obj(const Malha *malha, const char *caminho_ficheiro);
 
+void histórico_registar(Histórico_Ações *histórico, const Malha *malha);
+bool histórico_desfazer(Histórico_Ações *histórico, Malha *malha);
+bool histórico_refazer(Histórico_Ações *histórico, Malha *malha);
+void histórico_libertar(Histórico_Ações *histórico);
+
 /* --- Renderizador por Software --- */
 bool tela_inicializar(Tela *tela, uint32_t largura, uint32_t altura);
 void tela_libertar(Tela *tela);
@@ -236,10 +266,12 @@ void tela_desenhar_píxel(Tela *tela, int32_t x, int32_t y, float z, Cor_RGBA co
 void tela_desenhar_linha(Tela *tela, int32_t x0, int32_t y0, int32_t x1, int32_t y1, Cor_RGBA cor);
 void tela_desenhar_triângulo(Tela *tela, Vetor4 v0, Vetor4 v1, Vetor4 v2, Cor_RGBA cor_base, float intensidade_luz);
 void tela_desenhar_segmento_3d(Tela *tela, Matriz4 vp, float plano_próximo, Vetor3 p0, Vetor3 p1, Cor_RGBA cor);
+bool tela_redimensionar(Tela *tela, uint32_t nova_largura, uint32_t nova_altura);
 void renderizar_cena(Modelador *modelador);
 
 /* --- Ciclo Principal (SDL3 apenas para Janela/Píxeis/Eventos) --- */
 void câmara_atualizar_órbita(Câmara *câmara, Estado_Rato rato);
+void câmara_inicializar(Câmara *câmara, Vetor3 alvo, float distância_órbita);
 void modelador_processar_interação(Modelador *modelador);
 
 float matemática_absoluto(float x) {
@@ -1265,6 +1297,129 @@ bool malha_exportar_obj(const Malha *malha, const char *caminho_ficheiro) {
     return true;
 }
 
+static void estado_malha_libertar(Estado_Malha *estado) {
+    free(estado->vértices);
+    free(estado->triângulos);
+    estado->vértices = nullptr;
+    estado->triângulos = nullptr;
+    estado->contagem_vértices = 0;
+    estado->contagem_triângulos = 0;
+}
+
+static bool estado_malha_clonar(Estado_Malha *destino, const Malha *origem) {
+    estado_malha_libertar(destino);
+
+    if (origem->contagem_vértices > 0) {
+        size_t bytes_v = origem->contagem_vértices * sizeof(Vértice);
+        destino->vértices = malloc(bytes_v);
+        if (!destino->vértices) return false;
+        memcpy(destino->vértices, origem->vértices, bytes_v);
+        destino->contagem_vértices = origem->contagem_vértices;
+    }
+
+    if (origem->contagem_triângulos > 0) {
+        size_t bytes_t = origem->contagem_triângulos * sizeof(Triângulo);
+        destino->triângulos = malloc(bytes_t);
+        if (!destino->triângulos) {
+            estado_malha_libertar(destino);
+            return false;
+        }
+        memcpy(destino->triângulos, origem->triângulos, bytes_t);
+        destino->contagem_triângulos = origem->contagem_triângulos;
+    }
+
+    return true;
+}
+
+static bool estado_malha_aplicar(const Estado_Malha *origem, Malha *destino) {
+    Vértice *novos_v = nullptr;
+    Triângulo *novos_t = nullptr;
+
+    if (origem->contagem_vértices > 0) {
+        size_t bytes_v = origem->contagem_vértices * sizeof(Vértice);
+        novos_v = malloc(bytes_v);
+        if (!novos_v) return false;
+        memcpy(novos_v, origem->vértices, bytes_v);
+    }
+
+    if (origem->contagem_triângulos > 0) {
+        size_t bytes_t = origem->contagem_triângulos * sizeof(Triângulo);
+        novos_t = malloc(bytes_t);
+        if (!novos_t) {
+            free(novos_v);
+            return false;
+        }
+        memcpy(novos_t, origem->triângulos, bytes_t);
+    }
+
+    free(destino->vértices);
+    free(destino->triângulos);
+
+    destino->vértices = novos_v;
+    destino->contagem_vértices = origem->contagem_vértices;
+    destino->capacidade_vértices = origem->contagem_vértices;
+
+    destino->triângulos = novos_t;
+    destino->contagem_triângulos = origem->contagem_triângulos;
+    destino->capacidade_triângulos = origem->contagem_triângulos;
+
+    return true;
+}
+
+void histórico_registar(Histórico_Ações *histórico, const Malha *malha) {
+    /* Se fizemos Undo e agora editamos, descartar os estados futuros (ramo Redo) */
+    if (histórico->contagem > 0 && histórico->atual + 1 < histórico->contagem) {
+        for (size_t i = histórico->atual + 1; i < histórico->contagem; ++i) {
+            size_t índice = (histórico->início + i) % MÁXIMO_HISTÓRICO;
+            estado_malha_libertar(&histórico->estados[índice]);
+        }
+        histórico->contagem = histórico->atual + 1;
+    }
+
+    size_t índice_destino;
+    if (histórico->contagem < MÁXIMO_HISTÓRICO) {
+        índice_destino = (histórico->início + histórico->contagem) % MÁXIMO_HISTÓRICO;
+        if (estado_malha_clonar(&histórico->estados[índice_destino], malha)) {
+            histórico->atual = histórico->contagem;
+            histórico->contagem++;
+        }
+    } else {
+        /* Buffer cheio: sobrescrever o estado mais antigo */
+        índice_destino = histórico->início;
+        if (estado_malha_clonar(&histórico->estados[índice_destino], malha)) {
+            histórico->início = (histórico->início + 1) % MÁXIMO_HISTÓRICO;
+            histórico->atual = MÁXIMO_HISTÓRICO - 1;
+        }
+    }
+}
+
+bool histórico_desfazer(Histórico_Ações *histórico, Malha *malha) {
+    if (histórico->contagem == 0 || histórico->atual == 0) {
+        return false;
+    }
+    histórico->atual--;
+    size_t índice = (histórico->início + histórico->atual) % MÁXIMO_HISTÓRICO;
+    return estado_malha_aplicar(&histórico->estados[índice], malha);
+}
+
+bool histórico_refazer(Histórico_Ações *histórico, Malha *malha) {
+    if (histórico->contagem == 0 || histórico->atual + 1 >= histórico->contagem) {
+        return false;
+    }
+    histórico->atual++;
+    size_t índice = (histórico->início + histórico->atual) % MÁXIMO_HISTÓRICO;
+    return estado_malha_aplicar(&histórico->estados[índice], malha);
+}
+
+void histórico_libertar(Histórico_Ações *histórico) {
+    for (size_t i = 0; i < MÁXIMO_HISTÓRICO; ++i) {
+        estado_malha_libertar(&histórico->estados[i]);
+    }
+    histórico->início = 0;
+    histórico->contagem = 0;
+    histórico->atual = 0;
+}
+
 /* ============================================================================
  * SECÇÃO 4: RENDERIZADOR POR SOFTWARE
  * ============================================================================ */
@@ -1588,6 +1743,49 @@ void tela_desenhar_segmento_3d(Tela *tela, Matriz4 vp, float plano_próximo, Vet
     }
 }
 
+bool tela_redimensionar(Tela *tela, uint32_t nova_largura, uint32_t nova_altura) {
+    if (!tela || nova_largura == 0 || nova_altura == 0) {
+        return false;
+    }
+
+    if (tela->largura == nova_largura && tela->altura == nova_altura) {
+        return true;
+    }
+
+    size_t total_píxeis = 0;
+    if (ckd_mul(&total_píxeis, (size_t)nova_largura, (size_t)nova_altura)) {
+        return false;
+    }
+
+    size_t bytes_píxeis = 0;
+    size_t bytes_profundidade = 0;
+    if (ckd_mul(&bytes_píxeis, total_píxeis, sizeof(uint32_t)) ||
+        ckd_mul(&bytes_profundidade, total_píxeis, sizeof(float))) {
+        return false;
+    }
+
+    uint32_t *novos_píxeis = malloc(bytes_píxeis);
+    if (!novos_píxeis) {
+        return false;
+    }
+
+    float *nova_profundidade = malloc(bytes_profundidade);
+    if (!nova_profundidade) {
+        free(novos_píxeis);
+        return false;
+    }
+
+    free(tela->píxeis);
+    free(tela->profundidade);
+
+    tela->píxeis = novos_píxeis;
+    tela->profundidade = nova_profundidade;
+    tela->largura = nova_largura;
+    tela->altura = nova_altura;
+
+    return true;
+}
+
 void renderizar_cena(Modelador *modelador) {
     Tela *tela = &modelador->tela;
     const Câmara *câmara = &modelador->câmara;
@@ -1873,6 +2071,27 @@ void câmara_atualizar_órbita(Câmara *câmara, Estado_Rato rato) {
     câmara->posição = vetor3_somar(câmara->alvo, deslocamento);
 }
 
+void câmara_inicializar(Câmara *câmara, Vetor3 alvo, float distância_órbita) {
+    if (!câmara) {
+        return;
+    }
+
+    *câmara = (Câmara){
+        .posição = { 0.0f, 0.0f, distância_órbita },
+        .alvo = alvo,
+        .cima = { 0.0f, 1.0f, 0.0f },
+        .fov_radianos = (float)(PI / 3.0), /* 60 graus em radianos */
+        .plano_próximo = 0.1f,
+        .plano_distante = 100.0f,
+        .distância_órbita = matemática_limitar(distância_órbita, 0.5f, 100.0f),
+        .guinada_rad = 0.65f,
+        .arfagem_rad = 0.45f
+    };
+
+    /* Calcula a posição 3D exata correspondente à guinada, arfagem e distância */
+    câmara_atualizar_órbita(câmara, (Estado_Rato){ 0 });
+}
+
 static void malha_limpar_seleção(Malha *malha) {
     for (size_t i = 0; i < malha->contagem_vértices; ++i) {
         malha->vértices[i].selecionado = false;
@@ -2092,281 +2311,317 @@ void modelador_processar_interação(Modelador *modelador) {
     }
 }
 
-int main(int argc, char *argv[]) {
-    (void)argc;
-    (void)argv;
+typedef struct Aplicação {
+    SDL_Window *janela;
+    SDL_Renderer *renderizador_sdl;
+    SDL_Texture *textura_ecrã;
+    Modelador modelador;
+    Histórico_Ações histórico;
+    Eixo_Gizmo eixo_gizmo_anterior;
+} Aplicação;
 
-    constexpr uint32_t largura_inicial = 1024;
-    constexpr uint32_t altura_inicial = 768;
+static bool aplicação_inicializar(Aplicação *app, uint32_t largura, uint32_t altura) {
+    *app = (Aplicação){ 0 };
 
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         SDL_Log("Erro ao inicializar SDL3: %s", SDL_GetError());
-        return 1;
+        return false;
     }
 
-    SDL_Window *janela = SDL_CreateWindow(
+    app->janela = SDL_CreateWindow(
         "Modelador 3D Minimalista (C23)",
-        (int)largura_inicial,
-        (int)altura_inicial,
+        (int)largura,
+        (int)altura,
         SDL_WINDOW_RESIZABLE
     );
-    if (!janela) {
-        SDL_Log("Erro ao criar janela: %s", SDL_GetError());
-        SDL_Quit();
-        return 1;
+    if (!app->janela) {
+        return false;
     }
 
-    SDL_Renderer *renderizador_sdl = SDL_CreateRenderer(janela, nullptr);
-    if (!renderizador_sdl) {
-        SDL_Log("Erro ao criar renderizador SDL: %s", SDL_GetError());
-        SDL_DestroyWindow(janela);
-        SDL_Quit();
-        return 1;
+    app->renderizador_sdl = SDL_CreateRenderer(app->janela, nullptr);
+    if (!app->renderizador_sdl) {
+        return false;
     }
 
-    SDL_Texture *textura_ecrã = SDL_CreateTexture(
-        renderizador_sdl,
+    app->textura_ecrã = SDL_CreateTexture(
+        app->renderizador_sdl,
         SDL_PIXELFORMAT_RGBA32,
         SDL_TEXTUREACCESS_STREAMING,
-        (int)largura_inicial,
-        (int)altura_inicial
+        (int)largura,
+        (int)altura
     );
-    if (!textura_ecrã) {
-        SDL_Log("Erro ao criar textura RGBA32: %s", SDL_GetError());
-        SDL_DestroyRenderer(renderizador_sdl);
-        SDL_DestroyWindow(janela);
-        SDL_Quit();
-        return 1;
+    if (!app->textura_ecrã) {
+        return false;
     }
 
-    /* Inicializar o estado do Modelador 3D */
-    Modelador modelador = {
-        .câmara = {
-            .posição = { 0.0f, 0.0f, 5.0f },
-            .alvo = { 0.0f, 0.0f, 0.0f },
-            .cima = { 0.0f, 1.0f, 0.0f },
-            .fov_radianos = 1.04719755f, /* ~60 graus */
-            .plano_próximo = 0.1f,
-            .plano_distante = 100.0f,
-            .distância_órbita = 4.5f,
-            .guinada_rad = 0.65f,
-            .arfagem_rad = 0.45f
-        },
+    app->modelador = (Modelador){
         .modo = MODO_FACE,
         .ferramenta = FERRAMENTA_SELECIONAR,
         .em_execução = true
     };
 
-    if (!tela_inicializar(&modelador.tela, largura_inicial, altura_inicial)) {
-        SDL_DestroyTexture(textura_ecrã);
-        SDL_DestroyRenderer(renderizador_sdl);
-        SDL_DestroyWindow(janela);
-        SDL_Quit();
+    if (!tela_inicializar(&app->modelador.tela, largura, altura)) {
+        return false;
+    }
+
+    câmara_inicializar(&app->modelador.câmara, (Vetor3){ 0.0f, 0.0f, 0.0f }, 4.5f);
+    malha_inicializar(&app->modelador.malha_ativa);
+    malha_criar_cubo(&app->modelador.malha_ativa, 1.5f);
+    histórico_registar(&app->histórico, &app->modelador.malha_ativa);
+
+    return true;
+}
+
+static void aplicação_processar_teclado(Aplicação *app, SDL_KeyboardEvent tecla) {
+    Modelador *mod = &app->modelador;
+    const float passo_movimento = 0.2f;
+    bool ctrl = (tecla.mod & SDL_KMOD_CTRL) != 0;
+    bool shift = (tecla.mod & SDL_KMOD_SHIFT) != 0;
+
+    if (ctrl && tecla.key == SDLK_Z) {
+        if (shift) histórico_refazer(&app->histórico, &mod->malha_ativa);
+        else       histórico_desfazer(&app->histórico, &mod->malha_ativa);
+        malha_reconstruir_arestas(&mod->malha_ativa);
+        return;
+    }
+
+    if (ctrl && tecla.key == SDLK_Y) {
+        histórico_refazer(&app->histórico, &mod->malha_ativa);
+        malha_reconstruir_arestas(&mod->malha_ativa);
+        return;
+    }
+
+    switch (tecla.key) {
+        case SDLK_ESCAPE:
+            mod->em_execução = false;
+            break;
+        case SDLK_1:
+            mod->modo = MODO_FACE;
+            break;
+        case SDLK_2:
+            mod->modo = MODO_VÉRTICE;
+            break;
+        case SDLK_3:
+            mod->modo = MODO_ARESTA;
+            break;
+        case SDLK_A:
+            malha_limpar_seleção(&mod->malha_ativa);
+            break;
+        case SDLK_E:
+            if (mod->modo == MODO_FACE) {
+                malha_extrudir_faces_selecionadas(&mod->malha_ativa, 0.5f);
+                histórico_registar(&app->histórico, &mod->malha_ativa);
+            }
+            break;
+        case SDLK_R:
+            malha_criar_cubo(&mod->malha_ativa, 1.5f);
+            histórico_registar(&app->histórico, &mod->malha_ativa);
+            break;
+        case SDLK_S:
+            if (malha_exportar_obj(&mod->malha_ativa, "modelo_exportado.obj")) {
+                SDL_Log("Malha exportada com sucesso para modelo_exportado.obj");
+            }
+            break;
+        case SDLK_G:
+            mod->ferramenta = FERRAMENTA_MOVER;
+            break;
+        case SDLK_T:
+            mod->ferramenta = FERRAMENTA_RODAR;
+            break;
+        case SDLK_X:
+            mod->ferramenta = FERRAMENTA_ESCALAR;
+            break;
+        case SDLK_LEFT:
+            malha_mover_seleção(&mod->malha_ativa, (Vetor3){ -passo_movimento, 0.0f, 0.0f });
+            histórico_registar(&app->histórico, &mod->malha_ativa);
+            break;
+        case SDLK_RIGHT:
+            malha_mover_seleção(&mod->malha_ativa, (Vetor3){  passo_movimento, 0.0f, 0.0f });
+            histórico_registar(&app->histórico, &mod->malha_ativa);
+            break;
+        case SDLK_UP:
+            malha_mover_seleção(&mod->malha_ativa, (Vetor3){ 0.0f, 0.0f, -passo_movimento });
+            histórico_registar(&app->histórico, &mod->malha_ativa);
+            break;
+        case SDLK_DOWN:
+            malha_mover_seleção(&mod->malha_ativa, (Vetor3){ 0.0f, 0.0f,  passo_movimento });
+            histórico_registar(&app->histórico, &mod->malha_ativa);
+            break;
+        case SDLK_PAGEUP:
+            malha_mover_seleção(&mod->malha_ativa, (Vetor3){ 0.0f,  passo_movimento, 0.0f });
+            histórico_registar(&app->histórico, &mod->malha_ativa);
+            break;
+        case SDLK_PAGEDOWN:
+            malha_mover_seleção(&mod->malha_ativa, (Vetor3){ 0.0f, -passo_movimento, 0.0f });
+            histórico_registar(&app->histórico, &mod->malha_ativa);
+            break;
+        default:
+            break;
+    }
+}
+
+static void aplicação_processar_eventos(Aplicação *app) {
+    Modelador *mod = &app->modelador;
+    mod->rato.delta_x = 0;
+    mod->rato.delta_y = 0;
+    mod->rato.roda = 0.0f;
+
+    SDL_Event evento;
+    while (SDL_PollEvent(&evento)) {
+        switch (evento.type) {
+            case SDL_EVENT_QUIT:
+                mod->em_execução = false;
+                break;
+
+            case SDL_EVENT_WINDOW_RESIZED: {
+                uint32_t nova_largura = (uint32_t)evento.window.data1;
+                uint32_t nova_altura = (uint32_t)evento.window.data2;
+
+                if (nova_largura > 0 && nova_altura > 0) {
+                    if (!tela_redimensionar(&mod->tela, nova_largura, nova_altura)) {
+                        mod->em_execução = false;
+                        break;
+                    }
+                    SDL_DestroyTexture(app->textura_ecrã);
+                    app->textura_ecrã = SDL_CreateTexture(
+                        app->renderizador_sdl,
+                        SDL_PIXELFORMAT_RGBA32,
+                        SDL_TEXTUREACCESS_STREAMING,
+                        (int)nova_largura,
+                        (int)nova_altura
+                    );
+                }
+                break;
+            }
+
+            case SDL_EVENT_MOUSE_MOTION:
+                mod->rato.x = (int32_t)evento.motion.x;
+                mod->rato.y = (int32_t)evento.motion.y;
+                mod->rato.delta_x += (int32_t)evento.motion.xrel;
+                mod->rato.delta_y += (int32_t)evento.motion.yrel;
+                break;
+
+            case SDL_EVENT_MOUSE_BUTTON_DOWN:
+                if (evento.button.button == SDL_BUTTON_LEFT)   mod->rato.botão_esquerdo = true;
+                if (evento.button.button == SDL_BUTTON_RIGHT)  mod->rato.botão_direito = true;
+                if (evento.button.button == SDL_BUTTON_MIDDLE) mod->rato.botão_meio = true;
+                break;
+
+            case SDL_EVENT_MOUSE_BUTTON_UP:
+                if (evento.button.button == SDL_BUTTON_LEFT)   mod->rato.botão_esquerdo = false;
+                if (evento.button.button == SDL_BUTTON_RIGHT)  mod->rato.botão_direito = false;
+                if (evento.button.button == SDL_BUTTON_MIDDLE) mod->rato.botão_meio = false;
+                break;
+
+            case SDL_EVENT_MOUSE_WHEEL:
+                mod->rato.roda += evento.wheel.y;
+                break;
+
+            case SDL_EVENT_KEY_DOWN:
+                aplicação_processar_teclado(app, evento.key);
+                break;
+
+            default:
+                break;
+        }
+    }
+}
+
+static void aplicação_atualizar_e_renderizar(Aplicação *app) {
+    Modelador *mod = &app->modelador;
+
+    modelador_processar_interação(mod);
+
+    /* Regista no histórico no instante em que o utilizador larga o eixo do Gizmo */
+    if (app->eixo_gizmo_anterior != EIXO_NENHUM && mod->gizmo.eixo_ativo == EIXO_NENHUM) {
+        histórico_registar(&app->histórico, &mod->malha_ativa);
+    }
+    app->eixo_gizmo_anterior = mod->gizmo.eixo_ativo;
+
+    renderizar_cena(mod);
+
+    if (app->textura_ecrã && mod->tela.píxeis) {
+        int pitch = (int)(mod->tela.largura * sizeof(uint32_t));
+        SDL_UpdateTexture(app->textura_ecrã, nullptr, mod->tela.píxeis, pitch);
+        SDL_RenderClear(app->renderizador_sdl);
+        SDL_RenderTexture(app->renderizador_sdl, app->textura_ecrã, nullptr, nullptr);
+        SDL_RenderPresent(app->renderizador_sdl);
+    }
+}
+
+static void aplicação_libertar(Aplicação *app) {
+    histórico_libertar(&app->histórico);
+    malha_libertar(&app->modelador.malha_ativa);
+    tela_libertar(&app->modelador.tela);
+
+    if (app->textura_ecrã) {
+        SDL_DestroyTexture(app->textura_ecrã);
+    }
+    if (app->renderizador_sdl) {
+        SDL_DestroyRenderer(app->renderizador_sdl);
+    }
+    if (app->janela) {
+        SDL_DestroyWindow(app->janela);
+    }
+    SDL_Quit();
+}
+
+int main(int argc, char *argv[]) {
+    (void)argc;
+    (void)argv;
+
+    Aplicação app;
+    if (!aplicação_inicializar(&app, 1024, 768)) {
+        aplicação_libertar(&app);
         return 1;
     }
 
-    malha_inicializar(&modelador.malha_ativa);
-    malha_criar_cubo(&modelador.malha_ativa, 1.5f);
-    câmara_atualizar_órbita(&modelador.câmara, modelador.rato);
-
-    /* Ciclo Principal */
-    while (modelador.em_execução) {
-        /* Reiniciar deltas relativos do rato a cada fotograma */
-        modelador.rato.delta_x = 0;
-        modelador.rato.delta_y = 0;
-        modelador.rato.roda = 0.0f;
-
-        SDL_Event evento;
-        while (SDL_PollEvent(&evento)) {
-            switch (evento.type) {
-                case SDL_EVENT_QUIT:
-                    modelador.em_execução = false;
-                    break;
-
-                case SDL_EVENT_WINDOW_RESIZED: {
-                    uint32_t nova_largura = (uint32_t)evento.window.data1;
-                    uint32_t nova_altura = (uint32_t)evento.window.data2;
-
-                    if (nova_largura > 0 && nova_altura > 0) {
-                        tela_libertar(&modelador.tela);
-                        if (!tela_inicializar(&modelador.tela, nova_largura, nova_altura)) {
-                            modelador.em_execução = false;
-                            break;
-                        }
-
-                        SDL_DestroyTexture(textura_ecrã);
-                        textura_ecrã = SDL_CreateTexture(
-                            renderizador_sdl,
-                            SDL_PIXELFORMAT_RGBA32,
-                            SDL_TEXTUREACCESS_STREAMING,
-                            (int)nova_largura,
-                            (int)nova_altura
-                        );
-                    }
-                    break;
-                }
-
-                case SDL_EVENT_MOUSE_MOTION:
-                    modelador.rato.x = (int32_t)evento.motion.x;
-                    modelador.rato.y = (int32_t)evento.motion.y;
-                    modelador.rato.delta_x += (int32_t)evento.motion.xrel;
-                    modelador.rato.delta_y += (int32_t)evento.motion.yrel;
-                    break;
-
-                case SDL_EVENT_MOUSE_BUTTON_DOWN:
-                    if (evento.button.button == SDL_BUTTON_LEFT)   modelador.rato.botão_esquerdo = true;
-                    if (evento.button.button == SDL_BUTTON_RIGHT)  modelador.rato.botão_direito = true;
-                    if (evento.button.button == SDL_BUTTON_MIDDLE) modelador.rato.botão_meio = true;
-                    break;
-
-                case SDL_EVENT_MOUSE_BUTTON_UP:
-                    if (evento.button.button == SDL_BUTTON_LEFT)   modelador.rato.botão_esquerdo = false;
-                    if (evento.button.button == SDL_BUTTON_RIGHT)  modelador.rato.botão_direito = false;
-                    if (evento.button.button == SDL_BUTTON_MIDDLE) modelador.rato.botão_meio = false;
-                    break;
-
-                case SDL_EVENT_MOUSE_WHEEL:
-                    modelador.rato.roda += evento.wheel.y;
-                    break;
-
-                case SDL_EVENT_KEY_DOWN: {
-                    const float passo_movimento = 0.2f;
-                    switch (evento.key.key) {
-                        case SDLK_ESCAPE:
-                            modelador.em_execução = false;
-                            break;
-                        case SDLK_1:
-                            modelador.modo = MODO_FACE;
-                            break;
-                        case SDLK_2:
-                            modelador.modo = MODO_VÉRTICE;
-                            break;
-                        case SDLK_3:
-                            modelador.modo = MODO_ARESTA;
-                            break;
-                        case SDLK_A:
-                            malha_limpar_seleção(&modelador.malha_ativa);
-                            break;
-                        case SDLK_E:
-                            if (modelador.modo == MODO_FACE) {
-                                malha_extrudir_faces_selecionadas(&modelador.malha_ativa, 0.5f);
-                            }
-                            break;
-                        case SDLK_R:
-                            malha_criar_cubo(&modelador.malha_ativa, 1.5f);
-                            break;
-                        case SDLK_S:
-                            if (malha_exportar_obj(&modelador.malha_ativa, "modelo_exportado.obj")) {
-                                SDL_Log("Malha exportada com sucesso para modelo_exportado.obj");
-                            }
-                            break;
-                        case SDLK_G:
-                            modelador.ferramenta = FERRAMENTA_MOVER;
-                            break;
-                        case SDLK_T:
-                            modelador.ferramenta = FERRAMENTA_RODAR;
-                            break;
-                        case SDLK_X:
-                            modelador.ferramenta = FERRAMENTA_ESCALAR;
-                            break;
-                        case SDLK_LEFT:
-                            malha_mover_seleção(&modelador.malha_ativa, (Vetor3){ -passo_movimento, 0.0f, 0.0f });
-                            break;
-                        case SDLK_RIGHT:
-                            malha_mover_seleção(&modelador.malha_ativa, (Vetor3){  passo_movimento, 0.0f, 0.0f });
-                            break;
-                        case SDLK_UP:
-                            malha_mover_seleção(&modelador.malha_ativa, (Vetor3){ 0.0f, 0.0f, -passo_movimento });
-                            break;
-                        case SDLK_DOWN:
-                            malha_mover_seleção(&modelador.malha_ativa, (Vetor3){ 0.0f, 0.0f,  passo_movimento });
-                            break;
-                        case SDLK_PAGEUP:
-                            malha_mover_seleção(&modelador.malha_ativa, (Vetor3){ 0.0f,  passo_movimento, 0.0f });
-                            break;
-                        case SDLK_PAGEDOWN:
-                            malha_mover_seleção(&modelador.malha_ativa, (Vetor3){ 0.0f, -passo_movimento, 0.0f });
-                            break;
-                        default:
-                            break;
-                    }
-                    break;
-                }
-
-                default:
-                    break;
-            }
-        }
-
-        /* Atualizar lógica e desenhar no buffer de software */
-        modelador_processar_interação(&modelador);
-        renderizar_cena(&modelador);
-
-        /* Enviar o buffer RGBA para a GPU/ecrã via SDL3 */
-        if (textura_ecrã && modelador.tela.píxeis) {
-            int pitch = (int)(modelador.tela.largura * sizeof(uint32_t));
-            SDL_UpdateTexture(textura_ecrã, nullptr, modelador.tela.píxeis, pitch);
-            SDL_RenderClear(renderizador_sdl);
-            SDL_RenderTexture(renderizador_sdl, textura_ecrã, nullptr, nullptr);
-            SDL_RenderPresent(renderizador_sdl);
-        }
+    while (app.modelador.em_execução) {
+        aplicação_processar_eventos(&app);
+        aplicação_atualizar_e_renderizar(&app);
     }
 
-    /* Libertar toda a memória antes de sair (zero leaks no AddressSanitizer) */
-    malha_libertar(&modelador.malha_ativa);
-    tela_libertar(&modelador.tela);
-
-    if (textura_ecrã) {
-        SDL_DestroyTexture(textura_ecrã);
-    }
-    SDL_DestroyRenderer(renderizador_sdl);
-    SDL_DestroyWindow(janela);
-    SDL_Quit();
-
+    aplicação_libertar(&app);
     return 0;
 }
 
-/*
-
-Instruções
-
-1. Navegar à volta do objeto (Câmara)
-
-• Rodar a vista: Mantém premido o botão do meio do rato (a roda) e arrasta para rodar a câmara à volta do cubo.
-• Aproximar / Afastar: Roda a roda do rato para cima ou para baixo.
-
-2. Selecionar partes do modelo
-
-O programa arranca no Modo Face (podes alternar a qualquer momento):
-• Tecla 1 — Modo Face: Clica com o botão esquerdo do rato num dos triângulos do cubo. Ele fica cor de laranja. Como cada
-  lado quadrado do cubo é formado por dois triângulos, clica nos dois para selecionar o lado inteiro.
-• Tecla 2 — Modo Vértice: Aparecem pequenos quadrados azuis nos cantos do cubo. Clica com o botão esquerdo num canto
-  para o selecionar (fica laranja).
-• Tecla 3 — Modo Aresta: As linhas do modelo ficam destacadas a azul claro. Clica com o botão esquerdo numa linha para a
-  selecionar (fica laranja e mais espessa).
-• Tecla A: Limpa toda a seleção (tudo volta a cinzento/azul).
-
-3. Alterar a forma (Modelar)
-
-Depois de teres faces, vértices ou arestas selecionados a laranja:
-• Extrudir (E): Estando no Modo Face (1), prime E. A face selecionada projeta-se para fora, criando um novo bloco ligado
-  ao cubo (como puxar uma gaveta ou criar um braço). Podes clicar numa das novas faces criadas e premir E novamente
-  para continuar a construir.
-• Transformar com o Gizmo 3D (Rato): Quando existe uma seleção ativa, aparece um manipulador de 3 eixos (X a vermelho, Y a
-  verde, Z a azul) no centro da seleção. Escolhe o modo de transformação antes de arrastar um eixo com o botão esquerdo:
-    • Tecla G — Mover (padrão): Arrasta a seleção livremente ao longo do eixo escolhido.
-    • Tecla T — Rodar: Gira a seleção em torno do eixo escolhido, usando o centro da seleção como pivô.
-    • Tecla X — Escalar: Estica ou encolhe a seleção ao longo do eixo escolhido.
-• Mover com o Teclado (Setas, PageUp, PageDown):
-    • Seta Esquerda / Direita: Move a seleção no eixo X.
-    • Seta Cima / Baixo: Move a seleção no eixo Z (para a frente/trás).
-    • PageUp / PageDown: Move a seleção no eixo Y (para cima/baixo).
-
-4. Guardar ou Recomeçar
-
-• Tecla S: Guarda o teu modelo na mesma pasta do programa com o nome modelo_exportado.obj (podes abrir este ficheiro
-  diretamente no Blender ou num visualizador 3D).
-• Tecla R: Apaga as alterações e volta ao cubo inicial.
-• Tecla Esc: Fecha o programa de forma limpa.
-
-*/
+/* ============================================================================
+ * INSTRUÇÕES DE UTILIZAÇÃO E COMPILAÇÃO
+ * ============================================================================
+ *
+ * COMPILAÇÃO (GCC / Clang com C23 e sanitizadores):
+ *   gcc modelador.c -o modelador -std=c23 -O3 -Wall -Wextra -Wpedantic -fsanitize=address,leak -g -lSDL3
+ *
+ * CONTROLOS DA CÂMARA (Rato):
+ *   - Botão do Meio (arrastar) : Orbitar em torno do alvo
+ *   - Roda do Rato             : Aproximar / Afastar (Zoom)
+ *
+ * SELEÇÃO E MANIPULAÇÃO (Rato):
+ *   - Botão Esquerdo (clicar)   : Selecionar Face, Vértice ou Aresta
+ *   - Botão Esquerdo (arrastar) : Manipular o Gizmo 3D nos eixos X, Y ou Z
+ *
+ * MODOS DE EDIÇÃO (Teclado):
+ *   - [1] : Modo Face
+ *   - [2] : Modo Vértice
+ *   - [3] : Modo Aresta
+ *
+ * FERRAMENTAS DO GIZMO:
+ *   - [G] : Ferramenta Mover (Translação)
+ *   - [T] : Ferramenta Rodar (Rotação)
+ *   - [X] : Ferramenta Escalar (Escala)
+ *
+ * OPERAÇÕES DE MODELAÇÃO E FICHEIRO:
+ *   - [E]           : Extrudir faces selecionadas (no Modo Face)
+ *   - [A]           : Limpar seleção atual
+ *   - [R]           : Reiniciar malha para o cubo padrão
+ *   - [S]           : Exportar malha atual para "modelo_exportado.obj"
+ *   - [Setas / PgUp / PgDn] : Mover seleção em passos fixos nos eixos X, Z e Y
+ *
+ * HISTÓRICO DE AÇÕES:
+ *   - [Ctrl + Z]           : Desfazer (Undo)
+ *   - [Ctrl + Y]           : Refazer (Redo)
+ *   - [Ctrl + Shift + Z]   : Refazer (Redo alternativo)
+ *
+ * SISTEMA:
+ *   - [ESC] : Sair da aplicação
+ * ============================================================================ */
