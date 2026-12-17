@@ -70,6 +70,12 @@ typedef struct Aresta {
     bool selecionada;
 } Aresta;
 
+typedef struct {
+    uint32_t v0;
+    uint32_t v1;
+    uint32_t índice_médio;
+} Aresta_Dividida;
+
 typedef struct Malha {
     Vértice *vértices;
     size_t contagem_vértices;
@@ -252,6 +258,7 @@ void malha_rodar_seleção(Malha *malha, Vetor3 pivô, Eixo_Gizmo eixo, float â
 void malha_escalar_seleção(Malha *malha, Vetor3 pivô, Eixo_Gizmo eixo, float fator);
 void malha_criar_cubo(Malha *malha, float tamanho);
 bool malha_exportar_obj(const Malha *malha, const char *caminho_ficheiro);
+bool malha_subdividir(Malha *malha, bool apenas_selecionados);
 
 void histórico_registar(Histórico_Ações *histórico, const Malha *malha);
 bool histórico_desfazer(Histórico_Ações *histórico, Malha *malha);
@@ -1294,6 +1301,128 @@ bool malha_exportar_obj(const Malha *malha, const char *caminho_ficheiro) {
     }
 
     fclose(ficheiro);
+    return true;
+}
+
+static uint32_t obter_ou_criar_vértice_médio(
+    Malha *malha,
+    uint32_t v0,
+    uint32_t v1,
+    Aresta_Dividida *registo,
+    size_t *contagem_registo
+) {
+    /* Ordenar índices para que (A, B) e (B, A) sejam tratados como a mesma aresta */
+    uint32_t min_v = v0 < v1 ? v0 : v1;
+    uint32_t max_v = v0 > v1 ? v0 : v1;
+
+    for (size_t i = 0; i < *contagem_registo; ++i) {
+        if (registo[i].v0 == min_v && registo[i].v1 == max_v) {
+            return registo[i].índice_médio;
+        }
+    }
+
+    Vetor3 p0 = malha->vértices[min_v].posição;
+    Vetor3 p1 = malha->vértices[max_v].posição;
+
+    Vértice novo_vértice = {
+        .posição = {
+            .x = (p0.x + p1.x) * 0.5f,
+            .y = (p0.y + p1.y) * 0.5f,
+            .z = (p0.z + p1.z) * 0.5f
+        },
+        .selecionado = malha->vértices[min_v].selecionado && malha->vértices[max_v].selecionado
+    };
+
+    uint32_t novo_índice = 0;
+    if (!malha_adicionar_vértice(malha, novo_vértice, &novo_índice)) {
+        return min_v;
+    }
+
+    registo[*contagem_registo] = (Aresta_Dividida){
+        .v0 = min_v,
+        .v1 = max_v,
+        .índice_médio = novo_índice
+    };
+    (*contagem_registo)++;
+
+    return novo_índice;
+}
+
+bool malha_subdividir(Malha *malha, bool apenas_selecionados) {
+    if (!malha || malha->contagem_triângulos == 0) {
+        return false;
+    }
+
+    size_t triângulos_a_dividir = 0;
+    for (size_t i = 0; i < malha->contagem_triângulos; ++i) {
+        if (!apenas_selecionados || malha->triângulos[i].selecionado) {
+            triângulos_a_dividir++;
+        }
+    }
+
+    if (triângulos_a_dividir == 0) {
+        return false;
+    }
+
+    size_t máximo_arestas = triângulos_a_dividir * 3;
+    Aresta_Dividida *registo = malloc(máximo_arestas * sizeof(Aresta_Dividida));
+    if (!registo) {
+        return false;
+    }
+    size_t contagem_registo = 0;
+
+    size_t contagem_original = malha->contagem_triângulos;
+    Triângulo *triângulos_originais = malloc(contagem_original * sizeof(Triângulo));
+    if (!triângulos_originais) {
+        free(registo);
+        return false;
+    }
+    for (size_t i = 0; i < contagem_original; ++i) {
+        triângulos_originais[i] = malha->triângulos[i];
+    }
+
+    malha->contagem_triângulos = 0;
+
+    for (size_t i = 0; i < contagem_original; ++i) {
+        Triângulo t = triângulos_originais[i];
+
+        if (apenas_selecionados && !t.selecionado) {
+            t.selecionado = false;
+            malha_adicionar_triângulo(malha, t);
+            continue;
+        }
+
+        uint32_t v0 = t.índices[0];
+        uint32_t v1 = t.índices[1];
+        uint32_t v2 = t.índices[2];
+
+        uint32_t m01 = obter_ou_criar_vértice_médio(malha, v0, v1, registo, &contagem_registo);
+        uint32_t m12 = obter_ou_criar_vértice_médio(malha, v1, v2, registo, &contagem_registo);
+        uint32_t m20 = obter_ou_criar_vértice_médio(malha, v2, v0, registo, &contagem_registo);
+
+        uint32_t sub_índices[4][3] = {
+            { v0,  m01, m20 },
+            { m01, v1,  m12 },
+            { m20, m12, v2  },
+            { m01, m12, m20 }
+        };
+
+        for (int k = 0; k < 4; ++k) {
+            Triângulo sub_triângulo = {
+                .índices = { sub_índices[k][0], sub_índices[k][1], sub_índices[k][2] },
+                .cor = t.cor,
+                .selecionado = t.selecionado
+            };
+            malha_adicionar_triângulo(malha, sub_triângulo);
+        }
+    }
+
+    free(triângulos_originais);
+    free(registo);
+
+    malha_recalcular_normais(malha);
+    malha_reconstruir_arestas(malha);
+
     return true;
 }
 
@@ -2413,6 +2542,19 @@ static void aplicação_processar_teclado(Aplicação *app, SDL_KeyboardEvent te
                 histórico_registar(&app->histórico, &mod->malha_ativa);
             }
             break;
+        case SDLK_D: {
+            bool tem_seleção = false;
+            for (size_t i = 0; i < mod->malha_ativa.contagem_triângulos; ++i) {
+                if (mod->malha_ativa.triângulos[i].selecionado) {
+                    tem_seleção = true;
+                    break;
+                }
+            }
+            if (malha_subdividir(&mod->malha_ativa, tem_seleção)) {
+                histórico_registar(&app->histórico, &mod->malha_ativa);
+            }
+            break;
+        }
         case SDLK_R:
             malha_criar_cubo(&mod->malha_ativa, 1.5f);
             histórico_registar(&app->histórico, &mod->malha_ativa);
@@ -2612,6 +2754,7 @@ int main(int argc, char *argv[]) {
  *
  * OPERAÇÕES DE MODELAÇÃO E FICHEIRO:
  *   - [E]           : Extrudir faces selecionadas (no Modo Face)
+ *   - [D]           : Subdividir faces selecionadas (ou toda a malha se nada estiver selecionado)
  *   - [A]           : Limpar seleção atual
  *   - [R]           : Reiniciar malha para o cubo padrão
  *   - [S]           : Exportar malha atual para "modelo_exportado.obj"
