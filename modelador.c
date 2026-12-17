@@ -278,12 +278,19 @@ void tela_desenhar_linha(Tela *tela, int32_t x0, int32_t y0, int32_t x1, int32_t
 void tela_desenhar_triângulo(Tela *tela, Vetor4 v0, Vetor4 v1, Vetor4 v2, Cor_RGBA cor_base, float intensidade_luz);
 void tela_desenhar_segmento_3d(Tela *tela, Matriz4 vp, float plano_próximo, Vetor3 p0, Vetor3 p1, Cor_RGBA cor);
 bool tela_redimensionar(Tela *tela, uint32_t nova_largura, uint32_t nova_altura);
-void renderizar_cena(Modelador *modelador);
 
 /* --- Ciclo Principal (SDL3 apenas para Janela/Píxeis/Eventos) --- */
 void câmara_atualizar_órbita(Câmara *câmara, Estado_Rato rato);
 void câmara_inicializar(Câmara *câmara, Vetor3 alvo, float distância_órbita);
+
+void modelador_renderizar_cena(Modelador *modelador);
 void modelador_processar_interação(Modelador *modelador);
+
+static bool aplicação_inicializar(Aplicação *app, uint32_t largura, uint32_t altura);
+static void aplicação_processar_teclado(Aplicação *app, SDL_KeyboardEvent tecla);
+static void aplicação_processar_eventos(Aplicação *app);
+static void aplicação_atualizar_e_renderizar(Aplicação *app);
+static void aplicação_libertar(Aplicação *app);
 
 float matemática_absoluto(float x) {
     return x < 0.0f ? -x : x;
@@ -2235,7 +2242,7 @@ bool tela_redimensionar(Tela *tela, uint32_t nova_largura, uint32_t nova_altura)
     return true;
 }
 
-void renderizar_cena(Modelador *modelador) {
+void modelador_renderizar_cena(Modelador *modelador) {
     Tela *tela = &modelador->tela;
     const Câmara *câmara = &modelador->câmara;
     const Malha *malha = &modelador->malha_ativa;
@@ -2760,15 +2767,6 @@ void modelador_processar_interação(Modelador *modelador) {
     }
 }
 
-typedef struct Aplicação {
-    SDL_Window *janela;
-    SDL_Renderer *renderizador_sdl;
-    SDL_Texture *textura_ecrã;
-    Modelador modelador;
-    Histórico_Ações histórico;
-    Eixo_Gizmo eixo_gizmo_anterior;
-} Aplicação;
-
 static bool aplicação_inicializar(Aplicação *app, uint32_t largura, uint32_t altura) {
     *app = (Aplicação){ 0 };
 
@@ -3022,7 +3020,7 @@ static void aplicação_atualizar_e_renderizar(Aplicação *app) {
     }
     app->eixo_gizmo_anterior = mod->gizmo.eixo_ativo;
 
-    renderizar_cena(mod);
+    modelador_renderizar_cena(mod);
 
     if (app->textura_ecrã && mod->tela.píxeis) {
         int pitch = (int)(mod->tela.largura * sizeof(uint32_t));
