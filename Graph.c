@@ -102,6 +102,8 @@ bool isDense(const Graph *g, double threshold);
 bool isIsolated(const Graph *g, unsigned v);
 bool is_source(const Graph *g, unsigned v);
 bool is_sink(const Graph *g, unsigned v);
+bool is_source_leaf(const Graph *g, unsigned v);
+bool is_sink_leaf(const Graph *g, unsigned v);
 bool isUniversalSource(const Graph *g, unsigned v);
 bool isUniversalSink(const Graph *g, unsigned v);
 bool isDirectedLeaf(const Graph *g, unsigned v);
@@ -162,7 +164,7 @@ bool *graphPeriphery(const Graph *g);
 bool *find_articulation_points(const Graph *g);
 bool *find_maximum_clique(const Graph *g);
 bool *findApproximatedMaximumClique(const Graph *g);
-bool *getIsolatedVertices(const Graph *g);
+bool *get_isolated_vertices(const Graph *g);
 bool *get_sources(const Graph *g);
 bool *get_sinks(const Graph *g);
 bool *find_minimum_vertex_cover(const Graph *g);
@@ -284,8 +286,8 @@ unsigned countSelfLoops(const Graph *g);
 unsigned countTriangles(const Graph *g);
 unsigned count_sources(const Graph *g);
 unsigned count_sinks(const Graph *g);
-unsigned countSourceLeaves(const Graph *g);
-unsigned countSinkLeaves(const Graph *g);
+unsigned count_source_leaves(const Graph *g);
+unsigned count_sink_leaves(const Graph *g);
 unsigned countUndirectedLeaves(const Graph *g);
 unsigned count_parallel_edges(const Graph *g);
 unsigned count_isolated_vertices(const Graph *g);
@@ -755,65 +757,12 @@ bool solve_linear_system(unsigned n, const double A[n][n], const double b[n], do
 }
 
 bool invert_matrix(unsigned n, const double A[n][n], double inv[n][n]) {
-  if (n == 0) {
-    return true;
+  for (unsigned j = 0; j < n; j++) {
+    double e[n], x[n];
+    for (unsigned i = 0; i < n; i++) e[i] = (i == j) ? 1.0 : 0.0;
+    if (!solve_linear_system(n, A, e, x)) return false;
+    for (unsigned i = 0; i < n; i++) inv[i][j] = x[i];
   }
-
-  // Build the augmented matrix [A | I]
-  double M[n][2 * n];
-  for (unsigned i = 0; i < n; i++) {
-    for (unsigned j = 0; j < n; j++) {
-      M[i][j] = A[i][j];
-      M[i][n + j] = (i == j) ? 1.0 : 0.0;
-    }
-  }
-
-  // Gauss-Jordan elimination with partial pivoting
-  for (unsigned col = 0; col < n; col++) {
-    unsigned pivot_row = col;
-    for (unsigned row = col + 1; row < n; row++) {
-      if (fabs(M[row][col]) > fabs(M[pivot_row][col])) {
-        pivot_row = row;
-      }
-    }
-
-    if (fabs(M[pivot_row][col]) < 1e-12) {
-      return false;
-    }
-
-    // Swap current row with pivot row
-    if (pivot_row != col) {
-      for (unsigned j = 0; j < 2 * n; j++) {
-        double temp = M[col][j];
-        M[col][j] = M[pivot_row][j];
-        M[pivot_row][j] = temp;
-      }
-    }
-
-    // Scale pivot row so the pivot element becomes 1.0
-    double pivot = M[col][col];
-    for (unsigned j = 0; j < 2 * n; j++) {
-      M[col][j] /= pivot;
-    }
-
-    // Eliminate all other entries in this column
-    for (unsigned row = 0; row < n; row++) {
-      if (row != col) {
-        double factor = M[row][col];
-        for (unsigned j = 0; j < 2 * n; j++) {
-          M[row][j] -= factor * M[col][j];
-        }
-      }
-    }
-  }
-
-  // Copy the right half [I | A^-1] into inv
-  for (unsigned i = 0; i < n; i++) {
-    for (unsigned j = 0; j < n; j++) {
-      inv[i][j] = M[i][n + j];
-    }
-  }
-
   return true;
 }
 
@@ -1125,7 +1074,7 @@ bool isStarGraph(const Graph *g) {
 
 bool isWheelGraph(const Graph *g) {
   if (!is_valid(g) || g->size < 4 || !isUndirected(g)) return false;
-  unsigned hub;
+  unsigned hub = UINT_MAX;
   unsigned hubCount = 0;
   for (unsigned v = 0; v < g->size; v++)
     if (get_out_degree(g, v) == g->size - 1) {
@@ -1151,11 +1100,7 @@ bool isWheelGraph(const Graph *g) {
 }
 
 bool has_isolated_vertices(const Graph *g) {
-  if (!g) return false;
-  for (unsigned v = 0; v < g->size; v++)
-    if (isIsolated(g, v))
-      return true;
-  return false;
+  return count_isolated_vertices(g) > 0;
 }
 
 bool is_tournament(const Graph *g) {
@@ -1680,6 +1625,14 @@ bool is_source(const Graph *g, unsigned v) {
 
 bool is_sink(const Graph *g, unsigned v) {
   return get_out_degree(g, v) == 0 && getInDegree(g, v) > 0;
+}
+
+bool is_source_leaf(const Graph *g, unsigned v) {
+  return getInDegree(g, v) == 0 && get_out_degree(g, v) == 1;
+}
+
+bool is_sink_leaf(const Graph *g, unsigned v) {
+  return get_out_degree(g, v) == 0 && getInDegree(g, v) == 1;
 }
 
 bool isUniversalSource(const Graph *g, unsigned v) {
@@ -2308,17 +2261,11 @@ bool is_isomorphism(const Graph *g1, const Graph *g2, const unsigned *mapping) {
   return clique;
 }
 
-[[nodiscard]] bool *getIsolatedVertices(const Graph *g) {
+[[nodiscard]] bool *get_isolated_vertices(const Graph *g) {
   if (!g) return nullptr;
-  unsigned *in = get_in_degrees(g);
   bool *isolated = calloc(g->size, sizeof(bool));
-  if (!in || !isolated) {
-    free(in);
-    free(isolated);
-    return nullptr;
-  }
-  for (unsigned v = 0; v < g->size; v++) isolated[v] = in[v] == 0 && get_out_degree(g, v) == 0;
-  free(in);
+  if (!isolated) return nullptr;
+  for (unsigned v = 0; v < g->size; v++) isolated[v] = isIsolated(g, v);
   return isolated;
 }
 
@@ -4451,27 +4398,21 @@ unsigned count_sinks(const Graph *g) {
   return sinks;
 }
 
-unsigned countSourceLeaves(const Graph *g) {
+unsigned count_source_leaves(const Graph *g) {
   if (!g) return 0;
-  unsigned *in = get_in_degrees(g);
-  if (!in) return 0;
   unsigned n = 0;
   for (unsigned v = 0; v < g->size; v++)
-    if (in[v] == 0 && get_out_degree(g, v) == 1)
+    if (is_source_leaf(g, v))
       n++;
-  free(in);
   return n;
 }
 
-unsigned countSinkLeaves(const Graph *g) {
+unsigned count_sink_leaves(const Graph *g) {
   if (!g) return 0;
-  unsigned *in = get_in_degrees(g);
-  if (!in) return 0;
   unsigned n = 0;
   for (unsigned v = 0; v < g->size; v++)
-    if (in[v] == 1 && get_out_degree(g, v) == 0)
+    if (is_sink_leaf(g, v))
       n++;
-  free(in);
   return n;
 }
 
@@ -7629,53 +7570,33 @@ double calculate_indirect_investment(const Graph *g, unsigned u, unsigned v) {
   return sum;
 }
 
-double calculate_hitting_time(const Graph *g, unsigned u, unsigned v) {
-  if (!g || !g->edges || u >= g->size || v >= g->size) return INFINITY;
-  if (u == v) return 0;
-  double A[g->size][g->size], B[g->size];
-  for (unsigned i = 0; i < g->size; i++) {
-    for (unsigned j = 0; j < g->size; j++) A[i][j] = i == j ? 1 : 0;
-    if (i == v) {
-      B[i] = 0;
-      continue;
-    }
-    B[i] = 1;
-    double sum = 0;
-    for (Edge *e = g->edges[i]; e; e = e->next) sum += e->weight;
-    if (sum > 0) {
-      for (Edge *e = g->edges[i]; e; e = e->next)
-        if (e->destination < g->size && e->weight > 0)
-          A[i][e->destination] -= e->weight / sum;
-    } else {
-      A[i][i] -= 1;
+double calculate_hitting_time(const Graph *g, unsigned start, unsigned target) {
+  if (!g || start >= g->size || target >= g->size) return NAN;
+  if (start == target) return 0.0;
+  if (!has_path(g, start, target)) return INFINITY;
+
+  unsigned m = g->size - 1;
+  double A[m][m], b[m], x[m];
+
+  for (unsigned i = 0; i < m; i++) {
+    b[i] = 1.0;
+    for (unsigned j = 0; j < m; j++) A[i][j] = (i == j) ? 1.0 : 0.0;
+  }
+
+  for (unsigned u = 0; u < g->size; u++) {
+    if (u == target) continue;
+    unsigned i = (u < target) ? u : u - 1;
+    double deg = get_out_degree(g, u);
+    for (Edge *e = g->edges[u]; e; e = e->next) {
+      if (e->destination != target) {
+        unsigned j = (e->destination < target) ? e->destination : e->destination - 1;
+        A[i][j] -= 1.0 / deg;
+      }
     }
   }
-  for (unsigned i = 0; i < g->size; i++) {
-    if (fabs(A[i][i]) < 1e-12)
-      for (unsigned k = i + 1; k < g->size; k++)
-        if (fabs(A[k][i]) > 1e-12) {
-          for (unsigned j = 0; j < g->size; j++) {
-            double t = A[i][j];
-            A[i][j] = A[k][j];
-            A[k][j] = t;
-          }
-          double t = B[i];
-          B[i] = B[k];
-          B[k] = t;
-          break;
-        }
-    double pivot = A[i][i];
-    if (fabs(pivot) < 1e-12) continue;
-    for (unsigned j = 0; j < g->size; j++) A[i][j] /= pivot;
-    B[i] /= pivot;
-    for (unsigned k = 0; k < g->size; k++) {
-      if (k == i) continue;
-      double factor = A[k][i];
-      for (unsigned j = 0; j < g->size; j++) A[k][j] -= factor * A[i][j];
-      B[k] -= factor * B[i];
-    }
-  }
-  return (fabs(A[u][u]) < 1e-12) ? INFINITY : B[u];
+
+  if (!solve_linear_system(m, A, b, x)) return INFINITY;
+  return x[(start < target) ? start : start - 1];
 }
 
 double calculate_commute_time(const Graph *g, unsigned u, unsigned v) {
