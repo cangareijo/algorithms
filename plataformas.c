@@ -40,6 +40,19 @@ typedef struct {
 
 typedef struct {
     Vetor3 posição;
+    Vetor3 velocidade;
+    Vetor3 rotação;
+    float tamanho_inicial;
+    float tempo_vida;
+    float duração_total;
+    uint32_t cor;
+    bool ativa;
+} Partícula;
+
+constexpr size_t MÁX_PARTÍCULAS = 32;
+
+typedef struct {
+    Vetor3 posição;
     float guinada;     // Yaw (radianos)
     float arfagem;     // Pitch (radianos)
     float campo_visão; // FOV (radianos)
@@ -61,6 +74,8 @@ typedef struct {
     Entidade objetivo;
     Entidade plataformas[MÁX_PLATAFORMAS];
     size_t total_plataformas;
+    Partícula partículas[MÁX_PARTÍCULAS]; // Novo pool estático de partículas
+    uint32_t semente_aleatória;            // Estado para Xorshift32 sem stdlib rand()
     Câmara câmara;
     Matriz4 projeção;
     float tempo_decorrido;
@@ -91,6 +106,9 @@ float valor_absoluto(float valor);
 float mínimo(float a, float b);
 float máximo(float a, float b);
 float limitar(float valor, float mín, float máx);
+
+static inline uint32_t próximo_aleatório_u32(uint32_t* semente);
+static inline float aleatório_simétrico(uint32_t* semente);
 
 // ============================================================================
 // 3. ÁLGEBRA LINEAR (Row-Major: vetor_linha * matriz)
@@ -147,6 +165,9 @@ void resolver_colisões_jogador(Entidade* jogador, const Entidade* plataformas, 
 void atualizar_física(Entidade* jogador, const bool* estado_teclado, float delta_tempo);
 void atualizar_câmara(Câmara* câmara, Entidade alvo, float delta_tempo);
 void atualizar_plataformas(Entidade* plataformas, size_t quantidade, float tempo_total);
+static void emitir_partículas(EstadoJogo* jogo, Vetor3 origem, Vetor3 direção_base, size_t quantidade, uint32_t cor);
+static void atualizar_partículas(Partícula* partículas, size_t total, float delta_tempo);
+static void renderizar_partículas(Tela* tela, const Partícula* partículas, size_t total, Matriz4 vista_projeção, Vetor3 direção_luz);
 void inicializar_nível(EstadoJogo* jogo, int largura_tela, int altura_tela);
 void atualizar_jogo(EstadoJogo* jogo, const bool* estado_teclado, float delta_tempo);
 void renderizar_jogo(Tela* tela, const EstadoJogo* jogo);
@@ -170,6 +191,23 @@ float máximo(float a, float b) {
 float limitar(float valor, float mín, float máx) {
     return mínimo(máximo(valor, mín), máx);
 }
+
+// Gera um inteiro pseudoaleatório de 32 bits (Xorshift32)
+static inline uint32_t próximo_aleatório_u32(uint32_t* semente) {
+    uint32_t x = *semente;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    *semente = x;
+    return x;
+}
+
+// Devolve um float no intervalo [-1.0f, 1.0f]
+static inline float aleatório_simétrico(uint32_t* semente) {
+    uint32_t bits = próximo_aleatório_u32(semente) & 0x00FFFFFFu;
+    return ((float)bits / (float)0x007FFFFFu) - 1.0f;
+}
+
 
 // Reduz qualquer ângulo para o intervalo [-PI, PI] sem usar fmodf
 float matemática_normalizar_ângulo(float radianos) {
@@ -725,37 +763,25 @@ bool verificar_colisão_aabb(Entidade a, Entidade b) {
 }
 
 void resolver_colisões_jogador(Entidade* jogador, const Entidade* plataformas, size_t total_plataformas) {
-    constexpr float MARGEM_PAREDE = 0.02f;
-
-    jogador->no_chão   = false;
-    jogador->na_parede = false; // Limpa o estado a cada fotograma
+    bool estava_no_chão = jogador->no_chão;
+    jogador->no_chão    = false;
+    jogador->na_parede  = false;
 
     for (size_t i = 0; i < total_plataformas; i++) {
         Entidade plat = plataformas[i];
 
-        // 1. Verifica contacto lateral próximo (mantém o deslize suave mesmo após resolver a penetração)
-        bool próximo_x = valor_absoluto(jogador->posição.x - plat.posição.x) <= (jogador->tamanho.x + plat.tamanho.x + MARGEM_PAREDE);
-        bool próximo_y = valor_absoluto(jogador->posição.y - plat.posição.y) <  (jogador->tamanho.y + plat.tamanho.y - 0.05f);
-        bool próximo_z = valor_absoluto(jogador->posição.z - plat.posição.z) <= (jogador->tamanho.z + plat.tamanho.z + MARGEM_PAREDE);
+        // Se o jogador já estava no chão e a plataforma desce, puxa-o ligeiramente para manter o contacto
+        if (estava_no_chão && plat.velocidade.y < 0.0f && jogador->velocidade.y <= 0.0f) {
+            float folga_y = (jogador->posição.y - jogador->tamanho.y) - (plat.posição.y + plat.tamanho.y);
+            bool dentro_xz =
+                valor_absoluto(jogador->posição.x - plat.posição.x) < (jogador->tamanho.x + plat.tamanho.x) &&
+                valor_absoluto(jogador->posição.z - plat.posição.z) < (jogador->tamanho.z + plat.tamanho.z);
 
-        if (!jogador->no_chão && próximo_y) {
-            float dx = jogador->posição.x - plat.posição.x;
-            float dz = jogador->posição.z - plat.posição.z;
-            float folga_x = (jogador->tamanho.x + plat.tamanho.x + MARGEM_PAREDE) - valor_absoluto(dx);
-            float folga_z = (jogador->tamanho.z + plat.tamanho.z + MARGEM_PAREDE) - valor_absoluto(dz);
-
-            if (próximo_x && próximo_z) {
-                if (folga_x < folga_z) {
-                    jogador->na_parede = true;
-                    jogador->normal_parede = (Vetor3){ (dx > 0.0f) ? 1.0f : -1.0f, 0.0f, 0.0f };
-                } else {
-                    jogador->na_parede = true;
-                    jogador->normal_parede = (Vetor3){ 0.0f, 0.0f, (dz > 0.0f) ? 1.0f : -1.0f };
-                }
+            if (dentro_xz && folga_y >= 0.0f && folga_y <= -plat.velocidade.y + 0.02f) {
+                jogador->posição.y = plat.posição.y + plat.tamanho.y + jogador->tamanho.y - 0.001f;
             }
         }
 
-        // 2. Resolução normal de penetração AABB
         if (!verificar_colisão_aabb(*jogador, plat)) {
             continue;
         }
@@ -949,8 +975,101 @@ void atualizar_plataformas(Entidade* plataformas, size_t quantidade, float tempo
     }
 }
 
+static void emitir_partículas(
+    EstadoJogo* jogo,
+    Vetor3 origem,
+    Vetor3 direção_base,
+    size_t quantidade,
+    uint32_t cor
+) {
+    size_t emitidas = 0;
+
+    for (size_t i = 0; i < MÁX_PARTÍCULAS && emitidas < quantidade; i++) {
+        if (jogo->partículas[i].ativa) {
+            continue;
+        }
+
+        float rx = aleatório_simétrico(&jogo->semente_aleatória);
+        float ry = valor_absoluto(aleatório_simétrico(&jogo->semente_aleatória));
+        float rz = aleatório_simétrico(&jogo->semente_aleatória);
+
+        jogo->partículas[i] = (Partícula){
+            .posição = {
+                origem.x + rx * 0.25f,
+                origem.y,
+                origem.z + rz * 0.25f
+            },
+            .velocidade = {
+                direção_base.x + rx * 3.5f,
+                direção_base.y + 1.5f + ry * 3.0f,
+                direção_base.z + rz * 3.5f
+            },
+            .rotação         = { rx * PI, ry * PI, rz * PI },
+            .tamanho_inicial = 0.08f + ry * 0.05f,
+            .tempo_vida      = 0.35f + ry * 0.15f,
+            .duração_total   = 0.35f + ry * 0.15f,
+            .cor             = cor,
+            .ativa           = true
+        };
+        emitidas++;
+    }
+}
+
+static void atualizar_partículas(Partícula* partículas, size_t total, float delta_tempo) {
+    constexpr float GRAVIDADE_PARTÍCULA = 18.0f;
+
+    for (size_t i = 0; i < total; i++) {
+        if (!partículas[i].ativa) {
+            continue;
+        }
+
+        partículas[i].tempo_vida -= delta_tempo;
+        if (partículas[i].tempo_vida <= 0.0f) {
+            partículas[i].ativa = false;
+            continue;
+        }
+
+        partículas[i].velocidade.y -= GRAVIDADE_PARTÍCULA * delta_tempo;
+        partículas[i].posição.x    += partículas[i].velocidade.x * delta_tempo;
+        partículas[i].posição.y    += partículas[i].velocidade.y * delta_tempo;
+        partículas[i].posição.z    += partículas[i].velocidade.z * delta_tempo;
+
+        partículas[i].rotação.x = matemática_normalizar_ângulo(partículas[i].rotação.x + 6.0f * delta_tempo);
+        partículas[i].rotação.y = matemática_normalizar_ângulo(partículas[i].rotação.y + 6.0f * delta_tempo);
+    }
+}
+
+static void renderizar_partículas(
+    Tela* tela,
+    const Partícula* partículas,
+    size_t total,
+    Matriz4 vista_projeção,
+    Vetor3 direção_luz
+) {
+    for (size_t i = 0; i < total; i++) {
+        if (!partículas[i].ativa) {
+            continue;
+        }
+
+        // Encolhe suavemente até desaparecer
+        float proporção = limitar(partículas[i].tempo_vida / partículas[i].duração_total, 0.0f, 1.0f);
+        float escala    = partículas[i].tamanho_inicial * proporção;
+
+        Entidade cubo_partícula = {
+            .posição = partículas[i].posição,
+            .tamanho = { escala, escala, escala },
+            .rotação = partículas[i].rotação,
+            .cor     = partículas[i].cor
+        };
+
+        desenhar_caixa(tela, cubo_partícula, vista_projeção, direção_luz);
+    }
+}
+
 void inicializar_nível(EstadoJogo* jogo, int largura_tela, int altura_tela) {
     constexpr Vetor3 POSIÇÃO_INICIAL = { 0.0f, 2.0f, 0.0f };
+
+    jogo->semente_aleatória = 0x9E3779B9u;
 
     jogo->jogador = (Entidade){
         .posição    = POSIÇÃO_INICIAL, // Garante que a constante é utilizada
@@ -1032,26 +1151,49 @@ void atualizar_jogo(EstadoJogo* jogo, const bool* estado_teclado, float delta_te
     constexpr Vetor3 POSIÇÃO_INICIAL = { 0.0f, 2.0f, 0.0f };
     jogo->tempo_decorrido += delta_tempo;
 
-    // 1. Atualiza plataformas móveis primeiro
-    atualizar_plataformas(jogo->plataformas, jogo->total_plataformas, jogo->tempo_decorrido);
+    bool estava_no_chão     = jogo->jogador.no_chão;
+    bool estava_na_parede   = jogo->jogador.na_parede;
+    float velocidade_y_antes = jogo->jogador.velocidade.y;
 
-    // 2. Física, colisões e câmara
+    atualizar_plataformas(jogo->plataformas, jogo->total_plataformas, jogo->tempo_decorrido);
     atualizar_física(&jogo->jogador, estado_teclado, delta_tempo);
     resolver_colisões_jogador(&jogo->jogador, jogo->plataformas, jogo->total_plataformas);
+
+    // Só emite nuvens se aterrou vindo de uma queda real (velocidade_y_antes < -3.5f)
+    if (!estava_no_chão && jogo->jogador.no_chão && velocidade_y_antes < -3.5f) {
+        Vetor3 pés = {
+            jogo->jogador.posição.x,
+            jogo->jogador.posição.y - jogo->jogador.tamanho.y,
+            jogo->jogador.posição.z
+        };
+        emitir_partículas(jogo, pés, (Vetor3){ 0.0f, 0.5f, 0.0f }, 8, 0xF1FAEEFF);
+    }
+
+    // 2. Faíscas claras ao executar um salto na parede
+    if (estava_na_parede && !jogo->jogador.na_parede && jogo->jogador.tempo_salto_parede > 0.15f) {
+        emitir_partículas(
+            jogo,
+            jogo->jogador.posição,
+            vetor3_escalar(jogo->jogador.normal_parede, 2.0f),
+            6,
+            0xA8DADCFF
+        );
+    }
+
+    atualizar_partículas(jogo->partículas, MÁX_PARTÍCULAS, delta_tempo);
     atualizar_câmara(&jogo->câmara, jogo->jogador, delta_tempo);
 
-    // 3. Animação de rotação do cubo objetivo
     jogo->objetivo.rotação.y = matemática_normalizar_ângulo(jogo->objetivo.rotação.y + 1.8f * delta_tempo);
     jogo->objetivo.rotação.x = matemática_normalizar_ângulo(jogo->objetivo.rotação.x + 0.9f * delta_tempo);
 
-    // 4. Verifica queda ou vitória
     if (jogo->jogador.posição.y < -15.0f || verificar_colisão_aabb(jogo->jogador, jogo->objetivo)) {
-        jogo->jogador.posição            = POSIÇÃO_INICIAL;
-        jogo->jogador.velocidade         = (Vetor3){ 0.0f, 0.0f, 0.0f };
-        jogo->jogador.na_parede          = false;
-        jogo->jogador.no_chão            = false;
-        jogo->jogador.a_saltar           = false;
-        jogo->jogador.tempo_salto_parede = 0.0f;
+        // 3. Explosão dourada ao tocar no objetivo
+        if (verificar_colisão_aabb(jogo->jogador, jogo->objetivo)) {
+            emitir_partículas(jogo, jogo->objetivo.posição, (Vetor3){ 0.0f, 3.0f, 0.0f }, 20, 0xFFD166FF);
+        }
+
+        jogo->jogador.posição    = POSIÇÃO_INICIAL;
+        jogo->jogador.velocidade = (Vetor3){ 0.0f, 0.0f, 0.0f };
     }
 }
 
@@ -1072,6 +1214,8 @@ void renderizar_jogo(Tela* tela, const EstadoJogo* jogo) {
 
     desenhar_caixa(tela, jogo->objetivo, vista_projeção, DIREÇÃO_LUZ);
     desenhar_caixa(tela, jogo->jogador, vista_projeção, DIREÇÃO_LUZ);
+
+    renderizar_partículas(tela, jogo->partículas, MÁX_PARTÍCULAS, vista_projeção, DIREÇÃO_LUZ);
 }
 
 int main(void) {
