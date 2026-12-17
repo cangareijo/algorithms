@@ -35,6 +35,7 @@ typedef struct {
     bool na_parede;           // Verdadeiro se estiver encostado lateralmente no ar
     Vetor3 normal_parede;     // Direção para fora da parede (ex: { 1, 0, 0 } ou { 0, 0, -1 })
     float tempo_salto_parede; // Bloqueia brevemente o controlo horizontal após saltar da parede
+    bool salto_premido_antes; // Novo campo
 } Entidade;
 
 typedef struct {
@@ -53,7 +54,7 @@ typedef struct {
     int altura;
 } Tela;
 
-constexpr size_t MÁX_PLATAFORMAS = 8;
+constexpr size_t MÁX_PLATAFORMAS = 12;
 
 typedef struct {
     Entidade jogador;
@@ -725,6 +726,7 @@ bool verificar_colisão_aabb(Entidade a, Entidade b) {
 
 void resolver_colisões_jogador(Entidade* jogador, const Entidade* plataformas, size_t total_plataformas) {
     jogador->no_chão = false;
+    jogador->na_parede = false;
 
     for (size_t i = 0; i < total_plataformas; i++) {
         Entidade plat = plataformas[i];
@@ -821,8 +823,12 @@ void atualizar_física(Entidade* jogador, const bool* estado_teclado, float delt
         estado_teclado[SDL_SCANCODE_RETURN] ||
         estado_teclado[SDL_SCANCODE_K];
 
-    // Salto no chão ou salto na parede
-    if (tecla_salto_premida) {
+    // Verdadeiro apenas no fotograma em que a tecla passa de solta a premida
+    bool acabou_de_premir_salto = tecla_salto_premida && !jogador->salto_premido_antes;
+    jogador->salto_premido_antes = tecla_salto_premida;
+
+    // Salto no chão ou salto na parede (apenas ao premir)
+    if (acabou_de_premir_salto) {
         if (jogador->no_chão) {
             jogador->velocidade.y = FORÇA_SALTO;
             jogador->no_chão      = false;
@@ -835,7 +841,7 @@ void atualizar_física(Entidade* jogador, const bool* estado_teclado, float delt
             jogador->a_saltar           = true;
             jogador->tempo_salto_parede = 0.18f;
         }
-    } else if (jogador->a_saltar && jogador->velocidade.y > 0.0f) {
+    } else if (!tecla_salto_premida && jogador->a_saltar && jogador->velocidade.y > 0.0f) {
         // Corta a subida se largar o botão de salto cedo
         jogador->velocidade.y *= 0.5f;
         jogador->a_saltar = false;
@@ -898,39 +904,56 @@ void inicializar_nível(EstadoJogo* jogo, int largura_tela, int altura_tela) {
     constexpr Vetor3 POSIÇÃO_INICIAL = { 0.0f, 2.0f, 0.0f };
 
     jogo->jogador = (Entidade){
-        .posição    = POSIÇÃO_INICIAL,
+        .posição    = POSIÇÃO_INICIAL, // Garante que a constante é utilizada
         .tamanho    = { 0.5f, 0.5f, 0.5f },
         .cor        = 0xE63946FF
     };
 
+    // Na função inicializar_nível:
     jogo->objetivo = (Entidade){
-        .posição    = { 0.0f, 5.2f, 26.0f },
+        .posição    = { 0.0f, 11.2f, 34.0f },
         .tamanho    = { 0.6f, 0.6f, 0.6f },
         .cor        = 0xFFD166FF
     };
 
-    // Plataformas estáticas e móveis (com posição_base, amplitude e frequência)
     Entidade lista[] = {
-        { .posição = { 2.5f, 3.0f, 0.0f }, .tamanho = { 0.4f, 3.5f, 2.0f }, .cor = 0x457B9DFF },
+        // Plataforma de partida
         { .posição = { 0.0f, -0.5f,  0.0f }, .tamanho = { 3.0f, 0.5f, 3.0f }, .cor = 0x457B9DFF },
-        { 
-            .posição      = { 0.0f, 0.5f, 7.0f }, 
-            .posição_base = { 0.0f, 0.5f, 7.0f }, 
-            .amplitude    = { 2.5f, 0.0f, 0.0f }, // Move-se 2.5 unidades para a esquerda/direita
+
+        // Plataforma móvel horizontal
+        {
+            .posição      = { 0.0f, 0.5f, 7.0f },
+            .posição_base = { 0.0f, 0.5f, 7.0f },
+            .amplitude    = { 2.5f, 0.0f, 0.0f },
             .frequência   = 1.8f,
-            .tamanho      = { 2.0f, 0.5f, 2.0f }, 
-            .cor          = 0x2A9D8FFF 
+            .tamanho      = { 2.0f, 0.5f, 2.0f },
+            .cor          = 0x2A9D8FFF
         },
-        { .posição = {  3.5f, 1.8f, 13.0f }, .tamanho = { 2.0f, 0.5f, 2.0f }, .cor = 0x2A9D8FFF },
-        { 
-            .posição      = { -2.5f, 3.0f, 19.0f }, 
-            .posição_base = { -2.5f, 3.0f, 19.0f }, 
-            .amplitude    = {  0.0f, 1.2f,  0.0f }, // Elevador vertical
+
+        // Plataforma intermédia
+        { .posição = { 3.5f, 1.8f, 13.0f }, .tamanho = { 2.0f, 0.5f, 2.0f }, .cor = 0x2A9D8FFF },
+
+        // Plataforma ascendente (elevador)
+        {
+            .posição      = { -2.5f, 3.0f, 19.0f },
+            .posição_base = { -2.5f, 3.0f, 19.0f },
+            .amplitude    = {  0.0f, 1.2f,  0.0f },
             .frequência   = 1.5f,
-            .tamanho      = { 2.0f, 0.5f, 2.0f }, 
-            .cor          = 0x2A9D8FFF 
+            .tamanho      = { 2.0f, 0.5f, 2.0f },
+            .cor          = 0x2A9D8FFF
         },
-        { .posição = { 0.0f, 4.0f, 26.0f }, .tamanho = { 3.0f, 0.5f, 3.0f }, .cor = 0x1D3557FF }
+
+        // Base da secção das duas paredes
+        { .posição = { 0.0f, 4.0f, 26.0f }, .tamanho = { 3.0f, 0.5f, 3.0f }, .cor = 0x1D3557FF },
+
+        // Parede Esquerda (face interior em x = -1.4f; topo em y = 10.0f)
+        { .posição = { -1.8f, 7.25f, 26.5f }, .tamanho = { 0.4f, 2.75f, 2.2f }, .cor = 0x457B9DFF },
+
+        // Parede Direita (face interior em x = +1.4f; topo em y = 10.0f)
+        { .posição = {  1.8f, 7.25f, 26.5f }, .tamanho = { 0.4f, 2.75f, 2.2f }, .cor = 0x457B9DFF },
+
+        // Última plataforma (alcançada no topo das duas paredes)
+        { .posição = { 0.0f, 10.0f, 34.0f }, .tamanho = { 3.0f, 0.5f, 3.0f }, .cor = 0x1D3557FF }
     };
 
     jogo->total_plataformas = sizeof(lista) / sizeof(lista[0]);
