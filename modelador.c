@@ -243,6 +243,7 @@ Matriz4 matriz4_perspetiva(float fov_rad, float aspeto, float próximo, float di
 
 /* --- Interseção e Seleção (Ray Picking) --- */
 Raio câmara_gerar_raio(const Câmara *câmara, float rato_x, float rato_y, uint32_t largura, uint32_t altura);
+
 bool raio_interseta_segmento(Raio raio, Vetor3 p0, Vetor3 p1, float raio_tolerância, float *distância_saída);
 bool raio_interseta_triângulo(Raio raio, Vetor3 v0, Vetor3 v1, Vetor3 v2, float *distância_saída);
 bool raio_interseta_esfera(Raio raio, Vetor3 centro, float raio_esfera, float *distância_saída);
@@ -275,6 +276,7 @@ void tela_libertar(Tela *tela);
 void tela_limpar(Tela *tela, Cor_RGBA cor_fundo);
 void tela_desenhar_píxel(Tela *tela, int32_t x, int32_t y, float z, Cor_RGBA cor);
 void tela_desenhar_linha(Tela *tela, int32_t x0, int32_t y0, int32_t x1, int32_t y1, Cor_RGBA cor);
+void tela_desenhar_linha_z(Tela *tela, int32_t x0, int32_t y0, float z0, int32_t x1, int32_t y1, float z1, Cor_RGBA cor);
 void tela_desenhar_triângulo(Tela *tela, Vetor4 v0, Vetor4 v1, Vetor4 v2, Cor_RGBA cor_base, float intensidade_luz);
 void tela_desenhar_segmento_3d(Tela *tela, Matriz4 vp, float plano_próximo, Vetor3 p0, Vetor3 p1, Cor_RGBA cor);
 bool tela_redimensionar(Tela *tela, uint32_t nova_largura, uint32_t nova_altura);
@@ -1996,6 +1998,44 @@ void tela_desenhar_linha(Tela *tela, int32_t x0, int32_t y0, int32_t x1, int32_t
     }
 }
 
+void tela_desenhar_linha_z(
+    Tela *tela,
+    int32_t x0, int32_t y0, float z0,
+    int32_t x1, int32_t y1, float z1,
+    Cor_RGBA cor
+) {
+    int32_t dx = x1 > x0 ? (x1 - x0) : (x0 - x1);
+    int32_t sx = x0 < x1 ? 1 : -1;
+    int32_t dy = y1 > y0 ? -(y1 - y0) : -(y0 - y1);
+    int32_t sy = y0 < y1 ? 1 : -1;
+    int32_t erro = dx + dy;
+
+    int32_t passos = dx > -dy ? dx : -dy;
+    float z = z0;
+    float passo_z = (passos > 0) ? ((z1 - z0) / (float)passos) : 0.0f;
+
+    while (true) {
+        tela_desenhar_píxel(tela, x0, y0, z, cor);
+
+        if (x0 == x1 && y0 == y1) {
+            break;
+        }
+
+        int32_t erro2 = 2 * erro;
+        if (erro2 >= dy) {
+            if (x0 == x1) break;
+            erro += dy;
+            x0 += sx;
+        }
+        if (erro2 <= dx) {
+            if (y0 == y1) break;
+            erro += dx;
+            y0 += sy;
+        }
+        z += passo_z;
+    }
+}
+
 static float função_aresta(float ax, float ay, float bx, float by, float px, float py) {
     return (px - ax) * (by - ay) - (py - ay) * (bx - ax);
 }
@@ -2250,168 +2290,123 @@ bool tela_redimensionar(Tela *tela, uint32_t nova_largura, uint32_t nova_altura)
     return true;
 }
 
-void modelador_renderizar_cena(Modelador *modelador) {
-    Tela *tela = &modelador->tela;
-    const Câmara *câmara = &modelador->câmara;
+static void renderizar_grelha(Tela *tela, Matriz4 vp, float plano_próximo) {
+    const int32_t alcance = 10;
+    const Cor_RGBA cor_linha = { .r = 55, .g = 58, .b = 64, .a = 255 };
+    const Cor_RGBA cor_eixo_x = { .r = 160, .g = 60, .b = 60, .a = 255 };
+    const Cor_RGBA cor_eixo_z = { .r = 60, .g = 90, .b = 160, .a = 255 };
+
+    for (int32_t i = -alcance; i <= alcance; ++i) {
+        float coord = (float)i;
+        Cor_RGBA cor_x = (i == 0) ? cor_eixo_x : cor_linha;
+        Cor_RGBA cor_z = (i == 0) ? cor_eixo_z : cor_linha;
+
+        tela_desenhar_segmento_3d(tela, vp, plano_próximo, (Vetor3){ -(float)alcance, 0.0f, coord }, (Vetor3){ (float)alcance, 0.0f, coord }, cor_x);
+        tela_desenhar_segmento_3d(tela, vp, plano_próximo, (Vetor3){ coord, 0.0f, -(float)alcance }, (Vetor3){ coord, 0.0f, (float)alcance }, cor_z);
+    }
+}
+
+static void renderizar_malha_faces(Tela *tela, const Modelador *modelador, Matriz4 vp) {
     const Malha *malha = &modelador->malha_ativa;
+    const Câmara *câmara = &modelador->câmara;
 
-    Cor_RGBA cor_fundo = { .r = 35, .g = 38, .b = 43, .a = 255 };
-    tela_limpar(tela, cor_fundo);
+    const float meia_largura = (float)tela->largura * 0.5f;
+    const float meia_altura = (float)tela->altura * 0.5f;
+    const Vetor3 dir_luz = vetor3_normalizar((Vetor3){ 0.4f, 0.8f, 0.5f });
+    const float desvio_z = 0.0005f;
 
-    float aspeto = (float)tela->largura / (float)tela->altura;
-    Matriz4 vista = matriz4_olhar_para(câmara->posição, câmara->alvo, câmara->cima);
-    Matriz4 projeção = matriz4_perspetiva(
-        câmara->fov_radianos,
-        aspeto,
-        câmara->plano_próximo,
-        câmara->plano_distante
-    );
-    Matriz4 vp = matriz4_multiplicar(vista, projeção);
-
-    /* 0. Desenhar grelha de referência no plano Y = 0 */
-    constexpr int32_t raio_grelha = 10;
-    constexpr float espaçamento_grelha = 0.5f;
-    const float limite = (float)raio_grelha * espaçamento_grelha;
-
-    const Cor_RGBA cor_linha_grelha = { .r = 52,  .g = 56,  .b = 64,  .a = 255 };
-    const Cor_RGBA cor_eixo_x       = { .r = 140, .g = 55,  .b = 55,  .a = 255 };
-    const Cor_RGBA cor_eixo_z       = { .r = 55,  .g = 95,  .b = 155, .a = 255 };
-
-    for (int32_t i = -raio_grelha; i <= raio_grelha; ++i) {
-        float coord = (float)i * espaçamento_grelha;
-
-        /* Linhas paralelas ao eixo Z */
-        Cor_RGBA cor_z = (i == 0) ? cor_eixo_z : cor_linha_grelha;
-        tela_desenhar_segmento_3d(
-            tela, vp, câmara->plano_próximo,
-            (Vetor3){ coord, 0.0f, -limite },
-            (Vetor3){ coord, 0.0f,  limite },
-            cor_z
-        );
-
-        /* Linhas paralelas ao eixo X */
-        Cor_RGBA cor_x = (i == 0) ? cor_eixo_x : cor_linha_grelha;
-        tela_desenhar_segmento_3d(
-            tela, vp, câmara->plano_próximo,
-            (Vetor3){ -limite, 0.0f, coord },
-            (Vetor3){  limite, 0.0f, coord },
-            cor_x
-        );
-    }
-
-    if (malha->contagem_triângulos == 0) {
-        return;
-    }
-
-    /* Luz direcional fixa vinda de cima/frente/direita */
-    Vetor3 direção_luz = vetor3_normalizar((Vetor3){ 0.5f, 0.8f, 0.6f });
-
-    float meia_largura = (float)tela->largura * 0.5f;
-    float meia_altura = (float)tela->altura * 0.5f;
-
-    /* 3. Transformar, recortar, iluminar e rasterizar cada triângulo */
     for (size_t i = 0; i < malha->contagem_triângulos; ++i) {
-        const Triângulo *tri = &malha->triângulos[i];
+        Triângulo tri = malha->triângulos[i];
+        Vetor3 v0 = malha->vértices[tri.índices[0]].posição;
+        Vetor3 v1 = malha->vértices[tri.índices[1]].posição;
+        Vetor3 v2 = malha->vértices[tri.índices[2]].posição;
 
-        Vetor3 p[3] = {
-            malha->vértices[tri->índices[0]].posição,
-            malha->vértices[tri->índices[1]].posição,
-            malha->vértices[tri->índices[2]].posição
-        };
-
-        /* Transformar para espaço de recorte (Clip Space): v' = v * VP */
-        Vetor4 clip_entrada[3];
-        for (int k = 0; k < 3; ++k) {
-            Vetor4 v4 = { p[k].x, p[k].y, p[k].z, 1.0f };
-            clip_entrada[k] = matriz4_multiplicar_vetor4(vp, v4);
-        }
-
-        /* Recortar contra o plano próximo (gera 0, 3 ou 4 vértices) */
-        Vetor4 polígono_recortado[4];
-        size_t total_vértices = recortar_triângulo_plano_próximo(
-            clip_entrada,
-            câmara->plano_próximo,
-            polígono_recortado
-        );
-
-        if (total_vértices < 3) {
+        /* Back-face culling no espaço do mundo */
+        Vetor3 para_câmara = vetor3_subtrair(câmara->posição, v0);
+        if (vetor3_produto_escalar(tri.normal_face, para_câmara) <= 0.0f) {
             continue;
         }
 
-        /* Cálculo da iluminação difusa (Lambert) e cores da face */
-        float intensidade = vetor3_produto_escalar(tri->normal_face, direção_luz);
+        /* Iluminação difusa simples + luz ambiente */
+        float intensidade = matemática_máximo(0.0f, vetor3_produto_escalar(tri.normal_face, dir_luz));
+        float fator_luz = 0.25f + (0.75f * intensidade);
 
-        Cor_RGBA cor_face = tri->cor;
-        if (tri->selecionado) {
-            cor_face = (Cor_RGBA){ .r = 255, .g = 150, .b = 40, .a = 255 };
-        }
+        bool face_selecionada = (modelador->modo == MODO_FACE) && tri.selecionado;
+        Cor_RGBA cor_base = face_selecionada
+            ? (Cor_RGBA){ .r = 255, .g = 150, .b = 50, .a = 255 }
+            : tri.cor;
 
-        Cor_RGBA cor_aresta = tri->selecionado
-            ? (Cor_RGBA){ .r = 255, .g = 220, .b = 120, .a = 255 }
-            : (Cor_RGBA){ .r = 20, .g = 22, .b = 25, .a = 255 };
+        Vetor4 entrada[3] = {
+            matriz4_multiplicar_vetor4(vp, (Vetor4){ v0.x, v0.y, v0.z, 1.0f }),
+            matriz4_multiplicar_vetor4(vp, (Vetor4){ v1.x, v1.y, v1.z, 1.0f }),
+            matriz4_multiplicar_vetor4(vp, (Vetor4){ v2.x, v2.y, v2.z, 1.0f })
+        };
 
-        /* Triangular em leque (triangle fan): 1 triângulo (0,1,2) ou 2 triângulos (0,1,2 e 0,2,3) */
+        Vetor4 recortados[4];
+        size_t total_vértices = recortar_triângulo_plano_próximo(entrada, câmara->plano_próximo, recortados);
+        if (total_vértices < 3) continue;
+
+        /* Triangulação em leque (caso o recorte gere um quadrilátero de 4 vértices) */
         for (size_t t = 1; t + 1 < total_vértices; ++t) {
-            const Vetor4 sub_clip[3] = {
-                polígono_recortado[0],
-                polígono_recortado[t],
-                polígono_recortado[t + 1]
-            };
-
+            Vetor4 c[3] = { recortados[0], recortados[t], recortados[t + 1] };
             Vetor4 ecrã[3];
-            for (int k = 0; k < 3; ++k) {
-                float inv_w = 1.0f / sub_clip[k].w;
-                float ndc_x = sub_clip[k].x * inv_w;
-                float ndc_y = sub_clip[k].y * inv_w;
-                float ndc_z = sub_clip[k].z * inv_w;
 
-                ecrã[k] = (Vetor4){
-                    .x = (ndc_x + 1.0f) * meia_largura,
-                    .y = (1.0f - ndc_y) * meia_altura,
-                    .z = ndc_z,
-                    .w = inv_w
-                };
+            for (size_t k = 0; k < 3; ++k) {
+                float inv_w = 1.0f / c[k].w;
+                ecrã[k].x = ((c[k].x * inv_w) + 1.0f) * meia_largura;
+                ecrã[k].y = (1.0f - (c[k].y * inv_w)) * meia_altura;
+                ecrã[k].z = c[k].z * inv_w;
+                ecrã[k].w = c[k].w;
             }
 
-            tela_desenhar_triângulo(tela, ecrã[0], ecrã[1], ecrã[2], cor_face, intensidade);
+            tela_desenhar_triângulo(tela, ecrã[0], ecrã[1], ecrã[2], cor_base, fator_luz);
 
-            /* Desenhar apenas as arestas originais (evita desenhar a diagonal interna do corte) */
-            tela_desenhar_linha(tela, (int32_t)ecrã[0].x, (int32_t)ecrã[0].y, (int32_t)ecrã[1].x, (int32_t)ecrã[1].y, cor_aresta);
-            tela_desenhar_linha(tela, (int32_t)ecrã[1].x, (int32_t)ecrã[1].y, (int32_t)ecrã[2].x, (int32_t)ecrã[2].y, cor_aresta);
+            Cor_RGBA cor_aresta = face_selecionada
+                ? (Cor_RGBA){ .r = 255, .g = 210, .b = 120, .a = 255 }
+                : (Cor_RGBA){ .r = 25, .g = 28, .b = 32, .a = 255 };
+
+            float z0_aresta = matemática_máximo(0.0f, ecrã[0].z - desvio_z);
+            float z1_aresta = matemática_máximo(0.0f, ecrã[1].z - desvio_z);
+            float z2_aresta = matemática_máximo(0.0f, ecrã[2].z - desvio_z);
+
+            tela_desenhar_linha_z(tela, (int32_t)ecrã[0].x, (int32_t)ecrã[0].y, z0_aresta, (int32_t)ecrã[1].x, (int32_t)ecrã[1].y, z1_aresta, cor_aresta);
+            tela_desenhar_linha_z(tela, (int32_t)ecrã[1].x, (int32_t)ecrã[1].y, z1_aresta, (int32_t)ecrã[2].x, (int32_t)ecrã[2].y, z2_aresta, cor_aresta);
             if (t + 2 == total_vértices) {
-                tela_desenhar_linha(tela, (int32_t)ecrã[2].x, (int32_t)ecrã[2].y, (int32_t)ecrã[0].x, (int32_t)ecrã[0].y, cor_aresta);
+                tela_desenhar_linha_z(tela, (int32_t)ecrã[2].x, (int32_t)ecrã[2].y, z2_aresta, (int32_t)ecrã[0].x, (int32_t)ecrã[0].y, z0_aresta, cor_aresta);
             }
         }
     }
+}
 
-    /* 4. No Modo Vértice, desenhar pequenos quadrados nos vértices (laranja se selecionados) */
+static void renderizar_sobreposição_edição(Tela *tela, const Modelador *modelador, Matriz4 vp) {
+    const Malha *malha = &modelador->malha_ativa;
+    const float plano_próximo = modelador->câmara.plano_próximo;
+    const float meia_largura = (float)tela->largura * 0.5f;
+    const float meia_altura = (float)tela->altura * 0.5f;
+    const float desvio_z = 0.0008f;
+
     if (modelador->modo == MODO_VÉRTICE) {
         for (size_t i = 0; i < malha->contagem_vértices; ++i) {
             Vértice v = malha->vértices[i];
             Vetor4 clip = matriz4_multiplicar_vetor4(vp, (Vetor4){ v.posição.x, v.posição.y, v.posição.z, 1.0f });
-
-            if (clip.w <= câmara->plano_próximo) {
-                continue;
-            }
+            if (clip.w <= plano_próximo) continue;
 
             float inv_w = 1.0f / clip.w;
             int32_t vx = (int32_t)(((clip.x * inv_w) + 1.0f) * meia_largura);
             int32_t vy = (int32_t)((1.0f - (clip.y * inv_w)) * meia_altura);
+            float vz = matemática_máximo(0.0f, (clip.z * inv_w) - desvio_z);
 
             Cor_RGBA cor_v = v.selecionado
                 ? (Cor_RGBA){ .r = 255, .g = 140, .b = 0, .a = 255 }
                 : (Cor_RGBA){ .r = 90, .g = 180, .b = 255, .a = 255 };
 
-            /* Desenhar marcador 5x5 píxeis no plano frontal */
             for (int32_t dy = -2; dy <= 2; ++dy) {
                 for (int32_t dx = -2; dx <= 2; ++dx) {
-                    tela_desenhar_píxel(tela, vx + dx, vy + dy, 0.0f, cor_v);
+                    tela_desenhar_píxel(tela, vx + dx, vy + dy, vz, cor_v);
                 }
             }
         }
-    }
-
-    if (modelador->modo == MODO_ARESTA) {
+    } else if (modelador->modo == MODO_ARESTA) {
         for (size_t i = 0; i < malha->contagem_arestas; ++i) {
             Aresta a = malha->arestas[i];
             Vetor3 p0 = malha->vértices[a.v0].posição;
@@ -2419,81 +2414,102 @@ void modelador_renderizar_cena(Modelador *modelador) {
 
             Vetor4 clip0 = matriz4_multiplicar_vetor4(vp, (Vetor4){ p0.x, p0.y, p0.z, 1.0f });
             Vetor4 clip1 = matriz4_multiplicar_vetor4(vp, (Vetor4){ p1.x, p1.y, p1.z, 1.0f });
-
-            if (clip0.w <= câmara->plano_próximo || clip1.w <= câmara->plano_próximo) {
-                continue;
-            }
+            if (clip0.w <= plano_próximo || clip1.w <= plano_próximo) continue;
 
             float inv_w0 = 1.0f / clip0.w;
             float inv_w1 = 1.0f / clip1.w;
 
             int32_t x0 = (int32_t)(((clip0.x * inv_w0) + 1.0f) * meia_largura);
             int32_t y0 = (int32_t)((1.0f - (clip0.y * inv_w0)) * meia_altura);
+            float z0 = matemática_máximo(0.0f, (clip0.z * inv_w0) - desvio_z);
+
             int32_t x1 = (int32_t)(((clip1.x * inv_w1) + 1.0f) * meia_largura);
             int32_t y1 = (int32_t)((1.0f - (clip1.y * inv_w1)) * meia_altura);
+            float z1 = matemática_máximo(0.0f, (clip1.z * inv_w1) - desvio_z);
 
             if (a.selecionada) {
                 Cor_RGBA cor_sel = { .r = 255, .g = 140, .b = 0, .a = 255 };
                 for (int32_t dy = -1; dy <= 1; ++dy) {
                     for (int32_t dx = -1; dx <= 1; ++dx) {
-                        tela_desenhar_linha(tela, x0 + dx, y0 + dy, x1 + dx, y1 + dy, cor_sel);
+                        tela_desenhar_linha_z(tela, x0 + dx, y0 + dy, z0, x1 + dx, y1 + dy, z1, cor_sel);
                     }
                 }
             } else {
                 Cor_RGBA cor_normal = { .r = 90, .g = 180, .b = 255, .a = 255 };
-                tela_desenhar_linha(tela, x0, y0, x1, y1, cor_normal);
+                tela_desenhar_linha_z(tela, x0, y0, z0, x1, y1, z1, cor_normal);
             }
         }
     }
+}
 
-    /* 5. Desenhar Gizmo 3D de translação sobre a seleção (sempre visível à frente) */
-    if (modelador->gizmo.visível) {
-        const Estado_Gizmo *g = &modelador->gizmo;
-        const Eixo_Gizmo eixos[3] = { EIXO_X, EIXO_Y, EIXO_Z };
-        const Cor_RGBA cores_base[3] = {
-            { .r = 235, .g = 65,  .b = 65,  .a = 255 }, /* X: Vermelho */
-            { .r = 75,  .g = 215, .b = 85,  .a = 255 }, /* Y: Verde    */
-            { .r = 70,  .g = 140, .b = 245, .a = 255 }  /* Z: Azul     */
-        };
-        const Cor_RGBA cor_destaque = { .r = 255, .g = 230, .b = 60, .a = 255 };
+static void renderizar_gizmo(Tela *tela, const Modelador *modelador, Matriz4 vp) {
+    const Estado_Gizmo *gizmo = &modelador->gizmo;
+    if (!gizmo->visível) {
+        return;
+    }
 
-        Vetor4 clip_origem = matriz4_multiplicar_vetor4(vp, (Vetor4){ g->origem.x, g->origem.y, g->origem.z, 1.0f });
-        if (clip_origem.w > câmara->plano_próximo) {
-            float inv_w0 = 1.0f / clip_origem.w;
-            int32_t ox = (int32_t)(((clip_origem.x * inv_w0) + 1.0f) * meia_largura);
-            int32_t oy = (int32_t)((1.0f - (clip_origem.y * inv_w0)) * meia_altura);
+    const float plano_próximo = modelador->câmara.plano_próximo;
+    const float meia_largura = (float)tela->largura * 0.5f;
+    const float meia_altura = (float)tela->altura * 0.5f;
 
-            for (int i = 0; i < 3; ++i) {
-                Vetor3 ponta = vetor3_somar(g->origem, vetor3_escalar(gizmo_direção_eixo(eixos[i]), g->comprimento));
-                Vetor4 clip_ponta = matriz4_multiplicar_vetor4(vp, (Vetor4){ ponta.x, ponta.y, ponta.z, 1.0f });
+    Vetor4 clip_origem = matriz4_multiplicar_vetor4(vp, (Vetor4){ gizmo->origem.x, gizmo->origem.y, gizmo->origem.z, 1.0f });
+    if (clip_origem.w <= plano_próximo) return;
 
-                if (clip_ponta.w <= câmara->plano_próximo) {
-                    continue;
-                }
+    int32_t ox = (int32_t)(((clip_origem.x / clip_origem.w) + 1.0f) * meia_largura);
+    int32_t oy = (int32_t)((1.0f - (clip_origem.y / clip_origem.w)) * meia_altura);
 
-                float inv_w1 = 1.0f / clip_ponta.w;
-                int32_t px = (int32_t)(((clip_ponta.x * inv_w1) + 1.0f) * meia_largura);
-                int32_t py = (int32_t)((1.0f - (clip_ponta.y * inv_w1)) * meia_altura);
+    const Vetor3 direções[3] = {
+        { gizmo->comprimento, 0.0f, 0.0f },
+        { 0.0f, gizmo->comprimento, 0.0f },
+        { 0.0f, 0.0f, gizmo->comprimento }
+    };
+    const Cor_RGBA cores[3] = {
+        { .r = 230, .g = 60, .b = 60, .a = 255 },
+        { .r = 60, .g = 220, .b = 80, .a = 255 },
+        { .r = 70, .g = 130, .b = 240, .a = 255 }
+    };
 
-                bool destacado = (g->eixo_ativo == eixos[i]) || (g->eixo_ativo == EIXO_NENHUM && g->eixo_sob_rato == eixos[i]);
-                Cor_RGBA cor = destacado ? cor_destaque : cores_base[i];
+    for (size_t eixo = 0; eixo < 3; ++eixo) {
+        Vetor3 ponta = vetor3_somar(gizmo->origem, direções[eixo]);
+        Vetor4 clip_ponta = matriz4_multiplicar_vetor4(vp, (Vetor4){ ponta.x, ponta.y, ponta.z, 1.0f });
+        if (clip_ponta.w <= plano_próximo) continue;
 
-                /* Desenhar linha espessa (3x3 píxeis paralelos) para facilitar a visualização */
-                for (int32_t dy = -1; dy <= 1; ++dy) {
-                    for (int32_t dx = -1; dx <= 1; ++dx) {
-                        tela_desenhar_linha(tela, ox + dx, oy + dy, px + dx, py + dy, cor);
-                    }
-                }
+        int32_t px = (int32_t)(((clip_ponta.x / clip_ponta.w) + 1.0f) * meia_largura);
+        int32_t py = (int32_t)((1.0f - (clip_ponta.y / clip_ponta.w)) * meia_altura);
 
-                /* Desenhar ponta da seta (quadrado 7x7 píxeis) */
-                for (int32_t dy = -3; dy <= 3; ++dy) {
-                    for (int32_t dx = -3; dx <= 3; ++dx) {
-                        tela_desenhar_píxel(tela, px + dx, py + dy, 0.0f, cor);
-                    }
-                }
+        Eixo_Gizmo eixo_atual = (Eixo_Gizmo)(eixo + 1);
+        bool destacado = (gizmo->eixo_ativo == eixo_atual) || (gizmo->eixo_sob_rato == eixo_atual);
+
+        Cor_RGBA cor = destacado
+            ? (Cor_RGBA){ .r = 255, .g = 230, .b = 50, .a = 255 }
+            : cores[eixo];
+
+        /* O Gizmo usa z = 0.0f para permanecer sempre acessível por cima da malha */
+        tela_desenhar_linha(tela, ox, oy, px, py, cor);
+        for (int32_t dy = -3; dy <= 3; ++dy) {
+            for (int32_t dx = -3; dx <= 3; ++dx) {
+                tela_desenhar_píxel(tela, px + dx, py + dy, 0.0f, cor);
             }
         }
     }
+}
+
+void modelador_renderizar_cena(Modelador *modelador) {
+    Tela *tela = &modelador->tela;
+    Cor_RGBA cor_fundo = { .r = 32, .g = 35, .b = 40, .a = 255 };
+    tela_limpar(tela, cor_fundo);
+
+    const Câmara *câmara = &modelador->câmara;
+    float aspeto = (float)tela->largura / (float)tela->altura;
+
+    Matriz4 vista = matriz4_olhar_para(câmara->posição, câmara->alvo, câmara->cima);
+    Matriz4 projeção = matriz4_perspetiva(câmara->fov_radianos, aspeto, câmara->plano_próximo, câmara->plano_distante);
+    Matriz4 vp = matriz4_multiplicar(vista, projeção);
+
+    renderizar_grelha(tela, vp, câmara->plano_próximo);
+    renderizar_malha_faces(tela, modelador, vp);
+    renderizar_sobreposição_edição(tela, modelador, vp);
+    renderizar_gizmo(tela, modelador, vp);
 }
 
 /* ============================================================================
