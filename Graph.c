@@ -471,7 +471,7 @@ double calculate_modularity(const Graph *g, const unsigned *partition);
 double calculatePathWeight(const Graph *g, const unsigned *path, unsigned length);
 
 double *calculate_degree_centrality(const Graph *g);
-double *calculateClosenessCentrality(const Graph *g);
+double *calculate_closeness_centrality(const Graph *g);
 double *calculateBetweennessCentrality(const Graph *g);
 double *calculate_harmonic_centrality(const Graph *g);
 double *calculate_subgraph_centrality(const Graph *g);
@@ -7865,7 +7865,7 @@ double calculatePathWeight(const Graph *g, const unsigned *path, unsigned length
   return centrality;
 }
 
-[[nodiscard]] double *calculateClosenessCentrality(const Graph *g) {
+[[nodiscard]] double *calculate_closeness_centrality(const Graph *g) {
   if (!g) return nullptr;
   double **distance = calculate_all_pairs_weighted_distances(g);
   double *centrality = calloc(g->size, sizeof(double));
