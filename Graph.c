@@ -24,14 +24,16 @@ unsigned unsignedMinimum(unsigned a, unsigned b);
 unsigned unsignedMaximum(unsigned a, unsigned b);
 unsigned uf_find(unsigned parent[], unsigned i);
 
+void sort_doubles_ascending(unsigned n, double arr[n]);
 void jacobi_eigenvalues(unsigned n, double A[n][n], double eigenvalues[n]);
 void qr_real_eigenvalues(unsigned n, const double A[n][n], double evals[n]);
-bool solve_linear_system(unsigned n, const double A[n][n], const double b[n], double x[n]);
-bool invert_matrix(unsigned n, const double A[n][n], double inv[n][n]);
 void multiply_matrices(unsigned n, const double A[n][n], const double B[n][n], double C[n][n]);
 void qr_eigenvalues(unsigned n, const double complex A[n][n], double complex evals[n]);
 void free_matrix(unsigned m, double **matrix);
+bool solve_linear_system(unsigned n, const double A[n][n], const double b[n], double x[n]);
+bool invert_matrix(unsigned n, const double A[n][n], double inv[n][n]);
 double calculate_euclidean_norm(unsigned n, double a[n]);
+double calculate_determinant(unsigned n, const double A[n][n]);
 double **allocate_zero_matrix(unsigned m, unsigned n);
 
 typedef struct Edge {
@@ -186,6 +188,8 @@ bool *getVerticesReachableFrom(const Graph *g, unsigned v);
 bool *getVerticesThatCanReach(const Graph *g, unsigned v);
 bool *getCommonNeighbors(const Graph *g, unsigned u, unsigned v);
 bool *get_local_vertex_cut(const Graph *g, unsigned u, unsigned v);
+bool *find_smallest_vertex_subset(const Graph *g, bool (*predicate)(const Graph *, const bool *));
+bool *find_largest_vertex_subset(const Graph *g, bool (*predicate)(const Graph *, const bool *));
 
 bool **createAdjacencyMatrix(const Graph *g);
 bool **findEdgeCut(const Graph *g);
@@ -618,6 +622,21 @@ unsigned uf_find(unsigned parent[], unsigned i) {
 
 
 
+void sort_doubles_ascending(unsigned n, double arr[n]) {
+  if (!arr) return;
+  for (unsigned i = 0; i + 1 < n; i++) {
+    unsigned min_idx = i;
+    for (unsigned j = i + 1; j < n; j++)
+      if (arr[j] < arr[min_idx])
+        min_idx = j;
+    if (min_idx != i) {
+      double tmp = arr[i];
+      arr[i] = arr[min_idx];
+      arr[min_idx] = tmp;
+    }
+  }
+}
+
 void jacobi_eigenvalues(unsigned n, double A[n][n], double evals[n]) {
   if (n > 0 && (!A || !evals)) return;
   for (unsigned iter = 0; iter < 5000; iter++) {
@@ -799,6 +818,38 @@ double calculate_euclidean_norm(unsigned n, double a[n]) {
   double norm = 0;
   for (unsigned i = 0; i < n; i++) norm += a[i] * a[i];
   return sqrt(norm);
+}
+
+double calculate_determinant(unsigned n, const double A[n][n]) {
+  double M[n][n];
+  for (unsigned i = 0; i < n; i++)
+    for (unsigned j = 0; j < n; j++)
+      M[i][j] = A[i][j];
+
+  double det = 1;
+  for (unsigned i = 0; i < n; i++) {
+    unsigned pivot = i;
+    for (unsigned r = i + 1; r < n; r++)
+      if (fabs(M[r][i]) > fabs(M[pivot][i]))
+        pivot = r;
+    if (fabs(M[pivot][i]) < 1e-12) return 0;
+
+    if (pivot != i) {
+      for (unsigned c = i; c < n; c++) {
+        double t = M[i][c];
+        M[i][c] = M[pivot][c];
+        M[pivot][c] = t;
+      }
+      det = -det;
+    }
+
+    det *= M[i][i];
+    for (unsigned r = i + 1; r < n; r++) {
+      double factor = M[r][i] / M[i][i];
+      for (unsigned c = i + 1; c < n; c++) M[r][c] -= factor * M[i][c];
+    }
+  }
+  return det;
 }
 
 [[nodiscard]] double **allocate_zero_matrix(unsigned m, unsigned n) {
@@ -2201,19 +2252,7 @@ bool is_isomorphism(const Graph *g1, const Graph *g2, const unsigned *mapping) {
 }
 
 [[nodiscard]] bool *find_maximum_clique(const Graph *g) {
-  if (!g || g->size == 0 || !g->edges) return nullptr;
-  bool *maximum = calloc(g->size, sizeof(bool));
-  if (!maximum) return nullptr;
-  bool current[g->size] = {};
-  unsigned best_size = 0;
-  while (next_subset(g->size, current)) {
-    unsigned size = count_subset_elements(g->size, current);
-    if (size > best_size && is_clique(g, current)) {
-      best_size = size;
-      for (unsigned v = 0; v < g->size; v++) maximum[v] = current[v];
-    }
-  }
-  return maximum;
+  return find_largest_vertex_subset(g, is_clique);
 }
 
 [[nodiscard]] bool *findApproximatedMaximumClique(const Graph *g) {
@@ -2277,19 +2316,7 @@ bool is_isomorphism(const Graph *g1, const Graph *g2, const unsigned *mapping) {
 }
 
 [[nodiscard]] bool *find_minimum_vertex_cover(const Graph *g) {
-  if (!is_valid(g) || g->size == 0) return nullptr;
-  bool *best = malloc(g->size * sizeof(bool));
-  if (!best) return nullptr;
-  bool current[g->size] = {};
-  unsigned best_size = g->size + 1;
-  do {
-    unsigned size = count_subset_elements(g->size, current);
-    if (size < best_size && isVertexCover(g, current)) {
-      best_size = size;
-      for (unsigned v = 0; v < g->size; v++) best[v] = current[v];
-    }
-  } while (next_subset(g->size, current));
-  return best;
+  return find_smallest_vertex_subset(g, isVertexCover);
 }
 
 [[nodiscard]] bool *findApproximatedMinimumVertexCover(const Graph *g) {
@@ -2333,11 +2360,7 @@ bool is_isomorphism(const Graph *g1, const Graph *g2, const unsigned *mapping) {
 }
 
 [[nodiscard]] bool *find_maximum_independent_set(const Graph *g) {
-  if (!g || g->size == 0 || !g->edges) return nullptr;
-  bool *set = find_minimum_vertex_cover(g);
-  if (!set) return nullptr;
-  for (unsigned v = 0; v < g->size; v++) set[v] = !set[v];
-  return set;
+  return find_largest_vertex_subset(g, isIndependentSet);
 }
 
 [[nodiscard]] bool *find_feedback_vertex_set(const Graph *g) {
@@ -2375,37 +2398,11 @@ bool is_isomorphism(const Graph *g1, const Graph *g2, const unsigned *mapping) {
 }
 
 [[nodiscard]] bool *find_minimum_dominating_set(const Graph *g) {
-  if (!g || g->size == 0 || !g->edges) return nullptr;
-  bool *best = malloc(g->size * sizeof(bool));
-  if (!best) return nullptr;
-  bool current[g->size] = {};
-  unsigned min_size = g->size + 1;
-  do {
-    unsigned size = count_subset_elements(g->size, current);
-    if (size < min_size && is_dominating_set(g, current)) {
-      min_size = size;
-      for (unsigned v = 0; v < g->size; v++) best[v] = current[v];
-    }
-  } while (next_subset(g->size, current));
-  return best;
+  return find_smallest_vertex_subset(g, is_dominating_set);
 }
 
 [[nodiscard]] bool *find_total_dominating_set(const Graph *g) {
-  if (!g || g->size == 0 || !g->edges) return nullptr;
-  bool *best = malloc(g->size * sizeof(bool));
-  if (!best) return nullptr;
-  bool current[g->size] = {};
-  unsigned best_size = g->size + 1;
-  while (next_subset(g->size, current)) {
-    unsigned size = count_subset_elements(g->size, current);
-    if (size < best_size && is_total_dominating_set(g, current)) {
-      best_size = size;
-      for (unsigned v = 0; v < g->size; v++) best[v] = current[v];
-    }
-  }
-  if (best_size <= g->size) return best;
-  free(best);
-  return nullptr;
+  return find_smallest_vertex_subset(g, is_total_dominating_set);
 }
 
 [[nodiscard]] bool *find_connected_dominating_set(const Graph *g) {
@@ -2583,6 +2580,50 @@ bool is_isomorphism(const Graph *g1, const Graph *g2, const unsigned *mapping) {
   }
 
   free(cut);
+  return nullptr;
+}
+
+[[nodiscard]] bool *find_smallest_vertex_subset(const Graph *g, bool (*predicate)(const Graph *, const bool *)) {
+  if (!is_valid(g) || !predicate || g->size == 0) return nullptr;
+  bool *best = malloc(g->size * sizeof(bool));
+  if (!best) return nullptr;
+
+  bool current[g->size] = {};
+  unsigned best_size = g->size + 1;
+
+  do {
+    unsigned size = count_subset_elements(g->size, current);
+    if (size < best_size && predicate(g, current)) {
+      best_size = size;
+      for (unsigned v = 0; v < g->size; v++) best[v] = current[v];
+    }
+  } while (next_subset(g->size, current));
+
+  if (best_size <= g->size) return best;
+  free(best);
+  return nullptr;
+}
+
+[[nodiscard]] bool *find_largest_vertex_subset(const Graph *g, bool (*predicate)(const Graph *, const bool *)) {
+  if (!is_valid(g) || !predicate || g->size == 0) return nullptr;
+  bool *best = malloc(g->size * sizeof(bool));
+  if (!best) return nullptr;
+
+  bool current[g->size] = {};
+  unsigned best_size = 0;
+  bool found = false;
+
+  do {
+    unsigned size = count_subset_elements(g->size, current);
+    if ((!found || size > best_size) && predicate(g, current)) {
+      best_size = size;
+      found = true;
+      for (unsigned v = 0; v < g->size; v++) best[v] = current[v];
+    }
+  } while (next_subset(g->size, current));
+
+  if (found) return best;
+  free(best);
   return nullptr;
 }
 
