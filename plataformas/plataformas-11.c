@@ -486,6 +486,26 @@ void tela_desenhar_píxel(Tela* tela, int x, int y, float z, uint32_t cor) {
     }
 }
 
+static inline uint32_t misturar_cores_rgba(uint32_t cor_origem, uint32_t cor_nevoeiro, float fator) {
+    float t = limitar(fator, 0.0f, 1.0f);
+    float inv_t = 1.0f - t;
+
+    uint32_t r1 = (cor_origem >> 24) & 0xFFu;
+    uint32_t g1 = (cor_origem >> 16) & 0xFFu;
+    uint32_t b1 = (cor_origem >>  8) & 0xFFu;
+    uint32_t a1 =  cor_origem        & 0xFFu;
+
+    uint32_t r2 = (cor_nevoeiro >> 24) & 0xFFu;
+    uint32_t g2 = (cor_nevoeiro >> 16) & 0xFFu;
+    uint32_t b2 = (cor_nevoeiro >>  8) & 0xFFu;
+
+    uint32_t r = (uint32_t)((float)r1 * inv_t + (float)r2 * t);
+    uint32_t g = (uint32_t)((float)g1 * inv_t + (float)g2 * t);
+    uint32_t b = (uint32_t)((float)b1 * inv_t + (float)b2 * t);
+
+    return (r << 24) | (g << 16) | (b << 8) | a1;
+}
+
 void rasterizar_triângulo(Tela* tela, Vetor4 v0, Vetor4 v1, Vetor4 v2, uint32_t cor) {
     // 1. Rejeição rápida se algum vértice estiver atrás ou no plano da câmara
     if (v0.w <= 0.001f || v1.w <= 0.001f || v2.w <= 0.001f) {
@@ -577,7 +597,20 @@ void rasterizar_triângulo(Tela* tela, Vetor4 v0, Vetor4 v1, Vetor4 v2, uint32_t
             if (w0 >= 0.0f && w1 >= 0.0f && w2 >= 0.0f) {
                 if (z >= 0.0f && z <= 1.0f && z < profundidade_linha[x]) {
                     profundidade_linha[x] = z;
-                    píxeis_linha[x]       = cor;
+
+                    // Em rasterizar_triângulo, logo após a verificação v0.w <= 0.001f:
+                    constexpr uint32_t COR_NEVOEIRO      = 0x8ECAE6FF;
+                    constexpr float DISTÂNCIA_INÍCIO     = 22.0f; // Começa a 22 metros da câmara
+                    constexpr float DISTÂNCIA_FIM        = 55.0f; // 100% nevoeiro a 55 metros
+
+                    uint32_t cor_final = cor;
+                    float distância_média = (v0.w + v1.w + v2.w) * (1.0f / 3.0f);
+                    if (distância_média > DISTÂNCIA_INÍCIO) {
+                        float fator_nevoeiro = (distância_média - DISTÂNCIA_INÍCIO) / (DISTÂNCIA_FIM - DISTÂNCIA_INÍCIO);
+                        cor_final = misturar_cores_rgba(cor, COR_NEVOEIRO, fator_nevoeiro);
+                    }
+
+                    píxeis_linha[x] = cor_final;
                 }
             }
 
