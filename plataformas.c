@@ -20,22 +20,37 @@ typedef struct {
     float m[4][4];
 } Matriz4;
 
+typedef enum {
+    PLATAFORMA_NORMAL = 0, // Padrão (azul-escuro ou verde-água)
+    PLATAFORMA_ELÁSTICA,   // Trampolim: impulsiona o jogador para cima ao aterrar
+    PLATAFORMA_FRÁGIL,     // Treme ao ser pisada, cai após 0.8s e regenera-se após 3.0s
+    PLATAFORMA_GELO        // Superfície escorregadia com atrito horizontal reduzido
+} TipoPlataforma;
+
 typedef struct {
     Vetor3 posição;
     Vetor3 posição_base;
     Vetor3 amplitude;
-    Vetor3 velocidade;
     float frequência;
-    float fase;
     Vetor3 tamanho;
     Vetor3 rotação;
+    Vetor3 velocidade;
     uint32_t cor;
+
+    // Propriedades do jogador
     bool no_chão;
     bool a_saltar;
-    bool na_parede;           // Verdadeiro se estiver encostado lateralmente no ar
-    Vetor3 normal_parede;     // Direção para fora da parede (ex: { 1, 0, 0 } ou { 0, 0, -1 })
-    float tempo_salto_parede; // Bloqueia brevemente o controlo horizontal após saltar da parede
-    bool salto_premido_antes; // Novo campo
+    bool na_parede;
+    Vetor3 normal_parede;
+    float tempo_salto_parede;
+    bool salto_premido_antes;
+    bool no_gelo;              // Indica se o jogador está sobre gelo
+
+    // Propriedades das plataformas especiais
+    TipoPlataforma tipo;
+    bool pisada;               // Ativada quando o jogador aterra numa plataforma frágil
+    bool destruída;            // Desativa colisão e renderização temporariamente
+    float temporizador_estado; // Controla a queda e a regeneração da plataforma frágil
 } Entidade;
 
 typedef struct {
@@ -161,10 +176,10 @@ void desenhar_sombra_projetada(
 // ============================================================================
 
 bool verificar_colisão_aabb(Entidade a, Entidade b);
-void resolver_colisões_jogador(Entidade* jogador, const Entidade* plataformas, size_t total_plataformas);
+void resolver_colisões_jogador(Entidade* jogador, Entidade* plataformas, size_t total_plataformas);
 void atualizar_física(Entidade* jogador, const bool* estado_teclado, float delta_tempo);
 void atualizar_câmara(Câmara* câmara, Entidade alvo, float delta_tempo);
-void atualizar_plataformas(Entidade* plataformas, size_t quantidade, float tempo_total);
+void atualizar_plataformas(Entidade* plataformas, size_t total_plataformas, float tempo_decorrido, float delta_tempo);
 static void emitir_partículas(EstadoJogo* jogo, Vetor3 origem, Vetor3 direção_base, size_t quantidade, uint32_t cor);
 static void atualizar_partículas(Partícula* partículas, size_t total, float delta_tempo);
 static void renderizar_partículas(Tela* tela, const Partícula* partículas, size_t total, Matriz4 vista_projeção, Vetor3 direção_luz);
@@ -687,6 +702,8 @@ void desenhar_sombra_projetada(
             continue;
         }
 
+        if (plat->destruída) continue;
+
         // Verifica sobreposição horizontal no plano XZ
         bool sobrepõe_x = valor_absoluto(entidade.posição.x - plat->posição.x) < (entidade.tamanho.x + plat->tamanho.x);
         bool sobrepõe_z = valor_absoluto(entidade.posição.z - plat->posição.z) < (entidade.tamanho.z + plat->tamanho.z);
@@ -762,12 +779,18 @@ bool verificar_colisão_aabb(Entidade a, Entidade b) {
     return colide_x && colide_y && colide_z;
 }
 
-void resolver_colisões_jogador(Entidade* jogador, const Entidade* plataformas, size_t total_plataformas) {
+void resolver_colisões_jogador(Entidade* jogador, Entidade* plataformas, size_t total_plataformas) {
     bool estava_no_chão = jogador->no_chão;
-    jogador->no_chão    = false;
-    jogador->na_parede  = false;
+
+    jogador->no_chão   = false;
+    jogador->na_parede = false;
+    jogador->no_gelo   = false;
 
     for (size_t i = 0; i < total_plataformas; i++) {
+        if (plataformas[i].destruída) {
+            continue;
+        }
+
         Entidade plat = plataformas[i];
 
         // Se o jogador já estava no chão e a plataforma desce, puxa-o ligeiramente para manter o contacto
@@ -806,20 +829,29 @@ void resolver_colisões_jogador(Entidade* jogador, const Entidade* plataformas, 
         } else if (sobreposição_y < sobreposição_z) {
             if (dy > 0.0f) {
                 jogador->posição.y += sobreposição_y;
-                if (jogador->velocidade.y < 0.0f) {
-                    jogador->velocidade.y = 0.0f;
-                }
-                jogador->no_chão   = true;
-                jogador->na_parede = false; // No chão não está pendurado na parede
 
+                if (plat.tipo == PLATAFORMA_ELÁSTICA) {
+                    // Impulsiona o jogador automaticamente para cima
+                    jogador->velocidade.y = 18.5f;
+                    jogador->no_chão      = false;
+                    jogador->a_saltar     = true;
+                } else {
+                    if (jogador->velocidade.y < 0.0f) {
+                        jogador->velocidade.y = 0.0f;
+                    }
+                    jogador->no_chão = true;
+
+                    if (plat.tipo == PLATAFORMA_FRÁGIL) {
+                        plataformas[i].pisada = true; // Nota: passa 'Entidade* plataformas' sem 'const'
+                    } else if (plat.tipo == PLATAFORMA_GELO) {
+                        jogador->no_gelo = true;
+                    }
+                }
+
+                jogador->na_parede = false;
                 jogador->posição.x += plat.velocidade.x;
                 jogador->posição.y += plat.velocidade.y;
                 jogador->posição.z += plat.velocidade.z;
-            } else {
-                jogador->posição.y -= sobreposição_y;
-                if (jogador->velocidade.y > 0.0f) {
-                    jogador->velocidade.y = 0.0f;
-                }
             }
         } else {
             float sinal = (dz > 0.0f) ? 1.0f : -1.0f;
@@ -845,6 +877,8 @@ static void atualizar_movimento_horizontal(Entidade* jogador, const bool* estado
     constexpr float VELOCIDADE_MÁXIMA = 7.0f;
     constexpr float ACELERAÇÃO_CHÃO   = 55.0f;
     constexpr float ATRITO_CHÃO       = 65.0f;
+    constexpr float ACELERAÇÃO_GELO   = 14.0f;
+    constexpr float ATRITO_GELO       = 4.0f;
     constexpr float ACELERAÇÃO_AR     = 22.0f;
     constexpr float ATRITO_AR         = 6.0f;
 
@@ -869,7 +903,11 @@ static void atualizar_movimento_horizontal(Entidade* jogador, const bool* estado
 
     float taxa_variação = 0.0f;
     if (jogador->no_chão) {
-        taxa_variação = há_comando ? ACELERAÇÃO_CHÃO : ATRITO_CHÃO;
+        if (jogador->no_gelo) {
+            taxa_variação = há_comando ? ACELERAÇÃO_GELO : ATRITO_GELO;
+        } else {
+            taxa_variação = há_comando ? ACELERAÇÃO_CHÃO : ATRITO_CHÃO;
+        }
     } else {
         taxa_variação = há_comando ? ACELERAÇÃO_AR : ATRITO_AR;
     }
@@ -954,24 +992,58 @@ void atualizar_câmara(Câmara* câmara, Entidade alvo, float delta_tempo) {
     câmara->arfagem = -0.35f;
 }
 
-void atualizar_plataformas(Entidade* plataformas, size_t quantidade, float tempo_total) {
-    for (size_t i = 0; i < quantidade; i++) {
-        if (plataformas[i].frequência <= 0.0f) {
-            plataformas[i].velocidade = (Vetor3){ 0.0f, 0.0f, 0.0f };
+void atualizar_plataformas(Entidade* plataformas, size_t total_plataformas, float tempo_decorrido, float delta_tempo) {
+    constexpr float TEMPO_ATÉ_CAIR     = 0.8f;
+    constexpr float TEMPO_REGENERAÇÃO  = 3.0f;
+
+    for (size_t i = 0; i < total_plataformas; i++) {
+        Entidade* plat = &plataformas[i];
+
+        // Lógica de plataformas frágeis
+        if (plat->tipo == PLATAFORMA_FRÁGIL) {
+            if (plat->destruída) {
+                plat->temporizador_estado -= delta_tempo;
+                if (plat->temporizador_estado <= 0.0f) {
+                    plat->destruída           = false;
+                    plat->pisada              = false;
+                    plat->temporizador_estado = 0.0f;
+                    plat->posição             = plat->posição_base;
+                    plat->velocidade          = (Vetor3){ 0.0f, 0.0f, 0.0f };
+                }
+                continue;
+            }
+
+            if (plat->pisada) {
+                plat->temporizador_estado += delta_tempo;
+
+                // Vibração horizontal rápida como aviso visual antes de cair
+                float tremor = matemática_seno(plat->temporizador_estado * 45.0f) * 0.08f;
+                plat->posição.x = plat->posição_base.x + tremor;
+
+                if (plat->temporizador_estado >= TEMPO_ATÉ_CAIR) {
+                    plat->destruída           = true;
+                    plat->temporizador_estado = TEMPO_REGENERAÇÃO;
+                }
+                continue;
+            }
+        }
+
+        // Ignora plataformas totalmente estáticas
+        if (plat->amplitude.x == 0.0f && plat->amplitude.y == 0.0f && plat->amplitude.z == 0.0f) {
+            plat->velocidade = (Vetor3){ 0.0f, 0.0f, 0.0f };
             continue;
         }
 
-        Vetor3 posição_anterior = plataformas[i].posição;
-        float onda = matemática_seno(tempo_total * plataformas[i].frequência + plataformas[i].fase);
+        // Movimento sinusoidal padrão (para plataformas móveis)
+        Vetor3 posição_anterior = plat->posição;
 
-        plataformas[i].posição.x = plataformas[i].posição_base.x + plataformas[i].amplitude.x * onda;
-        plataformas[i].posição.y = plataformas[i].posição_base.y + plataformas[i].amplitude.y * onda;
-        plataformas[i].posição.z = plataformas[i].posição_base.z + plataformas[i].amplitude.z * onda;
+        plat->posição.x = plat->posição_base.x + plat->amplitude.x * matemática_seno(tempo_decorrido * plat->frequência);
+        plat->posição.y = plat->posição_base.y + plat->amplitude.y * matemática_seno(tempo_decorrido * plat->frequência);
+        plat->posição.z = plat->posição_base.z + plat->amplitude.z * matemática_seno(tempo_decorrido * plat->frequência);
 
-        // Guarda o deslocamento exato deste fotograma para arrastar o jogador
-        plataformas[i].velocidade.x = plataformas[i].posição.x - posição_anterior.x;
-        plataformas[i].velocidade.y = plataformas[i].posição.y - posição_anterior.y;
-        plataformas[i].velocidade.z = plataformas[i].posição.z - posição_anterior.z;
+        plat->velocidade.x = plat->posição.x - posição_anterior.x;
+        plat->velocidade.y = plat->posição.y - posição_anterior.y;
+        plat->velocidade.z = plat->posição.z - posição_anterior.z;
     }
 }
 
@@ -1079,7 +1151,7 @@ void inicializar_nível(EstadoJogo* jogo, int largura_tela, int altura_tela) {
 
     // Na função inicializar_nível:
     jogo->objetivo = (Entidade){
-        .posição    = { 0.0f, 11.2f, 34.0f },
+        .posição    = { 0.0f, 11.2f, 37.5f },
         .tamanho    = { 0.6f, 0.6f, 0.6f },
         .cor        = 0xFFD166FF
     };
@@ -1099,9 +1171,15 @@ void inicializar_nível(EstadoJogo* jogo, int largura_tela, int altura_tela) {
         },
 
         // Plataforma intermédia
-        { .posição = { 3.5f, 1.8f, 13.0f }, .tamanho = { 2.0f, 0.5f, 2.0f }, .cor = 0x2A9D8FFF },
+        {
+            .tipo         = PLATAFORMA_ELÁSTICA,
+            .posição      = { 3.5f, 1.8f, 13.0f },
+            .posição_base = { 3.5f, 1.8f, 13.0f },
+            .tamanho      = { 2.0f, 0.5f, 2.0f },
+            .cor          = 0xF77F00FF // Laranja vivo (trampolim)
+        },
 
-        // Plataforma ascendente (elevador)
+        // Plataforma ascendente (elevador: ocupa z de 17.0 a 21.0)
         {
             .posição      = { -2.5f, 3.0f, 19.0f },
             .posição_base = { -2.5f, 3.0f, 19.0f },
@@ -1111,17 +1189,33 @@ void inicializar_nível(EstadoJogo* jogo, int largura_tela, int altura_tela) {
             .cor          = 0x2A9D8FFF
         },
 
-        // Base da secção das duas paredes
-        { .posição = { 0.0f, 4.0f, 26.0f }, .tamanho = { 3.0f, 0.5f, 3.0f }, .cor = 0x1D3557FF },
+        // Plataforma frágil (ponte entre o elevador e o gelo: ocupa z de 21.7 a 25.3)
+        {
+            .tipo         = PLATAFORMA_FRÁGIL,
+            .posição      = { -1.0f, 4.0f, 23.5f },
+            .posição_base = { -1.0f, 4.0f, 23.5f },
+            .tamanho      = { 1.8f, 0.4f, 1.8f },
+            .cor          = 0xBC6C25FF
+        },
 
-        // Parede Esquerda (face interior em x = -1.4f; topo em y = 10.0f)
-        { .posição = { -1.8f, 7.25f, 26.5f }, .tamanho = { 0.4f, 2.75f, 2.2f }, .cor = 0x457B9DFF },
+        // Base da secção das duas paredes (gelo mais largo para suportar as paredes afastadas)
+        {
+            .tipo         = PLATAFORMA_GELO,
+            .posição      = { 0.0f, 4.0f, 29.5f },
+            .posição_base = { 0.0f, 4.0f, 29.5f },
+            .tamanho      = { 3.5f, 0.5f, 3.0f },
+            .cor          = 0xA8DADCFF
+        },
 
-        // Parede Direita (face interior em x = +1.4f; topo em y = 10.0f)
-        { .posição = {  1.8f, 7.25f, 26.5f }, .tamanho = { 0.4f, 2.75f, 2.2f }, .cor = 0x457B9DFF },
+        // Parede Esquerda (face interior em x = -2.1f)
+        { .posição = { -2.5f, 7.25f, 30.0f }, .tamanho = { 0.4f, 2.75f, 2.5f }, .cor = 0x457B9DFF },
+
+        // Parede Direita (face interior em x = +2.1f)
+        { .posição = {  2.5f, 7.25f, 30.0f }, .tamanho = { 0.4f, 2.75f, 2.5f }, .cor = 0x457B9DFF },
 
         // Última plataforma (alcançada no topo das duas paredes)
-        { .posição = { 0.0f, 10.0f, 34.0f }, .tamanho = { 3.0f, 0.5f, 3.0f }, .cor = 0x1D3557FF }
+        { .posição = { 0.0f, 10.0f, 37.5f }, .tamanho = { 3.0f, 0.5f, 3.0f }, .cor = 0x1D3557FF },
+
     };
 
     jogo->total_plataformas = sizeof(lista) / sizeof(lista[0]);
@@ -1155,7 +1249,7 @@ void atualizar_jogo(EstadoJogo* jogo, const bool* estado_teclado, float delta_te
     bool estava_na_parede   = jogo->jogador.na_parede;
     float velocidade_y_antes = jogo->jogador.velocidade.y;
 
-    atualizar_plataformas(jogo->plataformas, jogo->total_plataformas, jogo->tempo_decorrido);
+    atualizar_plataformas(jogo->plataformas, jogo->total_plataformas, jogo->tempo_decorrido, delta_tempo);
     atualizar_física(&jogo->jogador, estado_teclado, delta_tempo);
     resolver_colisões_jogador(&jogo->jogador, jogo->plataformas, jogo->total_plataformas);
 
@@ -1206,7 +1300,9 @@ void renderizar_jogo(Tela* tela, const EstadoJogo* jogo) {
     Matriz4 vista_projeção = matriz4_multiplicar(vista, jogo->projeção);
 
     for (size_t i = 0; i < jogo->total_plataformas; i++) {
-        desenhar_caixa(tela, jogo->plataformas[i], vista_projeção, DIREÇÃO_LUZ);
+        if (!jogo->plataformas[i].destruída) {
+            desenhar_caixa(tela, jogo->plataformas[i], vista_projeção, DIREÇÃO_LUZ);
+        }
     }
 
     desenhar_sombra_projetada(tela, jogo->jogador, jogo->plataformas, jogo->total_plataformas, vista_projeção);
