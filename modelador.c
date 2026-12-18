@@ -1769,7 +1769,9 @@ static bool estado_malha_clonar(Estado_Malha *destino, const Malha *origem) {
         size_t bytes_v = origem->contagem_vértices * sizeof(Vértice);
         destino->vértices = malloc(bytes_v);
         if (!destino->vértices) return false;
-        memcpy(destino->vértices, origem->vértices, bytes_v);
+        for (size_t i = 0; i < origem->contagem_vértices; ++i) {
+            destino->vértices[i] = origem->vértices[i];
+        }
         destino->contagem_vértices = origem->contagem_vértices;
     }
 
@@ -1780,7 +1782,9 @@ static bool estado_malha_clonar(Estado_Malha *destino, const Malha *origem) {
             estado_malha_libertar(destino);
             return false;
         }
-        memcpy(destino->triângulos, origem->triângulos, bytes_t);
+        for (size_t i = 0; i < origem->contagem_triângulos; ++i) {
+            destino->triângulos[i] = origem->triângulos[i];
+        }
         destino->contagem_triângulos = origem->contagem_triângulos;
     }
 
@@ -1795,7 +1799,9 @@ static bool estado_malha_aplicar(const Estado_Malha *origem, Malha *destino) {
         size_t bytes_v = origem->contagem_vértices * sizeof(Vértice);
         novos_v = malloc(bytes_v);
         if (!novos_v) return false;
-        memcpy(novos_v, origem->vértices, bytes_v);
+        for (size_t i = 0; i < origem->contagem_vértices; ++i) {
+            novos_v[i] = origem->vértices[i];
+        }
     }
 
     if (origem->contagem_triângulos > 0) {
@@ -1805,7 +1811,9 @@ static bool estado_malha_aplicar(const Estado_Malha *origem, Malha *destino) {
             free(novos_v);
             return false;
         }
-        memcpy(novos_t, origem->triângulos, bytes_t);
+        for (size_t i = 0; i < origem->contagem_triângulos; ++i) {
+            novos_t[i] = origem->triângulos[i];
+        }
     }
 
     free(destino->vértices);
@@ -2495,8 +2503,9 @@ void modelador_renderizar_cena(Modelador *modelador) {
 void câmara_atualizar_órbita(Câmara *câmara, Estado_Rato rato) {
     const float sensibilidade_órbita = 0.007f;
     const float sensibilidade_zoom = 0.5f;
+    const float sensibilidade_pan = 0.0015f;
 
-    /* 1. Rodar em torno do alvo ao arrastar com o botão do meio do rato */
+    /* 1. Rodar em torno do alvo ao arrastar com o botão direito do rato */
     if (rato.botão_direito) {
         câmara->guinada_rad -= (float)rato.delta_x * sensibilidade_órbita;
         câmara->arfagem_rad += (float)rato.delta_y * sensibilidade_órbita;
@@ -2506,13 +2515,31 @@ void câmara_atualizar_órbita(Câmara *câmara, Estado_Rato rato) {
         câmara->arfagem_rad = matemática_limitar(câmara->arfagem_rad, -limite_arfagem, limite_arfagem);
     }
 
-    /* 2. Aproximar ou afastar com a roda do rato */
+    /* 2. Translação lateral (Pan) ao arrastar com o botão do meio do rato */
+    if (rato.botão_meio) {
+        Vetor3 frente = vetor3_subtrair(câmara->alvo, câmara->posição);
+        float comprimento_frente = vetor3_comprimento(frente);
+
+        if (comprimento_frente > ÉPSILON) {
+            frente = vetor3_escalar(frente, 1.0f / comprimento_frente);
+            Vetor3 direita = vetor3_normalizar(vetor3_produto_vetorial(frente, câmara->cima));
+            Vetor3 cima_real = vetor3_produto_vetorial(direita, frente);
+
+            float fator_escala = câmara->distância_órbita * sensibilidade_pan;
+            Vetor3 deslocamento_x = vetor3_escalar(direita, -(float)rato.delta_x * fator_escala);
+            Vetor3 deslocamento_y = vetor3_escalar(cima_real, (float)rato.delta_y * fator_escala);
+
+            câmara->alvo = vetor3_somar(câmara->alvo, vetor3_somar(deslocamento_x, deslocamento_y));
+        }
+    }
+
+    /* 3. Aproximar ou afastar com a roda do rato */
     if (rato.roda != 0.0f) {
         câmara->distância_órbita -= rato.roda * sensibilidade_zoom;
         câmara->distância_órbita = matemática_limitar(câmara->distância_órbita, 0.5f, 100.0f);
     }
 
-    /* 3. Converter coordenadas esféricas (distância, guinada, arfagem) para cartesianas */
+    /* 4. Converter coordenadas esféricas (distância, guinada, arfagem) para cartesianas */
     float cos_arfagem = matemática_cosseno(câmara->arfagem_rad);
     float sin_arfagem = matemática_seno(câmara->arfagem_rad);
     float cos_guinada = matemática_cosseno(câmara->guinada_rad);
@@ -2526,6 +2553,7 @@ void câmara_atualizar_órbita(Câmara *câmara, Estado_Rato rato) {
 
     câmara->posição = vetor3_somar(câmara->alvo, deslocamento);
 }
+
 
 void câmara_inicializar(Câmara *câmara, Vetor3 alvo, float distância_órbita) {
     if (!câmara) {
@@ -3076,6 +3104,7 @@ int main(int argc, char *argv[]) {
  *
  * CONTROLOS DA CÂMARA (Rato):
  *   - Botão Direito (arrastar) : Orbitar em torno do alvo
+ *   - Botão do Meio (arrastar) : Translação lateral (Pan)
  *   - Roda do Rato             : Aproximar / Afastar (Zoom)
  *
  * SELEÇÃO E MANIPULAÇÃO (Rato):
