@@ -258,6 +258,7 @@ void malha_rodar_seleção(Malha *malha, Vetor3 pivô, Eixo_Gizmo eixo, float â
 void malha_extrudir_faces_selecionadas(Malha *malha, float distância);
 bool malha_subdividir(Malha *malha, bool apenas_selecionados);
 void malha_escalar_seleção(Malha *malha, Vetor3 pivô, Eixo_Gizmo eixo, float fator);
+size_t malha_fundir_vértices_próximos(Malha *malha, float distância_máxima, bool apenas_selecionados);
 void malha_criar_plano(Malha *malha, float tamanho);
 void malha_criar_cubo(Malha *malha, float tamanho);
 void malha_criar_cilindro(Malha *malha, float raio, float altura, uint32_t segmentos);
@@ -1291,6 +1292,91 @@ void malha_escalar_seleção(Malha *malha, Vetor3 pivô, Eixo_Gizmo eixo, float 
     if (houve_alteração) {
         malha_recalcular_normais(malha);
     }
+}
+
+size_t malha_fundir_vértices_próximos(Malha *malha, float distância_máxima, bool apenas_selecionados) {
+    if (!malha || malha->contagem_vértices < 2) {
+        return 0;
+    }
+
+    size_t total_v = malha->contagem_vértices;
+    size_t *mapa_índices = malloc(total_v * sizeof(size_t));
+    if (!mapa_índices) {
+        return 0;
+    }
+
+    float dist_quadrada_máx = distância_máxima * distância_máxima;
+    size_t nova_contagem_v = 0;
+    size_t vértices_fundidos = 0;
+
+    /* 1. Identificar vértices duplicados e construir a tabela de remapeamento */
+    for (size_t i = 0; i < total_v; ++i) {
+        Vértice v_atual = malha->vértices[i];
+        bool encontrado = false;
+
+        if (!apenas_selecionados || v_atual.selecionado) {
+            for (size_t j = 0; j < nova_contagem_v; ++j) {
+                Vértice v_destino = malha->vértices[j];
+                if (apenas_selecionados && !v_destino.selecionado) {
+                    continue;
+                }
+
+                Vetor3 dif = vetor3_subtrair(v_atual.posição, v_destino.posição);
+                float dist_quadrada = vetor3_produto_escalar(dif, dif);
+
+                if (dist_quadrada <= dist_quadrada_máx) {
+                    mapa_índices[i] = j;
+                    if (v_atual.selecionado) {
+                        malha->vértices[j].selecionado = true;
+                    }
+                    ++vértices_fundidos;
+                    encontrado = true;
+                    break;
+                }
+            }
+        }
+
+        if (!encontrado) {
+            mapa_índices[i] = nova_contagem_v;
+            malha->vértices[nova_contagem_v] = v_atual;
+            ++nova_contagem_v;
+        }
+    }
+
+    if (vértices_fundidos == 0) {
+        free(mapa_índices);
+        return 0;
+    }
+
+    malha->contagem_vértices = nova_contagem_v;
+
+    /* 2. Atualizar os índices dos triângulos e remover triângulos degenerados */
+    size_t nova_contagem_t = 0;
+    for (size_t i = 0; i < malha->contagem_triângulos; ++i) {
+        Triângulo tri = malha->triângulos[i];
+        uint32_t i0 = (uint32_t)mapa_índices[tri.índices[0]];
+        uint32_t i1 = (uint32_t)mapa_índices[tri.índices[1]];
+        uint32_t i2 = (uint32_t)mapa_índices[tri.índices[2]];
+
+        /* Se dois vértices do triângulo colapsaram no mesmo ponto, o triângulo deixa de ter área */
+        if (i0 == i1 || i1 == i2 || i2 == i0) {
+            continue;
+        }
+
+        tri.índices[0] = i0;
+        tri.índices[1] = i1;
+        tri.índices[2] = i2;
+        malha->triângulos[nova_contagem_t++] = tri;
+    }
+
+    malha->contagem_triângulos = nova_contagem_t;
+    free(mapa_índices);
+
+    /* 3. Reconstruir arestas e normais da malha limpa */
+    malha_reconstruir_arestas(malha);
+    malha_recalcular_normais(malha);
+
+    return vértices_fundidos;
 }
 
 void malha_extrudir_faces_selecionadas(Malha *malha, float distância) {
@@ -3033,6 +3119,42 @@ static void aplicação_processar_teclado(Aplicação *app, SDL_KeyboardEvent te
                 SDL_Log("Malha exportada com sucesso para modelo_exportado.obj");
             }
             break;
+        case SDLK_M: {
+            bool tem_seleção = false;
+
+            if (mod->modo == MODO_VÉRTICE) {
+                for (size_t i = 0; i < mod->malha_ativa.contagem_vértices; ++i) {
+                    if (mod->malha_ativa.vértices[i].selecionado) {
+                        tem_seleção = true;
+                        break;
+                    }
+                }
+            } else if (mod->modo == MODO_ARESTA) {
+                for (size_t i = 0; i < mod->malha_ativa.contagem_arestas; ++i) {
+                    if (mod->malha_ativa.arestas[i].selecionada) {
+                        mod->malha_ativa.vértices[mod->malha_ativa.arestas[i].v0].selecionado = true;
+                        mod->malha_ativa.vértices[mod->malha_ativa.arestas[i].v1].selecionado = true;
+                        tem_seleção = true;
+                    }
+                }
+            } else if (mod->modo == MODO_FACE) {
+                for (size_t i = 0; i < mod->malha_ativa.contagem_triângulos; ++i) {
+                    if (mod->malha_ativa.triângulos[i].selecionado) {
+                        for (size_t k = 0; k < 3; ++k) {
+                            uint32_t idx = mod->malha_ativa.triângulos[i].índices[k];
+                            mod->malha_ativa.vértices[idx].selecionado = true;
+                        }
+                        tem_seleção = true;
+                    }
+                }
+            }
+
+            /* Com seleção ativa, funde num raio de 0.15f; sem seleção, limpa apenas vértices sobrepostos */
+            float raio = tem_seleção ? 0.15f : 0.001f;
+            histórico_registar(&app->histórico, &mod->malha_ativa);
+            malha_fundir_vértices_próximos(&mod->malha_ativa, raio, tem_seleção);
+            break;
+        }
         case SDLK_G:
             mod->ferramenta = FERRAMENTA_MOVER;
             break;
@@ -3232,6 +3354,7 @@ int main(int argc, char *argv[]) {
  * OPERAÇÕES DE MODELAÇÃO E FICHEIROS:
  *   - [E]           : Extrudir faces selecionadas (no Modo Face)
  *   - [D]           : Subdividir faces selecionadas (ou toda a malha se nada estiver selecionado)
+ *   - [M]           : Fundir vértices próximos (selecionados ou duplicados)
  *   - [A]           : Limpar seleção atual
  *   - [S]           : Exportar malha atual para "modelo_exportado.obj"
  *   - [O]           : Importar malha a partir de "modelo_exportado.obj"
