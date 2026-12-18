@@ -97,6 +97,9 @@ bool is_cactus(const Graph *g);
 bool is_split_graph(const Graph *g);
 bool is_cograph(const Graph *g);
 bool is_comparability_graph(const Graph *g);
+bool is_threshold_graph(const Graph *g);
+bool is_strongly_regular(const Graph *g);
+bool is_claw_free(const Graph *g);
 bool isKRegular(const Graph *g, unsigned k);
 bool is_k_connected(const Graph *g, unsigned k);
 bool is_proper_coloring(const Graph *g, const unsigned *coloring);
@@ -338,6 +341,8 @@ unsigned calculate_cycle_rank(const Graph *g);
 unsigned count_simple_cycles(const Graph *g);
 unsigned calculate_boxicity(const Graph *g);
 unsigned calculate_domatic_number(const Graph *g);
+unsigned calculate_odd_girth(const Graph *g);
+unsigned calculate_arboricity(const Graph *g);
 unsigned countSelfLoopsAtVertex(const Graph *g, unsigned v);
 unsigned get_out_degree(const Graph *g, unsigned v);
 unsigned getInDegree(const Graph *g, unsigned v);
@@ -483,6 +488,8 @@ double *find_minimum_fractional_vertex_cover_by_backtracking(const Graph *g);
 double *find_minimum_fractional_vertex_cover_by_bipartite_matching(const Graph *g);
 double *calculate_chromatic_polynomial(const Graph *g);
 double *calculate_characteristic_polynomial(const Graph *g);
+double *calculate_independence_polynomial(const Graph *g);
+double *calculate_clique_polynomial(const Graph *g);
 double *calculateBellmanFord(const Graph *g, unsigned v);
 double *calculate_weighted_distances(const Graph *g, unsigned v);
 
@@ -1610,6 +1617,79 @@ bool is_comparability_graph(const Graph *g) {
           if (dir[v][w] == 1 && dir[u][w] != 1)
             return false;
 
+  return true;
+}
+
+bool is_threshold_graph(const Graph *g) {
+  if (!is_valid(g) || !isUndirected(g)) return false;
+  if (has_self_loops(g) || has_parallel_edges(g)) return false;
+  unsigned n = g->size;
+  if (n <= 1) return true;
+
+  bool removed[n] = {};
+  unsigned remaining = n;
+
+  while (remaining > 1) {
+    bool found = false;
+    for (unsigned v = 0; v < n; v++) {
+      if (removed[v]) continue;
+      unsigned deg = 0;
+      for (unsigned u = 0; u < n; u++)
+        if (u != v && !removed[u] && has_directed_edge(g, v, u))
+          deg++;
+      if (deg == 0 || deg == remaining - 1) {
+        removed[v] = true;
+        remaining--;
+        found = true;
+        break;
+      }
+    }
+    if (!found) return false;
+  }
+  return true;
+}
+
+bool is_strongly_regular(const Graph *g) {
+  if (!is_valid(g) || !isUndirected(g)) return false;
+  if (has_self_loops(g) || has_parallel_edges(g)) return false;
+  unsigned n = g->size;
+  if (n < 3) return false;
+
+  unsigned k = get_out_degree(g, 0);
+  if (k == 0 || k >= n - 1 || !isKRegular(g, k)) return false;
+
+  unsigned lambda = UINT_MAX;
+  unsigned mu = UINT_MAX;
+
+  for (unsigned u = 0; u < n; u++)
+    for (unsigned v = u + 1; v < n; v++) {
+      unsigned common = count_common_neighbors(g, u, v);
+      if (has_directed_edge(g, u, v)) {
+        if (lambda == UINT_MAX) lambda = common;
+        else if (lambda != common) return false;
+      } else {
+        if (mu == UINT_MAX) mu = common;
+        else if (mu != common) return false;
+      }
+    }
+  return true;
+}
+
+bool is_claw_free(const Graph *g) {
+  if (!is_valid(g) || !isUndirected(g)) return false;
+  unsigned n = g->size;
+  for (unsigned center = 0; center < n; center++)
+    for (unsigned a = 0; a < n; a++) {
+      if (a == center || !has_directed_edge(g, center, a)) continue;
+      for (unsigned b = a + 1; b < n; b++) {
+        if (b == center || !has_directed_edge(g, center, b) || has_directed_edge(g, a, b)) continue;
+        for (unsigned c = b + 1; c < n; c++) {
+          if (c == center || !has_directed_edge(g, center, c)) continue;
+          if (!has_directed_edge(g, a, c) && !has_directed_edge(g, b, c))
+            return false;
+        }
+      }
+    }
   return true;
 }
 
@@ -5153,7 +5233,7 @@ unsigned count_simple_cycles(const Graph *g) {
   return isUndirected(g) ? count / 2 : count;
 }
 
-[[nodiscard]] unsigned calculate_boxicity(const Graph *g) {
+unsigned calculate_boxicity(const Graph *g) {
   if (!is_valid(g) || !isUndirected(g)) return 0;
   if (has_self_loops(g) || has_parallel_edges(g)) return 0;
   unsigned n = g->size;
@@ -5257,7 +5337,7 @@ unsigned count_simple_cycles(const Graph *g) {
   return max_k;
 }
 
-[[nodiscard]] unsigned calculate_domatic_number(const Graph *g) {
+unsigned calculate_domatic_number(const Graph *g) {
   if (!is_valid(g) || !isUndirected(g) || g->size == 0) return 0;
   unsigned n = g->size;
 
@@ -5331,6 +5411,65 @@ unsigned count_simple_cycles(const Graph *g) {
   }
 
   return 1;
+}
+
+unsigned calculate_odd_girth(const Graph *g) {
+  if (!is_valid(g) || !isUndirected(g) || g->size == 0) return UINT_MAX;
+  unsigned n = g->size;
+  unsigned best = UINT_MAX;
+
+  for (unsigned start = 0; start < n; start++) {
+    unsigned dist[2 * n];
+    unsigned queue[2 * n];
+    for (unsigned i = 0; i < 2 * n; i++) dist[i] = UINT_MAX;
+
+    unsigned head = 0, tail = 0;
+    dist[start * 2] = 0;
+    queue[tail++] = start * 2;
+
+    while (head < tail) {
+      unsigned state = queue[head++];
+      unsigned u = state / 2;
+      unsigned parity = state % 2;
+
+      for (Edge *e = g->edges[u]; e; e = e->next) {
+        unsigned v = e->destination;
+        if (v >= n) continue;
+        unsigned next_state = v * 2 + (1 - parity);
+        if (dist[next_state] == UINT_MAX) {
+          dist[next_state] = dist[state] + 1;
+          queue[tail++] = next_state;
+        }
+      }
+    }
+    if (dist[start * 2 + 1] < best)
+      best = dist[start * 2 + 1];
+  }
+  return best;
+}
+
+unsigned calculate_arboricity(const Graph *g) {
+  if (!is_valid(g) || !isUndirected(g) || g->size < 2) return 0;
+  unsigned n = g->size;
+  unsigned max_arboricity = 0;
+
+  bool subset[n] = {};
+  while (next_subset(n, subset)) {
+    unsigned v_count = count_subset_elements(n, subset);
+    if (v_count < 2) continue;
+
+    unsigned e_count = 0;
+    for (unsigned u = 0; u < n; u++)
+      if (subset[u])
+        for (Edge *e = g->edges[u]; e; e = e->next)
+          if (e->destination < n && u <= e->destination && subset[e->destination])
+            e_count++;
+
+    unsigned needed = (e_count + (v_count - 2)) / (v_count - 1);
+    if (needed > max_arboricity)
+      max_arboricity = needed;
+  }
+  return max_arboricity;
 }
 
 unsigned countSelfLoopsAtVertex(const Graph *g, unsigned v) {
@@ -8313,6 +8452,40 @@ double calculatePathWeight(const Graph *g, const unsigned *path, unsigned length
 
     coeffs[n - k] = -trace / (double)k;
   }
+
+  return coeffs;
+}
+
+[[nodiscard]] double *calculate_independence_polynomial(const Graph *g) {
+  if (!is_valid(g)) return nullptr;
+  unsigned n = g->size;
+  double *coeffs = calloc(n + 1, sizeof(double));
+  if (!coeffs) return nullptr;
+
+  bool subset[n ? n : 1] = {};
+  do {
+    if (isIndependentSet(g, subset)) {
+      unsigned k = count_subset_elements(n, subset);
+      coeffs[k] += 1;
+    }
+  } while (n > 0 && next_subset(n, subset));
+
+  return coeffs;
+}
+
+[[nodiscard]] double *calculate_clique_polynomial(const Graph *g) {
+  if (!is_valid(g)) return nullptr;
+  unsigned n = g->size;
+  double *coeffs = calloc(n + 1, sizeof(double));
+  if (!coeffs) return nullptr;
+
+  bool subset[n ? n : 1] = {};
+  do {
+    if (is_clique(g, subset)) {
+      unsigned k = count_subset_elements(n, subset);
+      coeffs[k] += 1;
+    }
+  } while (n > 0 && next_subset(n, subset));
 
   return coeffs;
 }
