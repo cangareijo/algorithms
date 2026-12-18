@@ -288,6 +288,11 @@ void câmara_inicializar(Câmara *câmara, Vetor3 alvo, float distância_órbita
 void modelador_renderizar_cena(Modelador *modelador);
 void modelador_processar_interação(Modelador *modelador);
 
+static size_t texto_anexar(char *destino, size_t pos, size_t máximo, const char *origem);
+static size_t texto_anexar_inteiro(char *destino, size_t pos, size_t máximo, size_t valor);
+
+static void janela_atualizar_título(const Aplicação *app);
+
 static bool aplicação_inicializar(Aplicação *app, uint32_t largura, uint32_t altura);
 static void aplicação_processar_teclado(Aplicação *app, SDL_KeyboardEvent tecla);
 static void aplicação_processar_eventos(Aplicação *app);
@@ -2811,6 +2816,86 @@ void modelador_processar_interação(Modelador *modelador) {
     }
 }
 
+static size_t texto_anexar(char *destino, size_t pos, size_t máximo, const char *origem) {
+    if (!origem || máximo == 0) return pos;
+    for (size_t i = 0; origem[i] != '\0' && pos + 1 < máximo; ++i) {
+        destino[pos++] = origem[i];
+    }
+    destino[pos] = '\0';
+    return pos;
+}
+
+static size_t texto_anexar_inteiro(char *destino, size_t pos, size_t máximo, size_t valor) {
+    if (máximo == 0) return pos;
+
+    char dígito_inverso[32];
+    size_t contagem = 0;
+
+    if (valor == 0) {
+        dígito_inverso[contagem++] = '0';
+    } else {
+        while (valor > 0 && contagem < sizeof(dígito_inverso)) {
+            dígito_inverso[contagem++] = (char)('0' + (valor % 10));
+            valor /= 10;
+        }
+    }
+
+    while (contagem > 0 && pos + 1 < máximo) {
+        destino[pos++] = dígito_inverso[--contagem];
+    }
+    destino[pos] = '\0';
+    return pos;
+}
+
+static void janela_atualizar_título(const Aplicação *app) {
+    const Modelador *mod = &app->modelador;
+
+    static Modo_Edição último_modo = (Modo_Edição)-1;
+    static Ferramenta última_ferramenta = (Ferramenta)-1;
+    static size_t últimos_vértices = (size_t)-1;
+    static size_t últimos_triângulos = (size_t)-1;
+
+    size_t v = mod->malha_ativa.contagem_vértices;
+    size_t t = mod->malha_ativa.contagem_triângulos;
+
+    if (mod->modo == último_modo &&
+        mod->ferramenta == última_ferramenta &&
+        v == últimos_vértices &&
+        t == últimos_triângulos) {
+        return;
+    }
+
+    último_modo = mod->modo;
+    última_ferramenta = mod->ferramenta;
+    últimos_vértices = v;
+    últimos_triângulos = t;
+
+    const char *nome_modo = "Desconhecido";
+    if (mod->modo == MODO_FACE) nome_modo = "Face";
+    else if (mod->modo == MODO_VÉRTICE) nome_modo = "Vértice";
+    else if (mod->modo == MODO_ARESTA) nome_modo = "Aresta";
+
+    const char *nome_ferramenta = "Nenhuma";
+    if (mod->ferramenta == FERRAMENTA_MOVER) nome_ferramenta = "Mover";
+    else if (mod->ferramenta == FERRAMENTA_RODAR) nome_ferramenta = "Rodar";
+    else if (mod->ferramenta == FERRAMENTA_ESCALAR) nome_ferramenta = "Escalar";
+
+    char título[160];
+    size_t pos = 0;
+    título[0] = '\0';
+
+    pos = texto_anexar(título, pos, sizeof(título), "Modelador 3D  |  Modo: ");
+    pos = texto_anexar(título, pos, sizeof(título), nome_modo);
+    pos = texto_anexar(título, pos, sizeof(título), "  |  Ferramenta: ");
+    pos = texto_anexar(título, pos, sizeof(título), nome_ferramenta);
+    pos = texto_anexar(título, pos, sizeof(título), "  |  Vértices: ");
+    pos = texto_anexar_inteiro(título, pos, sizeof(título), v);
+    pos = texto_anexar(título, pos, sizeof(título), "  |  Triângulos: ");
+    pos = texto_anexar_inteiro(título, pos, sizeof(título), t);
+
+    SDL_SetWindowTitle(app->janela, título);
+}
+
 static bool aplicação_inicializar(Aplicação *app, uint32_t largura, uint32_t altura) {
     *app = (Aplicação){ 0 };
 
@@ -3064,6 +3149,7 @@ static void aplicação_atualizar_e_renderizar(Aplicação *app) {
     }
     app->eixo_gizmo_anterior = mod->gizmo.eixo_ativo;
 
+    janela_atualizar_título(app);
     modelador_renderizar_cena(mod);
 
     if (app->textura_ecrã && mod->tela.píxeis) {
