@@ -68,11 +68,12 @@ constexpr size_t MÁX_PARTÍCULAS = 32;
 
 typedef struct {
     Vetor3 posição;
-    float guinada;     // Yaw (radianos)
-    float arfagem;     // Pitch (radianos)
-    float campo_visão; // FOV (radianos)
+    float guinada;       // Yaw (radianos)
+    float arfagem;       // Pitch (radianos)
+    float campo_visão;   // FOV (radianos)
     float plano_próximo;
     float plano_distante;
+    float distância;     // Distância orbital ao jogador
 } Câmara;
 
 typedef struct {
@@ -177,7 +178,7 @@ void desenhar_sombra_projetada(
 
 bool verificar_colisão_aabb(Entidade a, Entidade b);
 void resolver_colisões_jogador(Entidade* jogador, Entidade* plataformas, size_t total_plataformas);
-void atualizar_física(Entidade* jogador, const bool* estado_teclado, float delta_tempo);
+void atualizar_física(Entidade* jogador, const bool* estado_teclado, float guinada_câmara, float delta_tempo);
 void atualizar_câmara(Câmara* câmara, Entidade alvo, float delta_tempo);
 void atualizar_plataformas(Entidade* plataformas, size_t total_plataformas, float tempo_decorrido, float delta_tempo);
 static void emitir_partículas(EstadoJogo* jogo, Vetor3 origem, Vetor3 direção_base, size_t quantidade, uint32_t cor);
@@ -906,7 +907,12 @@ static inline float aproximar_valor(float atual, float alvo, float passo_máximo
     return alvo;
 }
 
-static void atualizar_movimento_horizontal(Entidade* jogador, const bool* estado_teclado, float delta_tempo) {
+static void atualizar_movimento_horizontal(
+    Entidade* jogador,
+    const bool* estado_teclado,
+    float guinada_câmara,
+    float delta_tempo
+) {
     constexpr float VELOCIDADE_MÁXIMA = 7.0f;
     constexpr float ACELERAÇÃO_CHÃO   = 55.0f;
     constexpr float ATRITO_CHÃO       = 65.0f;
@@ -920,13 +926,23 @@ static void atualizar_movimento_horizontal(Entidade* jogador, const bool* estado
         return;
     }
 
-    Vetor3 direção = { 0.0f, 0.0f, 0.0f };
-    if (estado_teclado[SDL_SCANCODE_W] || estado_teclado[SDL_SCANCODE_UP])    direção.z += 1.0f;
-    if (estado_teclado[SDL_SCANCODE_S] || estado_teclado[SDL_SCANCODE_DOWN])  direção.z -= 1.0f;
-    if (estado_teclado[SDL_SCANCODE_D] || estado_teclado[SDL_SCANCODE_RIGHT]) direção.x += 1.0f;
-    if (estado_teclado[SDL_SCANCODE_A] || estado_teclado[SDL_SCANCODE_LEFT])  direção.x -= 1.0f;
+    float avançar = 0.0f;
+    float lateral = 0.0f;
+    if (estado_teclado[SDL_SCANCODE_W] || estado_teclado[SDL_SCANCODE_UP])    avançar += 1.0f;
+    if (estado_teclado[SDL_SCANCODE_S] || estado_teclado[SDL_SCANCODE_DOWN])  avançar -= 1.0f;
+    if (estado_teclado[SDL_SCANCODE_D] || estado_teclado[SDL_SCANCODE_RIGHT]) lateral += 1.0f;
+    if (estado_teclado[SDL_SCANCODE_A] || estado_teclado[SDL_SCANCODE_LEFT])  lateral -= 1.0f;
 
-    bool há_comando = (direção.x != 0.0f || direção.z != 0.0f);
+    Vetor3 frente  = { matemática_seno(guinada_câmara), 0.0f, matemática_cosseno(guinada_câmara) };
+    Vetor3 direita = { matemática_cosseno(guinada_câmara), 0.0f, -matemática_seno(guinada_câmara) };
+
+    Vetor3 direção = {
+        frente.x * avançar + direita.x * lateral,
+        0.0f,
+        frente.z * avançar + direita.z * lateral
+    };
+
+    bool há_comando = (avançar != 0.0f || lateral != 0.0f);
     if (há_comando) {
         direção = vetor3_normalizar(direção);
     }
@@ -1001,28 +1017,38 @@ static void aplicar_gravidade_e_integrar(Entidade* jogador, float delta_tempo) {
     jogador->posição.z += jogador->velocidade.z * delta_tempo;
 }
 
-void atualizar_física(Entidade* jogador, const bool* estado_teclado, float delta_tempo) {
-    atualizar_movimento_horizontal(jogador, estado_teclado, delta_tempo);
+void atualizar_física(Entidade* jogador, const bool* estado_teclado, float guinada_câmara, float delta_tempo) {
+    atualizar_movimento_horizontal(jogador, estado_teclado, guinada_câmara, delta_tempo);
     atualizar_salto(jogador, estado_teclado);
     aplicar_gravidade_e_integrar(jogador, delta_tempo);
 }
 
-void atualizar_câmara(Câmara* câmara, Entidade alvo, float delta_tempo) {
-    // Deslocamento da câmara em relação ao jogador (atrás em -Z e acima em +Y)
-    constexpr Vetor3 DESLOCAMENTO = { 0.0f, 3.5f, -8.5f };
-    constexpr float SUAVIZAÇÃO    = 8.0f;
+void atualizar_câmara(Câmara* câmara, Entidade jogador, float delta_tempo) {
+    Vetor3 alvo = {
+        jogador.posição.x,
+        jogador.posição.y + 0.6f,
+        jogador.posição.z
+    };
 
-    // 1. Calcula a posição ideal atrás do jogador
-    Vetor3 posição_ideal = vetor3_somar(alvo.posição, DESLOCAMENTO);
+    // Direção para onde a câmara aponta (Yaw/Pitch em radianos)
+    float cos_arfagem = matemática_cosseno(câmara->arfagem);
+    Vetor3 frente = {
+        matemática_seno(câmara->guinada) * cos_arfagem,
+        matemática_seno(câmara->arfagem),
+        matemática_cosseno(câmara->guinada) * cos_arfagem
+    };
 
-    // 2. Interpolação linear (lerp) limitada para evitar saltos em quebras de FPS
-    float fator = limitar(SUAVIZAÇÃO * delta_tempo, 0.0f, 1.0f);
-    Vetor3 diferença = vetor3_subtrair(posição_ideal, câmara->posição);
-    câmara->posição = vetor3_somar(câmara->posição, vetor3_escalar(diferença, fator));
+    // Posiciona a câmara atrás do alvo ao longo do vetor frente
+    Vetor3 posição_desejada = {
+        alvo.x - frente.x * câmara->distância,
+        alvo.y - frente.y * câmara->distância,
+        alvo.z - frente.z * câmara->distância
+    };
 
-    // 3. Mantém a câmara orientada para a frente (+Z) e ligeiramente inclinada para baixo (~ -0.35 rad)
-    câmara->guinada = 0.0f;
-    câmara->arfagem = -0.35f;
+    float suavização = limitar(14.0f * delta_tempo, 0.0f, 1.0f);
+    câmara->posição.x += (posição_desejada.x - câmara->posição.x) * suavização;
+    câmara->posição.y += (posição_desejada.y - câmara->posição.y) * suavização;
+    câmara->posição.z += (posição_desejada.z - câmara->posição.z) * suavização;
 }
 
 void atualizar_plataformas(Entidade* plataformas, size_t total_plataformas, float tempo_decorrido, float delta_tempo) {
@@ -1257,11 +1283,13 @@ void inicializar_nível(EstadoJogo* jogo, int largura_tela, int altura_tela) {
     }
 
     jogo->câmara = (Câmara){
-        .posição        = { 0.0f, 5.5f, -8.5f },
-        .arfagem        = -0.35f,
-        .campo_visão    = 1.04719755f,
+        .posição        = { 0.0f, 5.0f, -8.0f },
+        .guinada        = 0.0f,
+        .arfagem        = -0.45f,
+        .campo_visão    = PI / 3.0f,
         .plano_próximo  = 0.1f,
-        .plano_distante = 100.0f
+        .plano_distante = 100.0f,
+        .distância      = 8.5f
     };
 
     jogo->projeção = matriz4_projeção_perspetiva(
@@ -1283,7 +1311,7 @@ void atualizar_jogo(EstadoJogo* jogo, const bool* estado_teclado, float delta_te
     float velocidade_y_antes = jogo->jogador.velocidade.y;
 
     atualizar_plataformas(jogo->plataformas, jogo->total_plataformas, jogo->tempo_decorrido, delta_tempo);
-    atualizar_física(&jogo->jogador, estado_teclado, delta_tempo);
+    atualizar_física(&jogo->jogador, estado_teclado, jogo->câmara.guinada, delta_tempo);
     resolver_colisões_jogador(&jogo->jogador, jogo->plataformas, jogo->total_plataformas);
 
     // Só emite nuvens se aterrou vindo de uma queda real (velocidade_y_antes < -3.5f)
@@ -1354,6 +1382,7 @@ int main(void) {
     if (!SDL_Init(SDL_INIT_VIDEO)) return 1;
 
     SDL_Window* janela = SDL_CreateWindow("Plataformas 3D - C23", LARGURA, ALTURA, 0);
+    SDL_SetWindowRelativeMouseMode(janela, true);
     SDL_Renderer* renderizador = janela ? SDL_CreateRenderer(janela, NULL) : NULL;
     SDL_Texture* textura = renderizador ? SDL_CreateTexture(
         renderizador, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_STREAMING, LARGURA, ALTURA
@@ -1391,6 +1420,14 @@ int main(void) {
 
         SDL_Event evento;
         while (SDL_PollEvent(&evento)) {
+            if (evento.type == SDL_EVENT_MOUSE_MOTION) {
+                constexpr float SENSIBILIDADE_RATO = 0.003f;
+                jogo.câmara.guinada += evento.motion.xrel * SENSIBILIDADE_RATO;
+                jogo.câmara.arfagem -= evento.motion.yrel * SENSIBILIDADE_RATO;
+
+                // Permite olhar bastante para baixo (-1.35 rad) e também para cima (+0.65 rad)
+                jogo.câmara.arfagem = limitar(jogo.câmara.arfagem, -1.35f, 0.65f);
+            }
             if (evento.type == SDL_EVENT_QUIT ||
                (evento.type == SDL_EVENT_KEY_DOWN && evento.key.scancode == SDL_SCANCODE_ESCAPE)) {
                 a_correr = false;
