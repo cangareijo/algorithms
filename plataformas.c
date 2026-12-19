@@ -54,6 +54,10 @@ typedef struct {
 
     float temporizador_coyote;
     float temporizador_buffer_salto;
+
+    // Na estrutura Entidade:
+    Vetor3 velocidade_angular; // Velocidade de rotação em rad/s (x, y, z)
+    Vetor3 normal_chão;        // Normal da superfície onde o jogador está apoiado
 } Entidade;
 
 typedef struct {
@@ -100,6 +104,12 @@ typedef struct {
     float tempo_decorrido;
 } EstadoJogo;
 
+typedef struct {
+    bool colidiu;
+    Vetor3 normal_mundo;
+    float penetração;
+} ResultadoColisão;
+
 // ============================================================================
 // 2. MATEMÁTICA SEM BIBLIOTECAS (Aproximações Polinomiais / Séries)
 // ============================================================================
@@ -142,7 +152,6 @@ Vetor3 vetor3_normalizar(Vetor3 v);
 
 Matriz4 matriz4_identidade(void);
 Matriz4 matriz4_multiplicar(Matriz4 a, Matriz4 b);
-Vetor4  matriz4_transformar_vetor4(Vetor4 v, Matriz4 m); // v * M
 
 Matriz4 matriz4_translação(Vetor3 deslocamento);
 Matriz4 matriz4_escala(Vetor3 escala);
@@ -180,7 +189,7 @@ void desenhar_sombra_projetada(
 // ============================================================================
 
 bool verificar_colisão_aabb(Entidade a, Entidade b);
-void resolver_colisões_jogador(Entidade* jogador, Entidade* plataformas, size_t total_plataformas);
+void resolver_colisões_jogador(Entidade* jogador, Entidade* plataformas, size_t total_plataformas, float delta_tempo);
 void atualizar_física(Entidade* jogador, const bool* estado_teclado, float guinada_câmara, float delta_tempo);
 void atualizar_câmara(Câmara* câmara, Entidade alvo, float delta_tempo);
 void atualizar_plataformas(Entidade* plataformas, size_t total_plataformas, float tempo_decorrido, float delta_tempo);
@@ -385,6 +394,30 @@ Matriz4 matriz4_escala(Vetor3 e) {
         { 0.0f, 0.0f, e.z,  0.0f },
         { 0.0f, 0.0f, 0.0f, 1.0f }
     }};
+}
+
+static Matriz4 obter_matriz_rotação(Vetor3 rotação) {
+    Matriz4 rot_x = matriz4_rotação_x(rotação.x);
+    Matriz4 rot_y = matriz4_rotação_y(rotação.y);
+    Matriz4 rot_z = matriz4_rotação_z(rotação.z);
+    return matriz4_multiplicar(matriz4_multiplicar(rot_z, rot_x), rot_y);
+}
+
+static Vetor3 rodar_local_para_mundo(Vetor3 v, Matriz4 rot) {
+    return (Vetor3){
+        v.x * rot.m[0][0] + v.y * rot.m[1][0] + v.z * rot.m[2][0],
+        v.x * rot.m[0][1] + v.y * rot.m[1][1] + v.z * rot.m[2][1],
+        v.x * rot.m[0][2] + v.y * rot.m[1][2] + v.z * rot.m[2][2]
+    };
+}
+
+// A inversa de uma rotação ortogonal é a sua transposta
+static Vetor3 rodar_mundo_para_local(Vetor3 v, Matriz4 rot) {
+    return (Vetor3){
+        v.x * rot.m[0][0] + v.y * rot.m[0][1] + v.z * rot.m[0][2],
+        v.x * rot.m[1][0] + v.y * rot.m[1][1] + v.z * rot.m[1][2],
+        v.x * rot.m[2][0] + v.y * rot.m[2][1] + v.z * rot.m[2][2]
+    };
 }
 
 Matriz4 matriz4_rotação_x(float radianos) {
@@ -714,7 +747,41 @@ void desenhar_caixa(Tela* tela, Entidade caixa, Matriz4 vista_projeção, Vetor3
     }
 }
 
-// Implementação (colocar após desenhar_caixa)
+static bool intersetar_topo_plataforma_rodada(
+    Vetor3 origem_raio,
+    const Entidade* plat,
+    Matriz4 rot,
+    float* out_distância,
+    Vetor3* out_ponto_local
+) {
+    // Converte a origem e a direção (0, -1, 0) para o espaço local da plataforma
+    Vetor3 origem_local  = rodar_mundo_para_local(vetor3_subtrair(origem_raio, plat->posição), rot);
+    Vetor3 direção_local = rodar_mundo_para_local((Vetor3){ 0.0f, -1.0f, 0.0f }, rot);
+
+    // Só projeta se o topo da plataforma estiver virado para cima (direção_local.y < 0)
+    if (direção_local.y >= -0.05f) {
+        return false;
+    }
+
+    // Interseção com o plano superior da caixa local: y = +plat->tamanho.y
+    float t = (plat->tamanho.y - origem_local.y) / direção_local.y;
+    if (t < -0.05f) {
+        return false;
+    }
+
+    Vetor3 impacto = vetor3_somar(origem_local, vetor3_escalar(direção_local, t));
+
+    // Verifica se o impacto está dentro dos limites XZ da plataforma
+    if (valor_absoluto(impacto.x) > plat->tamanho.x ||
+        valor_absoluto(impacto.z) > plat->tamanho.z) {
+        return false;
+    }
+
+    *out_distância   = máximo(0.0f, t);
+    *out_ponto_local = impacto;
+    return true;
+}
+
 void desenhar_sombra_projetada(
     Tela* tela,
     Entidade entidade,
@@ -723,86 +790,78 @@ void desenhar_sombra_projetada(
     Matriz4 vista_projeção
 ) {
     constexpr float ALTURA_MÁXIMA_SOMBRA = 12.0f;
-    constexpr float DESVIO_Y_ZBUFFER     = 0.005f;
+    constexpr float DESVIO_Y_ZBUFFER     = 0.008f;
 
-    float base_entidade = entidade.posição.y - entidade.tamanho.y;
-    float melhor_topo_y = -1e9f;
-    const Entidade* plataforma_alvo = NULL;
+    Vetor3 base_entidade = {
+        entidade.posição.x,
+        entidade.posição.y - entidade.tamanho.y,
+        entidade.posição.z
+    };
 
-    // 1. Procura a plataforma mais alta diretamente abaixo da entidade
+    float menor_distância   = ALTURA_MÁXIMA_SOMBRA;
+    Vetor3 melhor_local     = {0};
+    Matriz4 melhor_rot      = {0};
+    const Entidade* alvo    = NULL;
+
+    // 1. Encontra a superfície mais próxima diretamente abaixo da entidade
     for (size_t i = 0; i < total_plataformas; i++) {
-        const Entidade* plat = &plataformas[i];
-        float topo_plat = plat->posição.y + plat->tamanho.y;
-
-        // Ignora plataformas acima da base da entidade (com pequena margem de tolerância)
-        if (topo_plat > base_entidade + 0.05f) {
+        if (plataformas[i].destruída) {
             continue;
         }
 
-        if (plat->destruída) continue;
+        Matriz4 rot = obter_matriz_rotação(plataformas[i].rotação);
+        float dist = 0.0f;
+        Vetor3 ponto_local = {0};
 
-        // Verifica sobreposição horizontal no plano XZ
-        bool sobrepõe_x = valor_absoluto(entidade.posição.x - plat->posição.x) < (entidade.tamanho.x + plat->tamanho.x);
-        bool sobrepõe_z = valor_absoluto(entidade.posição.z - plat->posição.z) < (entidade.tamanho.z + plat->tamanho.z);
-
-        if (sobrepõe_x && sobrepõe_z && topo_plat > melhor_topo_y) {
-            melhor_topo_y = topo_plat;
-            plataforma_alvo = plat;
+        if (intersetar_topo_plataforma_rodada(base_entidade, &plataformas[i], rot, &dist, &ponto_local)) {
+            if (dist < menor_distância) {
+                menor_distância = dist;
+                melhor_local    = ponto_local;
+                melhor_rot      = rot;
+                alvo            = &plataformas[i];
+            }
         }
     }
 
-    // Se não houver chão abaixo ou estiver demasiado longe, não desenha sombra
-    if (!plataforma_alvo) {
+    if (!alvo) {
         return;
     }
 
-    float distância_vertical = base_entidade - melhor_topo_y;
-    if (distância_vertical > ALTURA_MÁXIMA_SOMBRA) {
-        return;
-    }
-
-    // 2. Reduz o tamanho da sombra conforme a altura do salto (de 95% até 35% do tamanho original)
-    float fator_altura = 1.0f - limitar(distância_vertical / ALTURA_MÁXIMA_SOMBRA, 0.0f, 1.0f);
+    // 2. Calcula a escala da sombra conforme a altura da entidade
+    float fator_altura  = 1.0f - limitar(menor_distância / ALTURA_MÁXIMA_SOMBRA, 0.0f, 1.0f);
     float escala_sombra = 0.35f + 0.60f * fator_altura;
+    float raio_x        = entidade.tamanho.x * escala_sombra;
+    float raio_z        = entidade.tamanho.z * escala_sombra;
 
-    float raio_x = entidade.tamanho.x * escala_sombra;
-    float raio_z = entidade.tamanho.z * escala_sombra;
-
-    // 3. Recorta os limites da sombra para não "transbordar" para fora das bordas da plataforma
-    float plat_min_x = plataforma_alvo->posição.x - plataforma_alvo->tamanho.x;
-    float plat_max_x = plataforma_alvo->posição.x + plataforma_alvo->tamanho.x;
-    float plat_min_z = plataforma_alvo->posição.z - plataforma_alvo->tamanho.z;
-    float plat_max_z = plataforma_alvo->posição.z + plataforma_alvo->tamanho.z;
-
-    float min_x = máximo(entidade.posição.x - raio_x, plat_min_x);
-    float max_x = mínimo(entidade.posição.x + raio_x, plat_max_x);
-    float min_z = máximo(entidade.posição.z - raio_z, plat_min_z);
-    float max_z = mínimo(entidade.posição.z + raio_z, plat_max_z);
+    // 3. Recorta os limites da sombra no espaço local da plataforma
+    float min_x = máximo(melhor_local.x - raio_x, -alvo->tamanho.x);
+    float max_x = mínimo(melhor_local.x + raio_x,  alvo->tamanho.x);
+    float min_z = máximo(melhor_local.z - raio_z, -alvo->tamanho.z);
+    float max_z = mínimo(melhor_local.z + raio_z,  alvo->tamanho.z);
 
     if (min_x >= max_x || min_z >= max_z) {
         return;
     }
 
-    // 4. Transforma os 4 cantos do plano da sombra (ligeiramente acima do topo da plataforma)
-    float y_sombra = melhor_topo_y + DESVIO_Y_ZBUFFER;
-
-    Vetor4 cantos_mundo[4] = {
-        { min_x, y_sombra, min_z, 1.0f }, // 0: Frente-Esquerda
-        { min_x, y_sombra, max_z, 1.0f }, // 1: Trás-Esquerda
-        { max_x, y_sombra, max_z, 1.0f }, // 2: Trás-Direita
-        { max_x, y_sombra, min_z, 1.0f }  // 3: Frente-Direita
+    // 4. Constrói os 4 cantos locais ligeiramente acima da face e transforma para o mundo
+    float y_local = alvo->tamanho.y + DESVIO_Y_ZBUFFER;
+    Vetor3 cantos_locais[4] = {
+        { min_x, y_local, min_z },
+        { min_x, y_local, max_z },
+        { max_x, y_local, max_z },
+        { max_x, y_local, min_z }
     };
 
     Vetor4 v[4];
     for (int i = 0; i < 4; i++) {
-        v[i] = matriz4_transformar_vetor4(cantos_mundo[i], vista_projeção);
+        Vetor3 mundo = vetor3_somar(alvo->posição, rodar_local_para_mundo(cantos_locais[i], melhor_rot));
+        v[i] = matriz4_transformar_vetor4((Vetor4){ mundo.x, mundo.y, mundo.z, 1.0f }, vista_projeção);
     }
 
-    // 5. Escurece a cor da plataforma alvo proporcionalmente à proximidade da sombra
-    float escurecimento = 0.40f + 0.35f * (1.0f - fator_altura); // Entre 40% e 75% do brilho da plataforma
-    uint32_t cor_sombra = aplicar_iluminação_rgba(plataforma_alvo->cor, escurecimento);
+    // 5. Escurece a cor da plataforma e rasteriza os 2 triângulos
+    float escurecimento = 0.40f + 0.35f * (1.0f - fator_altura);
+    uint32_t cor_sombra = aplicar_iluminação_rgba(alvo->cor, escurecimento);
 
-    // 6. Rasteriza os 2 triângulos da sombra (sentido horário visto de cima: +Y)
     rasterizar_triângulo(tela, v[0], v[1], v[2], cor_sombra);
     rasterizar_triângulo(tela, v[0], v[2], v[3], cor_sombra);
 }
@@ -816,89 +875,120 @@ bool verificar_colisão_aabb(Entidade a, Entidade b) {
     return colide_x && colide_y && colide_z;
 }
 
-void resolver_colisões_jogador(Entidade* jogador, Entidade* plataformas, size_t total_plataformas) {
-    bool estava_no_chão = jogador->no_chão;
+static ResultadoColisão testar_colisão_obb_jogador(Entidade jogador, Entidade plat) {
+    ResultadoColisão res = { .colidiu = false };
+    Matriz4 rot = obter_matriz_rotação(plat.rotação);
 
-    jogador->no_chão   = false;
-    jogador->na_parede = false;
-    jogador->no_gelo   = false;
+    // 1. Vetor do centro da plataforma até ao jogador no espaço local da plataforma
+    Vetor3 rel_mundo = vetor3_subtrair(jogador.posição, plat.posição);
+    Vetor3 rel_local = rodar_mundo_para_local(rel_mundo, rot);
+
+    // 2. Raio projetado da AABB do jogador sobre cada eixo local da plataforma
+    float raio_jog_x =
+        valor_absoluto(rot.m[0][0]) * jogador.tamanho.x +
+        valor_absoluto(rot.m[0][1]) * jogador.tamanho.y +
+        valor_absoluto(rot.m[0][2]) * jogador.tamanho.z;
+
+    float raio_jog_y =
+        valor_absoluto(rot.m[1][0]) * jogador.tamanho.x +
+        valor_absoluto(rot.m[1][1]) * jogador.tamanho.y +
+        valor_absoluto(rot.m[1][2]) * jogador.tamanho.z;
+
+    float raio_jog_z =
+        valor_absoluto(rot.m[2][0]) * jogador.tamanho.x +
+        valor_absoluto(rot.m[2][1]) * jogador.tamanho.y +
+        valor_absoluto(rot.m[2][2]) * jogador.tamanho.z;
+
+    float sobrep_x = (plat.tamanho.x + raio_jog_x) - valor_absoluto(rel_local.x);
+    float sobrep_y = (plat.tamanho.y + raio_jog_y) - valor_absoluto(rel_local.y);
+    float sobrep_z = (plat.tamanho.z + raio_jog_z) - valor_absoluto(rel_local.z);
+
+    if (sobrep_x <= 0.0f || sobrep_y <= 0.0f || sobrep_z <= 0.0f) {
+        return res;
+    }
+
+    // 3. Escolhe o eixo de menor penetração no espaço local
+    Vetor3 normal_local = { 0.0f, 0.0f, 0.0f };
+    if (sobrep_x < sobrep_y && sobrep_x < sobrep_z) {
+        res.penetração = sobrep_x;
+        normal_local.x = (rel_local.x >= 0.0f) ? 1.0f : -1.0f;
+    } else if (sobrep_y < sobrep_z) {
+        res.penetração = sobrep_y;
+        normal_local.y = (rel_local.y >= 0.0f) ? 1.0f : -1.0f;
+    } else {
+        res.penetração = sobrep_z;
+        normal_local.z = (rel_local.z >= 0.0f) ? 1.0f : -1.0f;
+    }
+
+    res.colidiu      = true;
+    res.normal_mundo = vetor3_normalizar(rodar_local_para_mundo(normal_local, rot));
+    return res;
+}
+
+static void aplicar_resposta_plataforma(
+    Entidade* jogador,
+    Entidade* plat,
+    ResultadoColisão res,
+    float delta_tempo
+) {
+    // Empurra o jogador para fora da superfície ao longo da normal
+    jogador->posição = vetor3_somar(
+        jogador->posição,
+        vetor3_escalar(res.normal_mundo, res.penetração)
+    );
+
+    // Anula a componente da velocidade que entra na superfície
+    float vel_normal = vetor3_produto_interno(jogador->velocidade, res.normal_mundo);
+    if (vel_normal < 0.0f) {
+        jogador->velocidade = vetor3_subtrair(
+            jogador->velocidade,
+            vetor3_escalar(res.normal_mundo, vel_normal)
+        );
+    }
+
+    // Verifica se a superfície é caminhável (chão plano ou rampa inclinada)
+    if (res.normal_mundo.y > 0.55f) {
+        if (plat->tipo == PLATAFORMA_ELÁSTICA) {
+            jogador->velocidade = vetor3_escalar(res.normal_mundo, 18.5f);
+            jogador->no_chão    = false;
+            jogador->a_saltar   = true;
+            return;
+        }
+
+        jogador->no_chão     = true;
+        jogador->na_parede   = false;
+        jogador->normal_chão = res.normal_mundo;
+
+        if (plat->tipo == PLATAFORMA_FRÁGIL) plat->pisada = true;
+        if (plat->tipo == PLATAFORMA_GELO)   jogador->no_gelo = true;
+
+        // Transporte linear + tangencial (v_rot = omega x r)
+        Vetor3 raio_contacto    = vetor3_subtrair(jogador->posição, plat->posição);
+        Vetor3 vel_tangencial   = vetor3_produto_externo(plat->velocidade_angular, raio_contacto);
+        Vetor3 arrasto_rotação  = vetor3_escalar(vel_tangencial, delta_tempo);
+
+        jogador->posição = vetor3_somar(jogador->posição, plat->velocidade);
+        jogador->posição = vetor3_somar(jogador->posição, arrasto_rotação);
+    } else if (!jogador->no_chão && valor_absoluto(res.normal_mundo.y) < 0.35f) {
+        jogador->na_parede     = true;
+        jogador->normal_parede = vetor3_normalizar((Vetor3){ res.normal_mundo.x, 0.0f, res.normal_mundo.z });
+    }
+}
+
+void resolver_colisões_jogador(Entidade* jogador, Entidade* plataformas, size_t total_plataformas, float delta_tempo) {
+    jogador->no_chão     = false;
+    jogador->na_parede   = false;
+    jogador->no_gelo     = false;
+    jogador->normal_chão = (Vetor3){ 0.0f, 1.0f, 0.0f };
 
     for (size_t i = 0; i < total_plataformas; i++) {
         if (plataformas[i].destruída) {
             continue;
         }
 
-        Entidade plat = plataformas[i];
-
-        // Se o jogador já estava no chão e a plataforma desce, puxa-o ligeiramente para manter o contacto
-        if (estava_no_chão && plat.velocidade.y < 0.0f && jogador->velocidade.y <= 0.0f) {
-            float folga_y = (jogador->posição.y - jogador->tamanho.y) - (plat.posição.y + plat.tamanho.y);
-            bool dentro_xz =
-                valor_absoluto(jogador->posição.x - plat.posição.x) < (jogador->tamanho.x + plat.tamanho.x) &&
-                valor_absoluto(jogador->posição.z - plat.posição.z) < (jogador->tamanho.z + plat.tamanho.z);
-
-            if (dentro_xz && folga_y >= 0.0f && folga_y <= -plat.velocidade.y + 0.02f) {
-                jogador->posição.y = plat.posição.y + plat.tamanho.y + jogador->tamanho.y - 0.001f;
-            }
-        }
-
-        if (!verificar_colisão_aabb(*jogador, plat)) {
-            continue;
-        }
-
-        float dx = jogador->posição.x - plat.posição.x;
-        float dy = jogador->posição.y - plat.posição.y;
-        float dz = jogador->posição.z - plat.posição.z;
-
-        float sobreposição_x = (jogador->tamanho.x + plat.tamanho.x) - valor_absoluto(dx);
-        float sobreposição_y = (jogador->tamanho.y + plat.tamanho.y) - valor_absoluto(dy);
-        float sobreposição_z = (jogador->tamanho.z + plat.tamanho.z) - valor_absoluto(dz);
-
-        if (sobreposição_x < sobreposição_y && sobreposição_x < sobreposição_z) {
-            float sinal = (dx > 0.0f) ? 1.0f : -1.0f;
-            jogador->posição.x += sinal * sobreposição_x;
-            jogador->velocidade.x = 0.0f;
-
-            if (!jogador->no_chão) {
-                jogador->na_parede = true;
-                jogador->normal_parede = (Vetor3){ sinal, 0.0f, 0.0f };
-            }
-        } else if (sobreposição_y < sobreposição_z) {
-            if (dy > 0.0f) {
-                jogador->posição.y += sobreposição_y;
-
-                if (plat.tipo == PLATAFORMA_ELÁSTICA) {
-                    // Impulsiona o jogador automaticamente para cima
-                    jogador->velocidade.y = 18.5f;
-                    jogador->no_chão      = false;
-                    jogador->a_saltar     = true;
-                } else {
-                    if (jogador->velocidade.y < 0.0f) {
-                        jogador->velocidade.y = 0.0f;
-                    }
-                    jogador->no_chão = true;
-
-                    if (plat.tipo == PLATAFORMA_FRÁGIL) {
-                        plataformas[i].pisada = true; // Nota: passa 'Entidade* plataformas' sem 'const'
-                    } else if (plat.tipo == PLATAFORMA_GELO) {
-                        jogador->no_gelo = true;
-                    }
-                }
-
-                jogador->na_parede = false;
-                jogador->posição.x += plat.velocidade.x;
-                jogador->posição.y += plat.velocidade.y;
-                jogador->posição.z += plat.velocidade.z;
-            }
-        } else {
-            float sinal = (dz > 0.0f) ? 1.0f : -1.0f;
-            jogador->posição.z += sinal * sobreposição_z;
-            jogador->velocidade.z = 0.0f;
-
-            if (!jogador->no_chão) {
-                jogador->na_parede = true;
-                jogador->normal_parede = (Vetor3){ 0.0f, 0.0f, sinal };
-            }
+        ResultadoColisão res = testar_colisão_obb_jogador(*jogador, plataformas[i]);
+        if (res.colidiu) {
+            aplicar_resposta_plataforma(jogador, &plataformas[i], res, delta_tempo);
         }
     }
 }
@@ -1116,6 +1206,11 @@ void atualizar_plataformas(Entidade* plataformas, size_t total_plataformas, floa
             }
         }
 
+        // Dentro do ciclo de atualizar_plataformas:
+        plat->rotação.x = matemática_normalizar_ângulo(plat->rotação.x + plat->velocidade_angular.x * delta_tempo);
+        plat->rotação.y = matemática_normalizar_ângulo(plat->rotação.y + plat->velocidade_angular.y * delta_tempo);
+        plat->rotação.z = matemática_normalizar_ângulo(plat->rotação.z + plat->velocidade_angular.z * delta_tempo);
+
         // Ignora plataformas totalmente estáticas
         if (plat->amplitude.x == 0.0f && plat->amplitude.y == 0.0f && plat->amplitude.z == 0.0f) {
             plat->velocidade = (Vetor3){ 0.0f, 0.0f, 0.0f };
@@ -1304,6 +1399,21 @@ void inicializar_nível(EstadoJogo* jogo, int largura_tela, int altura_tela) {
         // Última plataforma (alcançada no topo das duas paredes)
         { .posição = { 0.0f, 10.0f, 37.5f }, .tamanho = { 3.0f, 0.5f, 3.0f }, .cor = 0x1D3557FF },
 
+        // Rampa inclinada (~20 graus no eixo X) à esquerda da plataforma inicial
+        {
+            .posição = { -6.5f, 0.8f, 3.0f },
+            .tamanho = { 2.0f, 0.4f, 4.0f },
+            .rotação = { -0.35f, 0.0f, 0.0f },
+            .cor     = 0x457B9DFF
+        },
+
+        // Plataforma giratória no topo da rampa (roda no eixo Y a 1.2 rad/s)
+        {
+            .posição            = { -6.5f, 2.2f, 10.5f },
+            .tamanho            = { 3.5f, 0.4f, 1.4f },
+            .velocidade_angular = { 0.0f, 1.2f, 0.0f },
+            .cor                = 0xE76F51FF
+        },
     };
 
     jogo->total_plataformas = sizeof(lista) / sizeof(lista[0]);
@@ -1341,7 +1451,7 @@ void atualizar_jogo(EstadoJogo* jogo, const bool* estado_teclado, float delta_te
 
     atualizar_plataformas(jogo->plataformas, jogo->total_plataformas, jogo->tempo_decorrido, delta_tempo);
     atualizar_física(&jogo->jogador, estado_teclado, jogo->câmara.guinada, delta_tempo);
-    resolver_colisões_jogador(&jogo->jogador, jogo->plataformas, jogo->total_plataformas);
+    resolver_colisões_jogador(&jogo->jogador, jogo->plataformas, jogo->total_plataformas, delta_tempo);
 
     // Só emite nuvens se aterrou vindo de uma queda real (velocidade_y_antes < -3.5f)
     if (!estava_no_chão && jogo->jogador.no_chão && velocidade_y_antes < -3.5f) {
