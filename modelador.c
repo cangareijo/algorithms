@@ -830,46 +830,6 @@ static bool malha_adicionar_vértice(Malha *malha, Vértice vértice, uint32_t *
     return true;
 }
 
-static bool malha_adicionar_aresta_única(Malha *malha, uint32_t a, uint32_t b) {
-    if (a == b) {
-        return true;
-    }
-
-    uint32_t menor = a < b ? a : b;
-    uint32_t maior = a < b ? b : a;
-
-    for (size_t i = 0; i < malha->contagem_arestas; ++i) {
-        if (malha->arestas[i].v0 == menor && malha->arestas[i].v1 == maior) {
-            return true;
-        }
-    }
-
-    if (malha->contagem_arestas >= malha->capacidade_arestas) {
-        size_t nova_capacidade = malha->capacidade_arestas == 0 ? 64 : malha->capacidade_arestas * 2;
-        size_t bytes_necessários = 0;
-
-        if (ckd_mul(&bytes_necessários, nova_capacidade, sizeof(Aresta))) {
-            return false;
-        }
-
-        Aresta *novo_bloco = realloc(malha->arestas, bytes_necessários);
-        if (!novo_bloco) {
-            return false;
-        }
-
-        malha->arestas = novo_bloco;
-        malha->capacidade_arestas = nova_capacidade;
-    }
-
-    malha->arestas[malha->contagem_arestas] = (Aresta){
-        .v0 = menor,
-        .v1 = maior,
-        .selecionada = false
-    };
-    malha->contagem_arestas++;
-    return true;
-}
-
 static bool malha_adicionar_triângulo(Malha *malha, Triângulo triângulo) {
     if (malha->contagem_triângulos >= malha->capacidade_triângulos) {
         size_t nova_capacidade = malha->capacidade_triângulos == 0 ? 64 : malha->capacidade_triângulos * 2;
@@ -930,18 +890,106 @@ void malha_recalcular_normais(Malha *malha) {
     }
 }
 
+static uint64_t dispersão_aresta_64(uint32_t menor, uint32_t maior) {
+    uint64_t chave = ((uint64_t)menor << 32) | (uint64_t)maior;
+    chave ^= chave >> 33;
+    chave *= 0xff51afd7ed558ccdULL;
+    chave ^= chave >> 33;
+    chave *= 0xc4ceb9fe1a85ec53ULL;
+    chave ^= chave >> 33;
+    return chave == 0 ? 1 : chave; /* 0 fica reservado para espaço vazio */
+}
+
+static bool malha_inserir_aresta_tabela(
+    Malha *malha,
+    uint64_t *tabela_chaves,
+    size_t máscara_tabela,
+    uint32_t a,
+    uint32_t b
+) {
+    if (a == b) {
+        return true;
+    }
+
+    uint32_t menor = a < b ? a : b;
+    uint32_t maior = a < b ? b : a;
+    uint64_t chave = ((uint64_t)menor << 32) | (uint64_t)maior;
+    if (chave == 0) {
+        chave = UINT64_MAX;
+    }
+
+    size_t índice = (size_t)dispersão_aresta_64(menor, maior) & máscara_tabela;
+
+    while (tabela_chaves[índice] != 0) {
+        if (tabela_chaves[índice] == chave) {
+            return true; /* Aresta já registada */
+        }
+        índice = (índice + 1) & máscara_tabela;
+    }
+
+    if (malha->contagem_arestas >= malha->capacidade_arestas) {
+        size_t nova_capacidade = malha->capacidade_arestas == 0 ? 64 : malha->capacidade_arestas * 2;
+        size_t bytes_necessários = 0;
+
+        if (ckd_mul(&bytes_necessários, nova_capacidade, sizeof(Aresta))) {
+            return false;
+        }
+
+        Aresta *novo_bloco = realloc(malha->arestas, bytes_necessários);
+        if (!novo_bloco) {
+            return false;
+        }
+
+        malha->arestas = novo_bloco;
+        malha->capacidade_arestas = nova_capacidade;
+    }
+
+    tabela_chaves[índice] = chave;
+    malha->arestas[malha->contagem_arestas++] = (Aresta){
+        .v0 = menor,
+        .v1 = maior,
+        .selecionada = false
+    };
+    return true;
+}
+
 void malha_reconstruir_arestas(Malha *malha) {
+    if (!malha) {
+        return;
+    }
+
     malha->contagem_arestas = 0;
+    if (malha->contagem_triângulos == 0) {
+        return;
+    }
+
+    /* Capacidade potência de 2 com fator de carga <= 50% (3 arestas máx. por triângulo) */
+    size_t estimativa = malha->contagem_triângulos * 6;
+    size_t capacidade_tabela = 64;
+    while (capacidade_tabela < estimativa) {
+        if (ckd_mul(&capacidade_tabela, capacidade_tabela, 2)) {
+            return;
+        }
+    }
+
+    uint64_t *tabela_chaves = calloc(capacidade_tabela, sizeof(uint64_t));
+    if (!tabela_chaves) {
+        return;
+    }
+
+    size_t máscara = capacidade_tabela - 1;
 
     for (size_t i = 0; i < malha->contagem_triângulos; ++i) {
         uint32_t i0 = malha->triângulos[i].índices[0];
         uint32_t i1 = malha->triângulos[i].índices[1];
         uint32_t i2 = malha->triângulos[i].índices[2];
 
-        malha_adicionar_aresta_única(malha, i0, i1);
-        malha_adicionar_aresta_única(malha, i1, i2);
-        malha_adicionar_aresta_única(malha, i2, i0);
+        malha_inserir_aresta_tabela(malha, tabela_chaves, máscara, i0, i1);
+        malha_inserir_aresta_tabela(malha, tabela_chaves, máscara, i1, i2);
+        malha_inserir_aresta_tabela(malha, tabela_chaves, máscara, i2, i0);
     }
+
+    free(tabela_chaves);
 }
 
 void malha_criar_plano(Malha *malha, float tamanho) {
@@ -3266,8 +3314,8 @@ static void aplicação_processar_teclado(Aplicação *app, SDL_KeyboardEvent te
 
             /* Com seleção ativa, funde num raio de 0.15f; sem seleção, limpa apenas vértices sobrepostos */
             float raio = tem_seleção ? 0.15f : 0.001f;
-            histórico_registar(&app->histórico, &mod->malha_ativa);
             malha_fundir_vértices_próximos(&mod->malha_ativa, raio, tem_seleção);
+            histórico_registar(&app->histórico, &mod->malha_ativa);
             break;
         }
         case SDLK_G:
