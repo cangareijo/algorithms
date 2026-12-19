@@ -90,12 +90,6 @@ typedef struct {
     int altura;
 } Tela;
 
-typedef struct {
-    float x, y;
-    float z_ndc;
-    float inv_w;
-} VérticeEcrã;
-
 constexpr size_t MÁX_PLATAFORMAS = 12;
 
 typedef struct {
@@ -144,8 +138,6 @@ float limitar(float valor, float mín, float máx);
 
 static inline uint32_t próximo_aleatório_u32(uint32_t* semente);
 static inline float aleatório_simétrico(uint32_t* semente);
-static inline float produto_vetorial_2d(float ax, float ay, float bx, float by, float cx, float cy);
-static inline float aproximar_valor(float atual, float alvo, float passo_máximo);
 
 // ============================================================================
 // 3. ÁLGEBRA LINEAR (Row-Major: vetor_linha * matriz)
@@ -169,11 +161,6 @@ Matriz4 matriz4_rotação_z(float radianos);
 
 Matriz4 matriz4_vista(Câmara câmara);
 Matriz4 matriz4_projeção_perspetiva(float fov_rad, float aspeto, float próximo, float distante);
-Vetor4 matriz4_transformar_vetor4(Vetor4 v, Matriz4 m);
-
-static Matriz4 obter_matriz_rotação(Vetor3 rotação);
-static Vetor3 rodar_local_para_mundo(Vetor3 v, Matriz4 rot);
-static Vetor3 rodar_mundo_para_local(Vetor3 v, Matriz4 rot);
 
 // ============================================================================
 // 4. RENDERIZAÇÃO POR SOFTWARE E RASTERIZAÇÃO
@@ -197,17 +184,6 @@ void desenhar_sombra_projetada(
     Matriz4 vista_projeção
 );
 
-static VérticeEcrã projetar_vértice_ecrã(Vetor4 v, int largura, int altura);
-static inline uint32_t misturar_cores_rgba(uint32_t cor_origem, uint32_t cor_nevoeiro, float fator);
-static inline uint32_t aplicar_iluminação_rgba(uint32_t cor, float intensidade);
-static bool intersetar_topo_plataforma_rodada(
-    Vetor3 origem_raio,
-    const Entidade* plat,
-    Matriz4 rot,
-    float* out_distância,
-    Vetor3* out_ponto_local
-);
-
 // ============================================================================
 // 5. FÍSICA, COLISÕES E LÓGICA DO JOGO
 // ============================================================================
@@ -217,19 +193,12 @@ void resolver_colisões_jogador(Entidade* jogador, Entidade* plataformas, size_t
 void atualizar_física(Entidade* jogador, const bool* estado_teclado, float guinada_câmara, float delta_tempo);
 void atualizar_câmara(Câmara* câmara, Entidade alvo, float delta_tempo);
 void atualizar_plataformas(Entidade* plataformas, size_t total_plataformas, float tempo_decorrido, float delta_tempo);
-void inicializar_nível(EstadoJogo* jogo, int largura_tela, int altura_tela);
-void atualizar_jogo(EstadoJogo* jogo, const bool* estado_teclado, float delta_tempo);
-void renderizar_jogo(Tela* tela, const EstadoJogo* jogo);
-
 static void emitir_partículas(EstadoJogo* jogo, Vetor3 origem, Vetor3 direção_base, size_t quantidade, uint32_t cor);
 static void atualizar_partículas(Partícula* partículas, size_t total, float delta_tempo);
 static void renderizar_partículas(Tela* tela, const Partícula* partículas, size_t total, Matriz4 vista_projeção, Vetor3 direção_luz);
-static ResultadoColisão testar_colisão_obb_jogador(Entidade jogador, Entidade plat);
-static void aplicar_resposta_plataforma(Entidade* jogador, Entidade* plat, ResultadoColisão res, float delta_tempo);
-static void atualizar_movimento_horizontal(Entidade* jogador, const bool* estado_teclado, float guinada_câmara, float delta_tempo);
-static void atualizar_temporizadores_salto(Entidade* jogador, bool acabou_de_premir_salto, float delta_tempo);
-static void atualizar_salto(Entidade* jogador, const bool* estado_teclado, float delta_tempo);
-static void aplicar_gravidade_e_integrar(Entidade* jogador, float delta_tempo);
+void inicializar_nível(EstadoJogo* jogo, int largura_tela, int altura_tela);
+void atualizar_jogo(EstadoJogo* jogo, const bool* estado_teclado, float delta_tempo);
+void renderizar_jogo(Tela* tela, const EstadoJogo* jogo);
 
 // ============================================================================
 // 1. MATEMÁTICA BÁSICA E TRIGONOMETRIA SEM BIBLIOTECAS
@@ -331,10 +300,6 @@ float raiz_quadrada(float valor) {
 float inverso_raiz_quadrada(float valor) {
     if (valor <= 0.0f) return 0.0f;
     return 1.0f / raiz_quadrada(valor);
-}
-
-static inline float produto_vetorial_2d(float ax, float ay, float bx, float by, float cx, float cy) {
-    return (cx - ax) * (by - ay) - (cy - ay) * (bx - ax);
 }
 
 // ============================================================================
@@ -558,16 +523,6 @@ void tela_desenhar_píxel(Tela* tela, int x, int y, float z, uint32_t cor) {
     }
 }
 
-static VérticeEcrã projetar_vértice_ecrã(Vetor4 v, int largura, int altura) {
-    float inv_w = 1.0f / v.w;
-    return (VérticeEcrã){
-        .x     = (v.x * inv_w + 1.0f) * 0.5f * (float)largura,
-        .y     = (1.0f - v.y * inv_w) * 0.5f * (float)altura,
-        .z_ndc = v.z * inv_w,
-        .inv_w = inv_w
-    };
-}
-
 static inline uint32_t misturar_cores_rgba(uint32_t cor_origem, uint32_t cor_nevoeiro, float fator) {
     float t = limitar(fator, 0.0f, 1.0f);
     float inv_t = 1.0f - t;
@@ -588,74 +543,127 @@ static inline uint32_t misturar_cores_rgba(uint32_t cor_origem, uint32_t cor_nev
     return (r << 24) | (g << 16) | (b << 8) | a1;
 }
 
-void rasterizar_triângulo(Tela* tela, Vetor4 v0, Vetor4 v1, Vetor4 v2, uint32_t cor_base) {
+void rasterizar_triângulo(Tela* tela, Vetor4 v0, Vetor4 v1, Vetor4 v2, uint32_t cor) {
+    // 1. Rejeição rápida se algum vértice estiver atrás ou no plano da câmara
     if (v0.w <= 0.001f || v1.w <= 0.001f || v2.w <= 0.001f) {
         return;
     }
 
-    VérticeEcrã p0 = projetar_vértice_ecrã(v0, tela->largura, tela->altura);
-    VérticeEcrã p1 = projetar_vértice_ecrã(v1, tela->largura, tela->altura);
-    VérticeEcrã p2 = projetar_vértice_ecrã(v2, tela->largura, tela->altura);
+    // 2. Divisão perspetiva: Espaço de Recorte -> NDC [-1, 1]
+    float inv_w0 = 1.0f / v0.w;
+    float inv_w1 = 1.0f / v1.w;
+    float inv_w2 = 1.0f / v2.w;
 
-    float área = produto_vetorial_2d(p0.x, p0.y, p1.x, p1.y, p2.x, p2.y);
-    if (área >= -0.0001f) {
+    float ndc0_x = v0.x * inv_w0, ndc0_y = v0.y * inv_w0, z0 = v0.z * inv_w0;
+    float ndc1_x = v1.x * inv_w1, ndc1_y = v1.y * inv_w1, z1 = v1.z * inv_w1;
+    float ndc2_x = v2.x * inv_w2, ndc2_y = v2.y * inv_w2, z2 = v2.z * inv_w2;
+
+    // 3. Transformação Viewport: NDC -> Coordenadas de Ecrã
+    float meia_largura = (float)tela->largura * 0.5f;
+    float meia_altura  = (float)tela->altura * 0.5f;
+
+    float x0 = (ndc0_x + 1.0f) * meia_largura;
+    float y0 = (1.0f - ndc0_y) * meia_altura;
+
+    float x1 = (ndc1_x + 1.0f) * meia_largura;
+    float y1 = (1.0f - ndc1_y) * meia_altura;
+
+    float x2 = (ndc2_x + 1.0f) * meia_largura;
+    float y2 = (1.0f - ndc2_y) * meia_altura;
+
+    // 4. Incrementos das 3 funções de aresta (derivadas parciais em X e Y)
+    // Aresta 0: v1 -> v2 (corresponde ao peso w0)
+    float passo_x_w0 = y1 - y2;
+    float passo_y_w0 = x2 - x1;
+
+    // Aresta 1: v2 -> v0 (corresponde ao peso w1)
+    float passo_x_w1 = y2 - y0;
+    float passo_y_w1 = x0 - x2;
+
+    // Aresta 2: v0 -> v1 (corresponde ao peso w2)
+    float passo_x_w2 = y0 - y1;
+    float passo_y_w2 = x1 - x0;
+
+    // 5. Backface Culling e área total (2x área com sinal)
+    float área_total = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0);
+    if (área_total <= 0.0f) {
         return;
     }
+    float inv_área = 1.0f / área_total;
 
-    int min_x = (int)máximo(0.0f, mínimo(p0.x, mínimo(p1.x, p2.x)));
-    int max_x = (int)mínimo((float)(tela->largura - 1), máximo(p0.x, máximo(p1.x, p2.x)));
-    int min_y = (int)máximo(0.0f, mínimo(p0.y, mínimo(p1.y, p2.y)));
-    int max_y = (int)mínimo((float)(tela->altura - 1), máximo(p0.y, máximo(p1.y, p2.y)));
+    // 6. Caixa delimitadora recortada aos limites da tela
+    int min_x = (int)máximo(0.0f, mínimo(x0, mínimo(x1, x2)));
+    int max_x = (int)mínimo((float)(tela->largura - 1), máximo(x0, máximo(x1, x2)));
+    int min_y = (int)máximo(0.0f, mínimo(y0, mínimo(y1, y2)));
+    int max_y = (int)mínimo((float)(tela->altura - 1), máximo(y0, máximo(y1, y2)));
 
     if (min_x > max_x || min_y > max_y) {
         return;
     }
 
-    constexpr float INÍCIO_NEVOEIRO = 22.0f;
-    constexpr float FIM_NEVOEIRO    = 65.0f;
-    constexpr uint32_t COR_NEVOEIRO = 0x8ECAE6FF;
+    // 7. Gradientes incrementais de profundidade (Z) por píxel
+    float dz10 = z1 - z0;
+    float dz20 = z2 - z0;
+    float dz_dx = (dz10 * passo_x_w1 + dz20 * passo_x_w2) * inv_área;
+    float dz_dy = (dz10 * passo_y_w1 + dz20 * passo_y_w2) * inv_área;
 
-    float inv_área = 1.0f / área;
+    // 8. Avaliação inicial exata no centro do primeiro píxel (min_x + 0.5, min_y + 0.5)
+    float início_px = (float)min_x + 0.5f;
+    float início_py = (float)min_y + 0.5f;
+
+    float linha_w0 = (x2 - x1) * (início_py - y1) - (y2 - y1) * (início_px - x1);
+    float linha_w1 = (x0 - x2) * (início_py - y2) - (y0 - y2) * (início_px - x2);
+    float linha_w2 = (x1 - x0) * (início_py - y0) - (y1 - y0) * (início_px - x0);
+
+    float linha_z = z0 + ((início_px - x0) * dz_dx) + ((início_py - y0) * dz_dy);
+
+    // 9. Varrimento incremental por linhas e colunas
+    size_t deslocamento_linha = (size_t)min_y * (size_t)tela->largura;
 
     for (int y = min_y; y <= max_y; y++) {
-        float py = (float)y + 0.5f;
-        size_t linha = (size_t)y * (size_t)tela->largura;
+        float w0 = linha_w0;
+        float w1 = linha_w1;
+        float w2 = linha_w2;
+        float z  = linha_z;
+
+        uint32_t* píxeis_linha   = tela->píxeis + deslocamento_linha;
+        float* profundidade_linha = tela->profundidade + deslocamento_linha;
 
         for (int x = min_x; x <= max_x; x++) {
-            float px = (float)x + 0.5f;
+            // Verifica se o píxel está dentro das 3 arestas (sem divisões!)
+            if (w0 >= 0.0f && w1 >= 0.0f && w2 >= 0.0f) {
+                if (z >= 0.0f && z <= 1.0f && z < profundidade_linha[x]) {
+                    profundidade_linha[x] = z;
 
-            float w0 = produto_vetorial_2d(p1.x, p1.y, p2.x, p2.y, px, py);
-            float w1 = produto_vetorial_2d(p2.x, p2.y, p0.x, p0.y, px, py);
-            float w2 = produto_vetorial_2d(p0.x, p0.y, p1.x, p1.y, px, py);
+                    // Em rasterizar_triângulo, logo após a verificação v0.w <= 0.001f:
+                    constexpr uint32_t COR_NEVOEIRO      = 0x8ECAE6FF;
+                    constexpr float DISTÂNCIA_INÍCIO     = 22.0f; // Começa a 22 metros da câmara
+                    constexpr float DISTÂNCIA_FIM        = 55.0f; // 100% nevoeiro a 55 metros
 
-            if (w0 > 0.0f || w1 > 0.0f || w2 > 0.0f) {
-                continue;
+                    uint32_t cor_final = cor;
+                    float distância_média = (v0.w + v1.w + v2.w) * (1.0f / 3.0f);
+                    if (distância_média > DISTÂNCIA_INÍCIO) {
+                        float fator_nevoeiro = (distância_média - DISTÂNCIA_INÍCIO) / (DISTÂNCIA_FIM - DISTÂNCIA_INÍCIO);
+                        cor_final = misturar_cores_rgba(cor, COR_NEVOEIRO, fator_nevoeiro);
+                    }
+
+                    píxeis_linha[x] = cor_final;
+                }
             }
 
-            w0 *= inv_área;
-            w1 *= inv_área;
-            w2 *= inv_área;
-
-            // 1. Profundidade Z-Buffer em [0, 1] (já linear no espaço de ecrã)
-            float z_píxel = w0 * p0.z_ndc + w1 * p1.z_ndc + w2 * p2.z_ndc;
-            size_t índice = linha + (size_t)x;
-
-            if (z_píxel >= 0.0f && z_píxel <= 1.0f && z_píxel < tela->profundidade[índice]) {
-                tela->profundidade[índice] = z_píxel;
-
-                // 2. Recupera a distância real w com correção de perspetiva para o nevoeiro
-                float inv_w_píxel = w0 * p0.inv_w + w1 * p1.inv_w + w2 * p2.inv_w;
-                float dist_câmara = (inv_w_píxel > 1e-6f) ? (1.0f / inv_w_píxel) : FIM_NEVOEIRO;
-
-                float fator_nevoeiro = limitar(
-                    (dist_câmara - INÍCIO_NEVOEIRO) / (FIM_NEVOEIRO - INÍCIO_NEVOEIRO),
-                    0.0f,
-                    1.0f
-                );
-
-                tela->píxeis[índice] = misturar_cores_rgba(cor_base, COR_NEVOEIRO, fator_nevoeiro);
-            }
+            // Avança 1 píxel para a direita apenas com somas
+            w0 += passo_x_w0;
+            w1 += passo_x_w1;
+            w2 += passo_x_w2;
+            z  += dz_dx;
         }
+
+        // Avança 1 linha para baixo apenas com somas
+        linha_w0 += passo_y_w0;
+        linha_w1 += passo_y_w1;
+        linha_w2 += passo_y_w2;
+        linha_z  += dz_dy;
+        deslocamento_linha += (size_t)tela->largura;
     }
 }
 
@@ -746,24 +754,26 @@ static bool intersetar_topo_plataforma_rodada(
     float* out_distância,
     Vetor3* out_ponto_local
 ) {
-    constexpr float MARGEM_BORDA = 0.45f;
-
+    // Converte a origem e a direção (0, -1, 0) para o espaço local da plataforma
     Vetor3 origem_local  = rodar_mundo_para_local(vetor3_subtrair(origem_raio, plat->posição), rot);
     Vetor3 direção_local = rodar_mundo_para_local((Vetor3){ 0.0f, -1.0f, 0.0f }, rot);
 
+    // Só projeta se o topo da plataforma estiver virado para cima (direção_local.y < 0)
     if (direção_local.y >= -0.05f) {
         return false;
     }
 
+    // Interseção com o plano superior da caixa local: y = +plat->tamanho.y
     float t = (plat->tamanho.y - origem_local.y) / direção_local.y;
-    if (t < -0.15f) {
+    if (t < -0.05f) {
         return false;
     }
 
     Vetor3 impacto = vetor3_somar(origem_local, vetor3_escalar(direção_local, t));
 
-    if (valor_absoluto(impacto.x) > plat->tamanho.x + MARGEM_BORDA ||
-        valor_absoluto(impacto.z) > plat->tamanho.z + MARGEM_BORDA) {
+    // Verifica se o impacto está dentro dos limites XZ da plataforma
+    if (valor_absoluto(impacto.x) > plat->tamanho.x ||
+        valor_absoluto(impacto.z) > plat->tamanho.z) {
         return false;
     }
 
@@ -849,11 +859,11 @@ void desenhar_sombra_projetada(
     }
 
     // 5. Escurece a cor da plataforma e rasteriza os 2 triângulos
-    float escurecimento = 0.75f - 0.40f * fator_altura;
+    float escurecimento = 0.40f + 0.35f * (1.0f - fator_altura);
     uint32_t cor_sombra = aplicar_iluminação_rgba(alvo->cor, escurecimento);
 
-    rasterizar_triângulo(tela, v[0], v[2], v[1], cor_sombra);
-    rasterizar_triângulo(tela, v[0], v[3], v[2], cor_sombra);
+    rasterizar_triângulo(tela, v[0], v[1], v[2], cor_sombra);
+    rasterizar_triângulo(tela, v[0], v[2], v[3], cor_sombra);
 }
 
 bool verificar_colisão_aabb(Entidade a, Entidade b) {
@@ -866,13 +876,14 @@ bool verificar_colisão_aabb(Entidade a, Entidade b) {
 }
 
 static ResultadoColisão testar_colisão_obb_jogador(Entidade jogador, Entidade plat) {
-    constexpr float MARGEM_CONTACTO = 0.002f;
     ResultadoColisão res = { .colidiu = false };
     Matriz4 rot = obter_matriz_rotação(plat.rotação);
 
+    // 1. Vetor do centro da plataforma até ao jogador no espaço local da plataforma
     Vetor3 rel_mundo = vetor3_subtrair(jogador.posição, plat.posição);
     Vetor3 rel_local = rodar_mundo_para_local(rel_mundo, rot);
 
+    // 2. Raio projetado da AABB do jogador sobre cada eixo local da plataforma
     float raio_jog_x =
         valor_absoluto(rot.m[0][0]) * jogador.tamanho.x +
         valor_absoluto(rot.m[0][1]) * jogador.tamanho.y +
@@ -888,14 +899,15 @@ static ResultadoColisão testar_colisão_obb_jogador(Entidade jogador, Entidade 
         valor_absoluto(rot.m[2][1]) * jogador.tamanho.y +
         valor_absoluto(rot.m[2][2]) * jogador.tamanho.z;
 
-    float sobrep_x = (plat.tamanho.x + raio_jog_x + MARGEM_CONTACTO) - valor_absoluto(rel_local.x);
-    float sobrep_y = (plat.tamanho.y + raio_jog_y + MARGEM_CONTACTO) - valor_absoluto(rel_local.y);
-    float sobrep_z = (plat.tamanho.z + raio_jog_z + MARGEM_CONTACTO) - valor_absoluto(rel_local.z);
+    float sobrep_x = (plat.tamanho.x + raio_jog_x) - valor_absoluto(rel_local.x);
+    float sobrep_y = (plat.tamanho.y + raio_jog_y) - valor_absoluto(rel_local.y);
+    float sobrep_z = (plat.tamanho.z + raio_jog_z) - valor_absoluto(rel_local.z);
 
     if (sobrep_x <= 0.0f || sobrep_y <= 0.0f || sobrep_z <= 0.0f) {
         return res;
     }
 
+    // 3. Escolhe o eixo de menor penetração no espaço local
     Vetor3 normal_local = { 0.0f, 0.0f, 0.0f };
     if (sobrep_x < sobrep_y && sobrep_x < sobrep_z) {
         res.penetração = sobrep_x;
