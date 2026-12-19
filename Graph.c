@@ -15,8 +15,8 @@ void free_unsigned_matrix(unsigned rows, unsigned **matrix);
 void swap_unsigned(unsigned *a, unsigned *b);
 bool next_subset(unsigned n, bool *s);
 bool next_permutation(unsigned n, unsigned *p);
-bool is_valid_permutation(unsigned n, const unsigned *p);
-bool equal_unsigned_arrays(unsigned n, const unsigned *a, const unsigned *b);
+bool is_valid_permutation(unsigned n, const unsigned p[n]);
+bool equal_unsigned_arrays(unsigned n, const unsigned a[n], const unsigned b[n]);
 bool uf_union(unsigned parent[], unsigned i, unsigned j);
 bool **allocateFalseMatrix(unsigned m, unsigned n);
 unsigned count_subset_elements(unsigned n, const bool set[n]);
@@ -54,7 +54,7 @@ bool is_edgeless(const Graph *g);
 bool is_regular(const Graph *g);
 bool isComplete(const Graph *g);
 bool has_self_loops(const Graph *g);
-bool isBalanced(const Graph *g);
+bool is_balanced(const Graph *g);
 bool is_eulerian_directed(const Graph *g);
 bool is_eulerian_undirected(const Graph *g);
 bool is_weakly_connected(const Graph *g);
@@ -140,7 +140,7 @@ bool is_dominated_vertex(const Graph *g, const bool *set, unsigned v);
 bool is_totally_dominated_vertex(const Graph *g, const bool *set, unsigned v);
 bool is_clique_extension(const Graph *g, const bool *set, unsigned v);
 bool is_roman_dominated_vertex(const Graph *g, const char *set, unsigned v);
-bool isTopologicalSort(const Graph *g, const unsigned *ordering);
+bool is_topological_sort(const Graph *g, const unsigned *ordering);
 bool is_maximal_matching(const Graph *g, const unsigned *matching);
 bool is_perfect_matching(const Graph *g, const unsigned *matching);
 bool is_automorphism(const Graph *g, const unsigned *mapping);
@@ -155,10 +155,10 @@ bool is_undirected_eulerian_path(const Graph *g, const unsigned *sequence, unsig
 bool isDirectedCycle(const Graph *g, const unsigned *sequence, unsigned length);
 bool is_simple_directed_cycle(const Graph *g, const unsigned *sequence, unsigned length);
 bool is_simple_undirected_cycle(const Graph *g, const unsigned *sequence, unsigned length);
-bool isHamiltonianCycle(const Graph *g, const unsigned *sequence, unsigned length);
+bool is_hamiltonian_cycle(const Graph *g, const unsigned *sequence, unsigned length);
 bool isDirectedCircuit(const Graph *g, const unsigned *sequence, unsigned length);
 bool isUndirectedCircuit(const Graph *g, const unsigned *sequence, unsigned length);
-bool is_fractional_vertex_cover(const Graph *g, double *cover);
+bool is_fractional_vertex_cover(const Graph *g, const double *cover);
 bool is_spanning_subgraph(const Graph *subgraph, const Graph *g);
 bool is_spanning_directed_tree(const Graph *tree, const Graph *g);
 bool is_spanning_undirected_tree(const Graph *tree, const Graph *g);
@@ -233,7 +233,7 @@ Graph *createTransitiveClosure(const Graph *g);
 Graph *find_feedback_arc_set(const Graph *g);
 Graph *find_greedy_feedback_arc_set(const Graph *g);
 Graph *find_undirected_unweighted_feedback_edge_set(const Graph *g);
-Graph *createCactusGraph(const Graph *g);
+Graph *create_cactus_graph(const Graph *g);
 Graph *createDualGraph(const Graph *g);
 Graph *createBipartiteDoubleCover(const Graph *g);
 Graph *create_strongly_connected_components_quotient(const Graph *g);
@@ -259,6 +259,7 @@ Graph *createLexicographicalProduct(const Graph *g1, const Graph *g2);
 Graph *createStrongProduct(const Graph *g1, const Graph *g2);
 Graph *createRootedProduct(const Graph *g1, const Graph *g2);
 Graph *create_modular_product(const Graph *g1, const Graph *g2);
+Graph *create_corona_product(const Graph *g1, const Graph *g2);
 Graph *create_join(const Graph *g1, const Graph *g2);
 
 void destroy_graph(Graph *g);
@@ -387,6 +388,7 @@ unsigned *find_greedy_edge_coloring(const Graph *g);
 unsigned *find_optimal_edge_coloring(const Graph *g);
 unsigned *get_weakly_connected_components(const Graph *g);
 unsigned *get_strongly_connected_components(const Graph *g);
+unsigned *get_strongly_connected_components_by_tarjan(const Graph *g);
 unsigned *get_topological_sort(const Graph *g);
 unsigned *find_maximum_bipartite_matching(const Graph *g);
 unsigned *find_maximum_unweighted_matching(const Graph *g);
@@ -496,6 +498,7 @@ double *calculate_weighted_distances(const Graph *g, unsigned v);
 double (*calculate_graph_layout(const Graph *g, unsigned iterations))[2];
 
 double **calculate_all_pairs_weighted_distances(const Graph *g);
+double **calculate_all_pairs_weighted_distances_by_floyd_warshall(const Graph *g);
 double **calculate_all_pairs_weighted_distances_by_johnson(const Graph *g);
 double **calculate_jaccard_coefficient_matrix(const Graph *g);
 double **calculate_adamic_adar_index(const Graph *g);
@@ -555,7 +558,7 @@ bool next_permutation(unsigned n, unsigned *p) {
   return true;
 }
 
-bool is_valid_permutation(unsigned n, const unsigned *p) {
+bool is_valid_permutation(unsigned n, const unsigned p[n]) {
   if (n == 0) return true;
   if (!p) return false;
 
@@ -568,7 +571,7 @@ bool is_valid_permutation(unsigned n, const unsigned *p) {
   return true;
 }
 
-bool equal_unsigned_arrays(unsigned n, const unsigned *a, const unsigned *b) {
+bool equal_unsigned_arrays(unsigned n, const unsigned a[n], const unsigned b[n]) {
   if (n == 0) return true;
   if (!a || !b) return false;
   for (unsigned i = 0; i < n; i++)
@@ -923,7 +926,7 @@ bool has_self_loops(const Graph *g) {
   return countSelfLoops(g) > 0;
 }
 
-bool isBalanced(const Graph *g) {
+bool is_balanced(const Graph *g) {
   if (!g) return false;
   if (g->size == 0) return true;
   if (!g->edges) return false;
@@ -1992,15 +1995,19 @@ bool is_roman_dominated_vertex(const Graph *g, const char *set, unsigned v) {
   return false;
 }
 
-bool isTopologicalSort(const Graph *g, const unsigned *sequence) {
-  if (!is_valid(g) || (g->size > 0 && !sequence)) return false;
+bool is_topological_sort(const Graph *g, const unsigned *sequence) {
+  if (!is_valid(g) || !is_valid_permutation(g->size, sequence)) return false;
+  if (g->size == 0) return true;
+
   unsigned position[g->size];
   for (unsigned i = 0; i < g->size; i++)
     position[sequence[i]] = i;
+
   for (unsigned v = 0; v < g->size; v++)
     for (Edge *e = g->edges[v]; e; e = e->next)
       if (position[v] >= position[e->destination])
         return false;
+
   return true;
 }
 
@@ -2177,8 +2184,12 @@ bool is_simple_undirected_cycle(const Graph *g, const unsigned *sequence, unsign
   return true;
 }
 
-bool isHamiltonianCycle(const Graph *g, const unsigned *sequence, unsigned length) {
-  return g && length == g->size && sequence[0] == sequence[length - 1] && isHamiltonianPath(g, sequence, length - 1);
+bool is_hamiltonian_cycle(const Graph *g, const unsigned *sequence, unsigned length) {
+  if (!is_valid(g) || !sequence || g->size == 0) return false;
+  if (length == 0 || length - 1 != g->size) return false;
+  if (sequence[0] != sequence[length - 1]) return false;
+  if (isUndirected(g) && g->size < 3) return false;
+  return isHamiltonianPath(g, sequence, length - 1) && has_directed_edge(g, sequence[length - 2], sequence[length - 1]);
 }
 
 bool isDirectedCircuit(const Graph *g, const unsigned *sequence, unsigned length) {
@@ -2207,16 +2218,22 @@ bool isUndirectedCircuit(const Graph *g, const unsigned *sequence, unsigned leng
   return valid;
 }
 
-bool is_fractional_vertex_cover(const Graph *g, double *cover) {
-  if (!g || g->size == 0 || !g->edges) return true;
+bool is_fractional_vertex_cover(const Graph *g, const double *cover) {
+  if (!is_valid(g)) return false;
+  if (g->size == 0) return true;
+  if (!cover) return false;
+
+  const double eps = 1e-9;
   for (unsigned v = 0; v < g->size; v++) {
-    if (cover[v] < -0.001 || cover[v] > 1.001) return false;
+    if (!(cover[v] >= -eps && cover[v] <= 1.0 + eps))
+      return false;
     for (Edge *e = g->edges[v]; e; e = e->next)
-      if (e->destination < g->size && cover[v] + cover[e->destination] < 0.999)
+      if (!(cover[v] + cover[e->destination] >= 1.0 - eps))
         return false;
   }
   return true;
 }
+
 
 bool is_spanning_subgraph(const Graph *subgraph, const Graph *g) {
   if (!is_valid(subgraph) || !is_valid(g) || subgraph->size != g->size) return false;
@@ -3412,7 +3429,7 @@ static void find_undirected_unweighted_feedback_edge_set_dfs(const Graph *g, uns
   return fes;
 }
 
-static void createCactusGraphDfs(
+static void create_cactus_graph_dfs(
   const Graph *g, unsigned v, unsigned discovery[g->size], unsigned parent[g->size], bool taken[g->size][g->size], unsigned *timer)
 {
   discovery[v] = ++(*timer);
@@ -3431,29 +3448,32 @@ static void createCactusGraphDfs(
       }
     } else if (!discovery[e->destination]) {
       parent[e->destination] = v;
-      createCactusGraphDfs(g, e->destination, discovery, parent, taken, timer);
+      create_cactus_graph_dfs(g, e->destination, discovery, parent, taken, timer);
     }
   }
 }
 
-[[nodiscard]] Graph *createCactusGraph(const Graph *g) {
-  if (!g) return nullptr;
+[[nodiscard]] Graph *create_cactus_graph(const Graph *g) {
+  if (!is_valid(g) || !isUndirected(g) || !is_weakly_connected(g))
+    return nullptr;
+
   Graph *cactus = create_graph(g->size);
-  if (!cactus) return nullptr;
-  if (g->size == 0) return cactus;
-  if (!g->edges) return nullptr;
+  if (g->size == 0 || !cactus) return cactus;
+
   unsigned discovery[g->size] = {}, parent[g->size], timer = 0;
   bool taken[g->size][g->size] = {};
   for (unsigned v = 0; v < g->size; v++) parent[v] = g->size;
-  for (unsigned v = 0; v < g->size; v++)
-    if (!discovery[v])
-      createCactusGraphDfs(g, v, discovery, parent, taken, &timer);
+
+  create_cactus_graph_dfs(g, 0, discovery, parent, taken, &timer);
+
   for (unsigned u = 0; u < g->size; u++) {
-    if (parent[u] != g->size) add_undirected_edge(cactus, u, parent[u]);
+    if (parent[u] != g->size)
+      add_undirected_edge(cactus, u, parent[u]);
     for (Edge *e = g->edges[u]; e; e = e->next)
       if (
         e->destination < g->size && u < e->destination &&
-        parent[u] != e->destination && parent[e->destination] != u && taken[u][e->destination]
+        parent[u] != e->destination && parent[e->destination] != u &&
+        taken[u][e->destination]
       ) {
         add_undirected_edge(cactus, u, e->destination);
         taken[u][e->destination] = false;
@@ -4155,6 +4175,27 @@ static void createCactusGraphDfs(
           if (u != up && v != vp && has_directed_edge(g1, u, up) == has_directed_edge(g2, v, vp))
             add_directed_edge(g, u * g2->size + v, up * g2->size + vp);
   return g;
+}
+
+[[nodiscard]] Graph *create_corona_product(const Graph *g1, const Graph *g2) {
+  if (!is_valid(g1) || !is_valid(g2)) return nullptr;
+  unsigned n1 = g1->size, n2 = g2->size;
+  Graph *corona = create_graph(n1 + n1 * n2);
+  if (!corona) return nullptr;
+
+  for (unsigned u = 0; u < n1; u++)
+    for (Edge *e = g1->edges[u]; e; e = e->next)
+      add_weighted_directed_edge(corona, u, e->destination, e->weight);
+
+  for (unsigned u = 0; u < n1; u++) {
+    unsigned offset = n1 + u * n2;
+    for (unsigned v = 0; v < n2; v++) {
+      add_undirected_edge(corona, u, offset + v);
+      for (Edge *e = g2->edges[v]; e; e = e->next)
+        add_weighted_directed_edge(corona, offset + v, offset + e->destination, e->weight);
+    }
+  }
+  return corona;
 }
 
 [[nodiscard]] Graph *create_join(const Graph *g1, const Graph *g2) {
@@ -6161,13 +6202,61 @@ static bool find_optimal_edge_coloring_recursive(const Graph *g, unsigned *color
   return components;
 }
 
+static void tarjan_dfs(
+  const Graph *g, unsigned u, unsigned *timer, unsigned index[], unsigned lowlink[],
+  bool on_stack[], unsigned stack[], unsigned *stack_top, unsigned comp[], unsigned *comp_count)
+{
+  index[u] = lowlink[u] = (*timer)++;
+  stack[(*stack_top)++] = u;
+  on_stack[u] = true;
+
+  for (Edge *e = g->edges[u]; e; e = e->next) {
+    unsigned v = e->destination;
+    if (v >= g->size) continue;
+    if (index[v] == UINT_MAX) {
+      tarjan_dfs(g, v, timer, index, lowlink, on_stack, stack, stack_top, comp, comp_count);
+      lowlink[u] = unsignedMinimum(lowlink[u], lowlink[v]);
+    } else if (on_stack[v]) {
+      lowlink[u] = unsignedMinimum(lowlink[u], index[v]);
+    }
+  }
+
+  if (lowlink[u] == index[u]) {
+    unsigned cid = (*comp_count)++;
+    while (true) {
+      unsigned w = stack[--(*stack_top)];
+      on_stack[w] = false;
+      comp[w] = cid;
+      if (w == u) break;
+    }
+  }
+}
+
+[[nodiscard]] unsigned *get_strongly_connected_components_by_tarjan(const Graph *g) {
+  if (!is_valid(g)) return nullptr;
+  unsigned n = g->size;
+  unsigned *comp = malloc(n * sizeof(unsigned));
+  if (n == 0 || !comp) return comp;
+
+  unsigned index[n], lowlink[n], stack[n];
+  bool on_stack[n] = {};
+  for (unsigned v = 0; v < n; v++) index[v] = UINT_MAX;
+
+  unsigned timer = 0, stack_top = 0, comp_count = 0;
+  for (unsigned v = 0; v < n; v++)
+    if (index[v] == UINT_MAX)
+      tarjan_dfs(g, v, &timer, index, lowlink, on_stack, stack, &stack_top, comp, &comp_count);
+
+  return comp;
+}
+
 [[nodiscard]] unsigned *get_topological_sort(const Graph *g) {
   if (!g || (g->size > 0 && !g->edges)) return nullptr;
   unsigned *order = malloc(g->size * sizeof(unsigned));
   if (g->size == 0 || !order) return order;
   for (unsigned v = 0; v < g->size; v++) order[v] = v;
   do {
-    if (isTopologicalSort(g, order)) return order;
+    if (is_topological_sort(g, order)) return order;
   } while (next_permutation(g->size, order));
   free(order);
   return nullptr;
@@ -8604,6 +8693,36 @@ double calculatePathWeight(const Graph *g, const unsigned *path, unsigned length
     }
   }
   return distances;
+}
+
+[[nodiscard]] double **calculate_all_pairs_weighted_distances_by_floyd_warshall(const Graph *g) {
+  if (!is_valid(g) || g->size == 0) return nullptr;
+  unsigned n = g->size;
+  double **dist = allocate_zero_matrix(n, n);
+  if (!dist) return nullptr;
+
+  for (unsigned u = 0; u < n; u++)
+    for (unsigned v = 0; v < n; v++)
+      dist[u][v] = (u == v) ? 0.0 : INFINITY;
+
+  for (unsigned u = 0; u < n; u++)
+    for (Edge *e = g->edges[u]; e; e = e->next)
+      if (e->destination < n && e->weight < dist[u][e->destination])
+        dist[u][e->destination] = e->weight;
+
+  for (unsigned w = 0; w < n; w++)
+    for (unsigned u = 0; u < n; u++)
+      for (unsigned v = 0; v < n; v++)
+        if (isfinite(dist[u][w]) && isfinite(dist[w][v]) && dist[u][w] + dist[w][v] < dist[u][v])
+          dist[u][v] = dist[u][w] + dist[w][v];
+
+  for (unsigned v = 0; v < n; v++)
+    if (dist[v][v] < 0) {
+      free_matrix(n, dist);
+      return nullptr;
+    }
+
+  return dist;
 }
 
 [[nodiscard]] double **calculate_all_pairs_weighted_distances_by_johnson(const Graph *g) {
