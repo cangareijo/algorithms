@@ -266,6 +266,7 @@ void malha_criar_cilindro(Malha *malha, float raio, float altura, uint32_t segme
 void malha_criar_esfera_uv(Malha *malha, float raio, uint32_t fatias, uint32_t anéis);
 bool malha_importar_obj(Malha *malha, const char *caminho);
 bool malha_exportar_obj(const Malha *malha, const char *caminho_ficheiro);
+void malha_limpar_seleção(Malha *malha);
 
 void histórico_registar(Histórico_Ações *histórico, const Malha *malha);
 bool histórico_desfazer(Histórico_Ações *histórico, Malha *malha);
@@ -331,7 +332,7 @@ int32_t matemática_teto(float x) {
 
 float matemática_raiz_quadrada(float x) {
     if (x <= 0.0f) return 0.0f;
-    
+
     union {
         float f;
         uint32_t u;
@@ -344,7 +345,7 @@ float matemática_raiz_quadrada(float x) {
     estimativa = 0.5f * (estimativa + x / estimativa);
     estimativa = 0.5f * (estimativa + x / estimativa);
     estimativa = 0.5f * (estimativa + x / estimativa);
-    
+
     return estimativa;
 }
 
@@ -358,7 +359,7 @@ float matemática_normalizar_ângulo(float radianos) {
     double ângulo = (double)radianos;
     int64_t voltas = (int64_t)(ângulo / DOIS_PI);
     ângulo -= (double)voltas * DOIS_PI;
-    
+
     if (ângulo > PI) {
         ângulo -= DOIS_PI;
     } else if (ângulo < -PI) {
@@ -369,7 +370,7 @@ float matemática_normalizar_ângulo(float radianos) {
 
 float matemática_seno(float radianos) {
     float x = matemática_normalizar_ângulo(radianos);
-    
+
     /* Simetria para manter |x| <= PI/2, onde a série converge muito rápido */
     if (x > (float)MEIO_PI) {
         x = (float)PI - x;
@@ -862,7 +863,7 @@ void malha_recalcular_normais(Malha *malha) {
     /* 2. Calcular a normal de cada triângulo e acumulá-la nos seus 3 vértices */
     for (size_t i = 0; i < malha->contagem_triângulos; ++i) {
         Triângulo *tri = &malha->triângulos[i];
-        
+
         uint32_t i0 = tri->índices[0];
         uint32_t i1 = tri->índices[1];
         uint32_t i2 = tri->índices[2];
@@ -2846,7 +2847,11 @@ void câmara_inicializar(Câmara *câmara, Vetor3 alvo, float distância_órbita
     câmara_atualizar_órbita(câmara, (Estado_Rato){ 0 });
 }
 
-static void malha_limpar_seleção(Malha *malha) {
+void malha_limpar_seleção(Malha *malha) {
+    if (!malha) {
+        return;
+    }
+
     for (size_t i = 0; i < malha->contagem_vértices; ++i) {
         malha->vértices[i].selecionado = false;
     }
@@ -2909,6 +2914,77 @@ static bool malha_calcular_centro_seleção(const Malha *malha, Vetor3 *centro_s
     return true;
 }
 
+static void modelador_selecionar_elemento(Modelador *modelador, Raio raio, bool manter_seleção) {
+    Malha *malha = &modelador->malha_ativa;
+
+    if (!manter_seleção) {
+        malha_limpar_seleção(malha);
+    }
+
+    if (modelador->modo == MODO_VÉRTICE) {
+        size_t mais_próximo = SIZE_MAX;
+        float menor_distância = 1e30f;
+        const float raio_seleção_vértice = 0.12f;
+
+        for (size_t i = 0; i < malha->contagem_vértices; ++i) {
+            float dist = 0.0f;
+            if (raio_interseta_esfera(raio, malha->vértices[i].posição, raio_seleção_vértice, &dist)) {
+                if (dist < menor_distância) {
+                    menor_distância = dist;
+                    mais_próximo = i;
+                }
+            }
+        }
+
+        if (mais_próximo != SIZE_MAX) {
+            malha->vértices[mais_próximo].selecionado = manter_seleção ? !malha->vértices[mais_próximo].selecionado : true;
+        }
+    } else if (modelador->modo == MODO_ARESTA) {
+        size_t mais_próxima = SIZE_MAX;
+        float menor_distância = 1e30f;
+        const float raio_seleção_aresta = 0.08f;
+
+        for (size_t i = 0; i < malha->contagem_arestas; ++i) {
+            Vetor3 p0 = malha->vértices[malha->arestas[i].v0].posição;
+            Vetor3 p1 = malha->vértices[malha->arestas[i].v1].posição;
+            float dist = 0.0f;
+
+            if (raio_interseta_segmento(raio, p0, p1, raio_seleção_aresta, &dist)) {
+                if (dist < menor_distância) {
+                    menor_distância = dist;
+                    mais_próxima = i;
+                }
+            }
+        }
+
+        if (mais_próxima != SIZE_MAX) {
+            malha->arestas[mais_próxima].selecionada = manter_seleção ? !malha->arestas[mais_próxima].selecionada : true;
+        }
+    } else if (modelador->modo == MODO_FACE) {
+        size_t mais_próximo = SIZE_MAX;
+        float menor_distância = 1e30f;
+
+        for (size_t i = 0; i < malha->contagem_triângulos; ++i) {
+            Triângulo *tri = &malha->triângulos[i];
+            Vetor3 v0 = malha->vértices[tri->índices[0]].posição;
+            Vetor3 v1 = malha->vértices[tri->índices[1]].posição;
+            Vetor3 v2 = malha->vértices[tri->índices[2]].posição;
+
+            float dist = 0.0f;
+            if (raio_interseta_triângulo(raio, v0, v1, v2, &dist)) {
+                if (dist < menor_distância) {
+                    menor_distância = dist;
+                    mais_próximo = i;
+                }
+            }
+        }
+
+        if (mais_próximo != SIZE_MAX) {
+            malha->triângulos[mais_próximo].selecionado = manter_seleção ? !malha->triângulos[mais_próximo].selecionado : true;
+        }
+    }
+}
+
 void modelador_processar_interação(Modelador *modelador) {
     static bool botão_esquerdo_anterior = false;
     bool clique_novo = modelador->rato.botão_esquerdo && !botão_esquerdo_anterior;
@@ -2943,6 +3019,7 @@ void modelador_processar_interação(Modelador *modelador) {
         modelador->tela.altura
     );
 
+    /* 3. Processar arrasto ativo de um eixo do Gizmo */
     if (gizmo->visível && gizmo->eixo_ativo != EIXO_NENHUM && modelador->rato.botão_esquerdo) {
         Vetor3 dir = gizmo_direção_eixo(gizmo->eixo_ativo);
         float t_atual = reta_ponto_mais_próximo_do_raio(gizmo->origem, dir, raio, nullptr);
@@ -2950,18 +3027,15 @@ void modelador_processar_interação(Modelador *modelador) {
 
         if (matemática_absoluto(delta_t) > ÉPSILON) {
             if (modelador->ferramenta == FERRAMENTA_RODAR) {
-                /* Arrastar ao longo do eixo roda em torno dele (2.5 radianos por unidade) */
                 float ângulo = delta_t * 2.5f;
                 malha_rodar_seleção(malha, gizmo->origem, gizmo->eixo_ativo, ângulo);
                 gizmo->parâmetro_anterior = t_atual;
             } else if (modelador->ferramenta == FERRAMENTA_ESCALAR) {
-                /* Fator de escala proporcional ao movimento relativo ao comprimento do gizmo */
                 float fator = 1.0f + (delta_t / gizmo->comprimento);
                 fator = matemática_limitar(fator, 0.05f, 5.0f);
                 malha_escalar_seleção(malha, gizmo->origem, gizmo->eixo_ativo, fator);
                 gizmo->parâmetro_anterior = t_atual;
             } else {
-                /* FERRAMENTA_MOVER ou FERRAMENTA_SELECIONAR (padrão) */
                 Vetor3 deslocamento = vetor3_escalar(dir, delta_t);
                 malha_mover_seleção(malha, deslocamento);
                 gizmo->origem = vetor3_somar(gizmo->origem, deslocamento);
@@ -2992,76 +3066,14 @@ void modelador_processar_interação(Modelador *modelador) {
             gizmo->eixo_ativo = gizmo->eixo_sob_rato;
             Vetor3 dir = gizmo_direção_eixo(gizmo->eixo_ativo);
             gizmo->parâmetro_anterior = reta_ponto_mais_próximo_do_raio(gizmo->origem, dir, raio, nullptr);
-            return; /* Capturou o clique no gizmo; não altera a seleção da malha */
+            return;
         }
     }
 
-    /* 5. Seleção normal de vértices ou faces se não clicou no Gizmo */
-    if (!clique_novo) {
-        return;
-    }
-
-    if (modelador->modo == MODO_VÉRTICE) {
-        size_t mais_próximo = SIZE_MAX;
-        float menor_distância = 1e30f;
-        const float raio_seleção_vértice = 0.12f;
-
-        for (size_t i = 0; i < malha->contagem_vértices; ++i) {
-            float dist = 0.0f;
-            if (raio_interseta_esfera(raio, malha->vértices[i].posição, raio_seleção_vértice, &dist)) {
-                if (dist < menor_distância) {
-                    menor_distância = dist;
-                    mais_próximo = i;
-                }
-            }
-        }
-
-        if (mais_próximo != SIZE_MAX) {
-            malha->vértices[mais_próximo].selecionado = !malha->vértices[mais_próximo].selecionado;
-        }
-    } else if (modelador->modo == MODO_ARESTA) {
-        size_t mais_próxima = SIZE_MAX;
-        float menor_distância = 1e30f;
-        const float raio_seleção_aresta = 0.08f;
-
-        for (size_t i = 0; i < malha->contagem_arestas; ++i) {
-            Vetor3 p0 = malha->vértices[malha->arestas[i].v0].posição;
-            Vetor3 p1 = malha->vértices[malha->arestas[i].v1].posição;
-            float dist = 0.0f;
-
-            if (raio_interseta_segmento(raio, p0, p1, raio_seleção_aresta, &dist)) {
-                if (dist < menor_distância) {
-                    menor_distância = dist;
-                    mais_próxima = i;
-                }
-            }
-        }
-
-        if (mais_próxima != SIZE_MAX) {
-            malha->arestas[mais_próxima].selecionada = !malha->arestas[mais_próxima].selecionada;
-        }
-    } else if (modelador->modo == MODO_FACE) {
-        size_t mais_próximo = SIZE_MAX;
-        float menor_distância = 1e30f;
-
-        for (size_t i = 0; i < malha->contagem_triângulos; ++i) {
-            Triângulo *tri = &malha->triângulos[i];
-            Vetor3 v0 = malha->vértices[tri->índices[0]].posição;
-            Vetor3 v1 = malha->vértices[tri->índices[1]].posição;
-            Vetor3 v2 = malha->vértices[tri->índices[2]].posição;
-
-            float dist = 0.0f;
-            if (raio_interseta_triângulo(raio, v0, v1, v2, &dist)) {
-                if (dist < menor_distância) {
-                    menor_distância = dist;
-                    mais_próximo = i;
-                }
-            }
-        }
-
-        if (mais_próximo != SIZE_MAX) {
-            malha->triângulos[mais_próximo].selecionado = !malha->triângulos[mais_próximo].selecionado;
-        }
+    /* 5. Seleção única (clique) ou múltipla (Shift + clique) se não clicou no Gizmo */
+    if (clique_novo) {
+        bool shift_pressionado = (SDL_GetModState() & SDL_KMOD_SHIFT) != 0;
+        modelador_selecionar_elemento(modelador, raio, shift_pressionado);
     }
 }
 
@@ -3502,6 +3514,7 @@ int main(int argc, char *argv[]) {
  * SELEÇÃO E MANIPULAÇÃO (Rato):
  *   - Botão Esquerdo (clicar)   : Selecionar Face, Vértice ou Aresta
  *   - Botão Esquerdo (arrastar) : Manipular o Gizmo 3D nos eixos X, Y ou Z
+ *   - Shift + Botão Esquerdo    : Adicionar ou remover elemento da seleção múltipla
  *
  * MODOS DE EDIÇÃO (Teclado):
  *   - [1] : Modo Face
