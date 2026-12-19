@@ -51,6 +51,9 @@ typedef struct {
     bool pisada;               // Ativada quando o jogador aterra numa plataforma frágil
     bool destruída;            // Desativa colisão e renderização temporariamente
     float temporizador_estado; // Controla a queda e a regeneração da plataforma frágil
+
+    float temporizador_coyote;
+    float temporizador_buffer_salto;
 } Entidade;
 
 typedef struct {
@@ -966,7 +969,28 @@ static void atualizar_movimento_horizontal(
     jogador->velocidade.z = aproximar_valor(jogador->velocidade.z, velocidade_alvo_z, passo);
 }
 
-static void atualizar_salto(Entidade* jogador, const bool* estado_teclado) {
+static void atualizar_temporizadores_salto(
+    Entidade* jogador,
+    bool acabou_de_premir_salto,
+    float delta_tempo
+) {
+    constexpr float DURAÇÃO_COYOTE       = 0.12f;
+    constexpr float DURAÇÃO_BUFFER_SALTO = 0.12f;
+
+    if (jogador->no_chão) {
+        jogador->temporizador_coyote = DURAÇÃO_COYOTE;
+    } else if (jogador->temporizador_coyote > 0.0f) {
+        jogador->temporizador_coyote -= delta_tempo;
+    }
+
+    if (acabou_de_premir_salto) {
+        jogador->temporizador_buffer_salto = DURAÇÃO_BUFFER_SALTO;
+    } else if (jogador->temporizador_buffer_salto > 0.0f) {
+        jogador->temporizador_buffer_salto -= delta_tempo;
+    }
+}
+
+static void atualizar_salto(Entidade* jogador, const bool* estado_teclado, float delta_tempo) {
     constexpr float FORÇA_SALTO      = 12.0f;
     constexpr float IMPULSO_PAREDE_H = 8.5f;
     constexpr float IMPULSO_PAREDE_V = 11.5f;
@@ -980,19 +1004,24 @@ static void atualizar_salto(Entidade* jogador, const bool* estado_teclado) {
     bool acabou_de_premir_salto = tecla_salto_premida && !jogador->salto_premido_antes;
     jogador->salto_premido_antes = tecla_salto_premida;
 
-    if (acabou_de_premir_salto) {
-        if (jogador->no_chão) {
-            jogador->velocidade.y = FORÇA_SALTO;
-            jogador->no_chão      = false;
-            jogador->a_saltar     = true;
-        } else if (jogador->na_parede && jogador->tempo_salto_parede <= 0.0f) {
-            jogador->velocidade.x       = jogador->normal_parede.x * IMPULSO_PAREDE_H;
-            jogador->velocidade.y       = IMPULSO_PAREDE_V;
-            jogador->velocidade.z       = jogador->normal_parede.z * IMPULSO_PAREDE_H;
-            jogador->na_parede          = false;
-            jogador->a_saltar           = true;
-            jogador->tempo_salto_parede = 0.18f;
-        }
+    atualizar_temporizadores_salto(jogador, acabou_de_premir_salto, delta_tempo);
+
+    bool pode_saltar_chão = jogador->no_chão || jogador->temporizador_coyote > 0.0f;
+
+    if (jogador->temporizador_buffer_salto > 0.0f && pode_saltar_chão) {
+        jogador->velocidade.y              = FORÇA_SALTO;
+        jogador->no_chão                   = false;
+        jogador->a_saltar                  = true;
+        jogador->temporizador_coyote       = 0.0f;
+        jogador->temporizador_buffer_salto = 0.0f;
+    } else if (acabou_de_premir_salto && jogador->na_parede && jogador->tempo_salto_parede <= 0.0f) {
+        jogador->velocidade.x              = jogador->normal_parede.x * IMPULSO_PAREDE_H;
+        jogador->velocidade.y              = IMPULSO_PAREDE_V;
+        jogador->velocidade.z              = jogador->normal_parede.z * IMPULSO_PAREDE_H;
+        jogador->na_parede                 = false;
+        jogador->a_saltar                  = true;
+        jogador->tempo_salto_parede        = 0.18f;
+        jogador->temporizador_buffer_salto = 0.0f;
     } else if (!tecla_salto_premida && jogador->a_saltar && jogador->velocidade.y > 0.0f) {
         jogador->velocidade.y *= 0.5f;
         jogador->a_saltar = false;
@@ -1019,7 +1048,7 @@ static void aplicar_gravidade_e_integrar(Entidade* jogador, float delta_tempo) {
 
 void atualizar_física(Entidade* jogador, const bool* estado_teclado, float guinada_câmara, float delta_tempo) {
     atualizar_movimento_horizontal(jogador, estado_teclado, guinada_câmara, delta_tempo);
-    atualizar_salto(jogador, estado_teclado);
+    atualizar_salto(jogador, estado_teclado, delta_tempo);
     aplicar_gravidade_e_integrar(jogador, delta_tempo);
 }
 
