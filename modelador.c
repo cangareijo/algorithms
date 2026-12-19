@@ -258,6 +258,7 @@ void malha_rodar_seleção(Malha *malha, Vetor3 pivô, Eixo_Gizmo eixo, float â
 void malha_extrudir_faces_selecionadas(Malha *malha, float distância);
 bool malha_subdividir(Malha *malha, bool apenas_selecionados);
 void malha_escalar_seleção(Malha *malha, Vetor3 pivô, Eixo_Gizmo eixo, float fator);
+bool malha_apagar_seleção(Malha *malha, Modo_Edição modo);
 size_t malha_fundir_vértices_próximos(Malha *malha, float distância_máxima, bool apenas_selecionados);
 void malha_criar_plano(Malha *malha, float tamanho);
 void malha_criar_cubo(Malha *malha, float tamanho);
@@ -1292,6 +1293,120 @@ void malha_escalar_seleção(Malha *malha, Vetor3 pivô, Eixo_Gizmo eixo, float 
     if (houve_alteração) {
         malha_recalcular_normais(malha);
     }
+}
+
+static void marcar_triângulos_para_apagar(const Malha *malha, Modo_Edição modo, bool *triângulos_a_apagar) {
+    for (size_t i = 0; i < malha->contagem_triângulos; ++i) {
+        const Triângulo *tri = &malha->triângulos[i];
+        uint32_t i0 = tri->índices[0];
+        uint32_t i1 = tri->índices[1];
+        uint32_t i2 = tri->índices[2];
+
+        if (modo == MODO_FACE) {
+            if (tri->selecionado) {
+                triângulos_a_apagar[i] = true;
+            }
+        } else if (modo == MODO_VÉRTICE) {
+            if (malha->vértices[i0].selecionado ||
+                malha->vértices[i1].selecionado ||
+                malha->vértices[i2].selecionado) {
+                triângulos_a_apagar[i] = true;
+            }
+        } else if (modo == MODO_ARESTA) {
+            for (size_t a = 0; a < malha->contagem_arestas; ++a) {
+                if (!malha->arestas[a].selecionada) continue;
+                uint32_t v0 = malha->arestas[a].v0;
+                uint32_t v1 = malha->arestas[a].v1;
+
+                bool tem_v0 = (i0 == v0 || i1 == v0 || i2 == v0);
+                bool tem_v1 = (i0 == v1 || i1 == v1 || i2 == v1);
+                if (tem_v0 && tem_v1) {
+                    triângulos_a_apagar[i] = true;
+                    break;
+                }
+            }
+        }
+    }
+}
+
+bool malha_apagar_seleção(Malha *malha, Modo_Edição modo) {
+    if (!malha || malha->contagem_triângulos == 0) {
+        return false;
+    }
+
+    bool *triângulos_a_apagar = calloc(malha->contagem_triângulos, sizeof(bool));
+    if (!triângulos_a_apagar) {
+        return false;
+    }
+
+    marcar_triângulos_para_apagar(malha, modo, triângulos_a_apagar);
+
+    /* 1. Compactar os triângulos sobreviventes */
+    size_t nova_contagem_t = 0;
+    bool houve_remoção = false;
+
+    for (size_t i = 0; i < malha->contagem_triângulos; ++i) {
+        if (triângulos_a_apagar[i]) {
+            houve_remoção = true;
+            continue;
+        }
+        malha->triângulos[nova_contagem_t++] = malha->triângulos[i];
+    }
+
+    free(triângulos_a_apagar);
+
+    if (!houve_remoção) {
+        return false;
+    }
+
+    malha->contagem_triângulos = nova_contagem_t;
+
+    /* 2. Identificar vértices que ainda pertencem a pelo menos um triângulo */
+    bool *vértices_em_uso = calloc(malha->contagem_vértices, sizeof(bool));
+    uint32_t *mapa_vértices = malloc(malha->contagem_vértices * sizeof(uint32_t));
+    if (!vértices_em_uso || !mapa_vértices) {
+        free(vértices_em_uso);
+        free(mapa_vértices);
+        malha_reconstruir_arestas(malha);
+        malha_recalcular_normais(malha);
+        return true;
+    }
+
+    for (size_t i = 0; i < malha->contagem_triângulos; ++i) {
+        vértices_em_uso[malha->triângulos[i].índices[0]] = true;
+        vértices_em_uso[malha->triângulos[i].índices[1]] = true;
+        vértices_em_uso[malha->triângulos[i].índices[2]] = true;
+    }
+
+    /* 3. Compactar vértices em uso e construir tabela de remapeamento */
+    size_t nova_contagem_v = 0;
+    for (size_t i = 0; i < malha->contagem_vértices; ++i) {
+        if (vértices_em_uso[i]) {
+            mapa_vértices[i] = (uint32_t)nova_contagem_v;
+            malha->vértices[nova_contagem_v] = malha->vértices[i];
+            malha->vértices[nova_contagem_v].selecionado = false;
+            ++nova_contagem_v;
+        }
+    }
+
+    malha->contagem_vértices = nova_contagem_v;
+
+    /* 4. Atualizar índices dos triângulos */
+    for (size_t i = 0; i < malha->contagem_triângulos; ++i) {
+        malha->triângulos[i].índices[0] = mapa_vértices[malha->triângulos[i].índices[0]];
+        malha->triângulos[i].índices[1] = mapa_vértices[malha->triângulos[i].índices[1]];
+        malha->triângulos[i].índices[2] = mapa_vértices[malha->triângulos[i].índices[2]];
+        malha->triângulos[i].selecionado = false;
+    }
+
+    free(vértices_em_uso);
+    free(mapa_vértices);
+
+    /* 5. Reconstruir topologia limpa */
+    malha_reconstruir_arestas(malha);
+    malha_recalcular_normais(malha);
+
+    return true;
 }
 
 size_t malha_fundir_vértices_próximos(Malha *malha, float distância_máxima, bool apenas_selecionados) {
@@ -3164,6 +3279,11 @@ static void aplicação_processar_teclado(Aplicação *app, SDL_KeyboardEvent te
         case SDLK_X:
             mod->ferramenta = FERRAMENTA_ESCALAR;
             break;
+        case SDLK_DELETE:
+            if (malha_apagar_seleção(&mod->malha_ativa, mod->modo)) {
+                histórico_registar(&app->histórico, &mod->malha_ativa);
+            }
+            break;
         case SDLK_LEFT:
             malha_mover_seleção(&mod->malha_ativa, (Vetor3){ -passo_movimento, 0.0f, 0.0f });
             histórico_registar(&app->histórico, &mod->malha_ativa);
@@ -3355,6 +3475,7 @@ int main(int argc, char *argv[]) {
  *   - [E]           : Extrudir faces selecionadas (no Modo Face)
  *   - [D]           : Subdividir faces selecionadas (ou toda a malha se nada estiver selecionado)
  *   - [M]           : Fundir vértices próximos (selecionados ou duplicados)
+ *   - [Delete]      : Apagar elementos selecionados (faces, arestas ou vértices)
  *   - [A]           : Limpar seleção atual
  *   - [S]           : Exportar malha atual para "modelo_exportado.obj"
  *   - [O]           : Importar malha a partir de "modelo_exportado.obj"
