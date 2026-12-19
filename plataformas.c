@@ -9,6 +9,11 @@
 // ============================================================================
 
 typedef struct {
+    float x;
+    float z;
+} PontoPlano2D;
+
+typedef struct {
     float x, y, z;
 } Vetor3;
 
@@ -175,7 +180,22 @@ void rasterizar_triângulo(Tela* tela, Vetor4 v0, Vetor4 v1, Vetor4 v2, uint32_t
 // Desenha um paralelepípedo (cubo/plataforma) composto por 12 triângulos
 void desenhar_caixa(Tela* tela, Entidade caixa, Matriz4 vista_projeção, Vetor3 direção_luz);
 
-// Protótipo (colocar na secção 4)
+static size_t recortar_polígono_contra_aresta(
+    const PontoPlano2D* entrada,
+    size_t total_entrada,
+    PontoPlano2D* saída,
+    int eixo,
+    float limite,
+    bool manter_maior
+);
+
+static size_t recortar_sombra_no_retângulo_local(
+    const PontoPlano2D cantos_iniciais[4],
+    float meia_largura_x,
+    float meia_profundidade_z,
+    PontoPlano2D saída[8]
+);
+
 void desenhar_sombra_projetada(
     Tela* tela,
     Entidade entidade,
@@ -782,6 +802,71 @@ static bool intersetar_topo_plataforma_rodada(
     return true;
 }
 
+// Recorta um polígono convexo 2D contra um semi-plano alinhado ao eixo X (0) ou Z (1)
+static size_t recortar_polígono_contra_aresta(
+    const PontoPlano2D* entrada,
+    size_t total_entrada,
+    PontoPlano2D* saída,
+    int eixo,
+    float limite,
+    bool manter_maior
+) {
+    if (total_entrada == 0) return 0;
+
+    size_t total_saída = 0;
+    PontoPlano2D anterior = entrada[total_entrada - 1];
+    float val_ant = (eixo == 0) ? anterior.x : anterior.z;
+    bool dentro_ant = manter_maior ? (val_ant >= limite) : (val_ant <= limite);
+
+    for (size_t i = 0; i < total_entrada; i++) {
+        PontoPlano2D atual = entrada[i];
+        float val_atu = (eixo == 0) ? atual.x : atual.z;
+        bool dentro_atu = manter_maior ? (val_atu >= limite) : (val_atu <= limite);
+
+        if (dentro_atu != dentro_ant) {
+            float denom = val_atu - val_ant;
+            float t = (valor_absoluto(denom) > 1e-6f) ? ((limite - val_ant) / denom) : 0.0f;
+            saída[total_saída++] = (PontoPlano2D){
+                .x = anterior.x + (atual.x - anterior.x) * t,
+                .z = anterior.z + (atual.z - anterior.z) * t
+            };
+        }
+
+        if (dentro_atu) {
+            saída[total_saída++] = atual;
+        }
+
+        anterior   = atual;
+        val_ant    = val_atu;
+        dentro_ant = dentro_atu;
+    }
+
+    return total_saída;
+}
+
+// Recorta o quadrilátero projetado da sombra aos limites [-meia_largura_x, +meia_largura_x] e [-meia_profundidade_z, +meia_profundidade_z]
+static size_t recortar_sombra_no_retângulo_local(
+    const PontoPlano2D cantos_iniciais[4],
+    float meia_largura_x,
+    float meia_profundidade_z,
+    PontoPlano2D saída[8]
+) {
+    PontoPlano2D buffer_a[8];
+    PontoPlano2D buffer_b[8];
+
+    for (size_t i = 0; i < 4; i++) {
+        buffer_a[i] = cantos_iniciais[i];
+    }
+
+    size_t n = 4;
+    n = recortar_polígono_contra_aresta(buffer_a, n, buffer_b, 0, -meia_largura_x,      true);
+    n = recortar_polígono_contra_aresta(buffer_b, n, buffer_a, 0,  meia_largura_x,      false);
+    n = recortar_polígono_contra_aresta(buffer_a, n, buffer_b, 1, -meia_profundidade_z, true);
+    n = recortar_polígono_contra_aresta(buffer_b, n, saída,    1,  meia_profundidade_z, false);
+
+    return n;
+}
+
 void desenhar_sombra_projetada(
     Tela* tela,
     Entidade entidade,
@@ -799,15 +884,12 @@ void desenhar_sombra_projetada(
     };
 
     float menor_distância   = ALTURA_MÁXIMA_SOMBRA;
-    Vetor3 melhor_local     = {0};
     Matriz4 melhor_rot      = {0};
     const Entidade* alvo    = NULL;
 
-    // 1. Encontra a superfície mais próxima diretamente abaixo da entidade
+    // 1. Encontra a plataforma mais próxima diretamente abaixo do centro da entidade
     for (size_t i = 0; i < total_plataformas; i++) {
-        if (plataformas[i].destruída) {
-            continue;
-        }
+        if (plataformas[i].destruída) continue;
 
         Matriz4 rot = obter_matriz_rotação(plataformas[i].rotação);
         float dist = 0.0f;
@@ -816,54 +898,72 @@ void desenhar_sombra_projetada(
         if (intersetar_topo_plataforma_rodada(base_entidade, &plataformas[i], rot, &dist, &ponto_local)) {
             if (dist < menor_distância) {
                 menor_distância = dist;
-                melhor_local    = ponto_local;
                 melhor_rot      = rot;
                 alvo            = &plataformas[i];
             }
         }
     }
 
-    if (!alvo) {
-        return;
-    }
+    if (!alvo) return;
 
-    // 2. Calcula a escala da sombra conforme a altura da entidade
+    // 2. Calcula os 4 cantos da base da entidade no espaço do mundo (respeitando a sua rotação)
     float fator_altura  = 1.0f - limitar(menor_distância / ALTURA_MÁXIMA_SOMBRA, 0.0f, 1.0f);
     float escala_sombra = 0.35f + 0.60f * fator_altura;
-    float raio_x        = entidade.tamanho.x * escala_sombra;
-    float raio_z        = entidade.tamanho.z * escala_sombra;
 
-    // 3. Recorta os limites da sombra no espaço local da plataforma
-    float min_x = máximo(melhor_local.x - raio_x, -alvo->tamanho.x);
-    float max_x = mínimo(melhor_local.x + raio_x,  alvo->tamanho.x);
-    float min_z = máximo(melhor_local.z - raio_z, -alvo->tamanho.z);
-    float max_z = mínimo(melhor_local.z + raio_z,  alvo->tamanho.z);
+    float rx = entidade.tamanho.x * escala_sombra;
+    float rz = entidade.tamanho.z * escala_sombra;
 
-    if (min_x >= max_x || min_z >= max_z) {
-        return;
-    }
-
-    // 4. Constrói os 4 cantos locais ligeiramente acima da face e transforma para o mundo
-    float y_local = alvo->tamanho.y + DESVIO_Y_ZBUFFER;
-    Vetor3 cantos_locais[4] = {
-        { min_x, y_local, min_z },
-        { min_x, y_local, max_z },
-        { max_x, y_local, max_z },
-        { max_x, y_local, min_z }
+    Vetor3 cantos_base_entidade[4] = {
+        { -rx, -entidade.tamanho.y, -rz },
+        { -rx, -entidade.tamanho.y,  rz },
+        {  rx, -entidade.tamanho.y,  rz },
+        {  rx, -entidade.tamanho.y, -rz }
     };
 
-    Vetor4 v[4];
+    Matriz4 rot_entidade = obter_matriz_rotação(entidade.rotação);
+    Vetor3 dir_local_queda = rodar_mundo_para_local((Vetor3){ 0.0f, -1.0f, 0.0f }, melhor_rot);
+    if (dir_local_queda.y >= -0.05f) return;
+
+    // 3. Projeta cada canto ao longo de (0, -1, 0) sobre o plano superior da rampa/plataforma
+    PontoPlano2D polígono_bruto[4];
     for (int i = 0; i < 4; i++) {
-        Vetor3 mundo = vetor3_somar(alvo->posição, rodar_local_para_mundo(cantos_locais[i], melhor_rot));
-        v[i] = matriz4_transformar_vetor4((Vetor4){ mundo.x, mundo.y, mundo.z, 1.0f }, vista_projeção);
+        Vetor3 canto_mundo = vetor3_somar(
+            entidade.posição,
+            rodar_local_para_mundo(cantos_base_entidade[i], rot_entidade)
+        );
+        Vetor3 canto_local = rodar_mundo_para_local(vetor3_subtrair(canto_mundo, alvo->posição), melhor_rot);
+
+        float t = (alvo->tamanho.y - canto_local.y) / dir_local_queda.y;
+        polígono_bruto[i] = (PontoPlano2D){
+            .x = canto_local.x + dir_local_queda.x * t,
+            .z = canto_local.z + dir_local_queda.z * t
+        };
     }
 
-    // 5. Escurece a cor da plataforma e rasteriza os 2 triângulos
+    // 4. Recorta o polígono projetado às bordas exatas da plataforma (gera até 8 vértices)
+    PontoPlano2D polígono_recortado[8];
+    size_t total_vértices = recortar_sombra_no_retângulo_local(
+        polígono_bruto, alvo->tamanho.x, alvo->tamanho.z, polígono_recortado
+    );
+
+    if (total_vértices < 3) return;
+
+    // 5. Transforma o polígono recortado para espaço de recorte e rasteriza em leque (triangle fan)
+    float y_local = alvo->tamanho.y + DESVIO_Y_ZBUFFER;
+    Vetor4 v_clip[8];
+
+    for (size_t i = 0; i < total_vértices; i++) {
+        Vetor3 p_local = { polígono_recortado[i].x, y_local, polígono_recortado[i].z };
+        Vetor3 p_mundo = vetor3_somar(alvo->posição, rodar_local_para_mundo(p_local, melhor_rot));
+        v_clip[i] = matriz4_transformar_vetor4((Vetor4){ p_mundo.x, p_mundo.y, p_mundo.z, 1.0f }, vista_projeção);
+    }
+
     float escurecimento = 0.40f + 0.35f * (1.0f - fator_altura);
     uint32_t cor_sombra = aplicar_iluminação_rgba(alvo->cor, escurecimento);
 
-    rasterizar_triângulo(tela, v[0], v[1], v[2], cor_sombra);
-    rasterizar_triângulo(tela, v[0], v[2], v[3], cor_sombra);
+    for (size_t i = 1; i + 1 < total_vértices; i++) {
+        rasterizar_triângulo(tela, v_clip[0], v_clip[i], v_clip[i + 1], cor_sombra);
+    }
 }
 
 bool verificar_colisão_aabb(Entidade a, Entidade b) {
