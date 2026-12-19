@@ -48,7 +48,7 @@ typedef struct {
 } Graph;
 
 bool is_valid(const Graph *g);
-bool isEmpty(const Graph *g);
+bool is_empty(const Graph *g);
 bool is_trivial(const Graph *g);
 bool is_edgeless(const Graph *g);
 bool is_regular(const Graph *g);
@@ -163,6 +163,7 @@ bool is_spanning_subgraph(const Graph *subgraph, const Graph *g);
 bool is_spanning_directed_tree(const Graph *tree, const Graph *g);
 bool is_spanning_undirected_tree(const Graph *tree, const Graph *g);
 bool is_isomorphic(const Graph *g1, const Graph *g2);
+bool has_subgraph(const Graph *subgraph, const Graph *g);
 bool has_induced_subgraph(const Graph *subgraph, const Graph *g);
 bool is_isomorphism(const Graph *g1, const Graph *g2, const unsigned *mapping);
 
@@ -449,6 +450,8 @@ double calculate_estrada_index(const Graph *g);
 double calculate_balaban_j_index(const Graph *g);
 double calculate_von_neumann_entropy(const Graph *g);
 double calculate_tsp_tour_weight(const Graph *g);
+double calculate_fractional_chromatic_number(const Graph *g);
+double calculate_fractional_clique_number(const Graph *g);
 double calculateWeightedEccentricity(const Graph *g, unsigned v);
 double getNormalizedInDegree(const Graph *g, unsigned v);
 double getNormalizedOutDegree(const Graph *g, unsigned v);
@@ -889,7 +892,7 @@ bool is_valid(const Graph *g) {
   return true;
 }
 
-bool isEmpty(const Graph *g) {
+bool is_empty(const Graph *g) {
   return g && g->size == 0;
 }
 
@@ -944,43 +947,52 @@ bool is_balanced(const Graph *g) {
 }
 
 bool is_eulerian_directed(const Graph *g) {
-  if (!g) return false;
-  if (g->size == 0) return true;
-  if (!g->edges) return false;
+  if (!is_valid(g) || g->size == 0) return false;
   unsigned start = UINT_MAX;
   for (unsigned u = 0; u < g->size; u++) {
     unsigned out = get_out_degree(g, u);
     if (out != getInDegree(g, u)) return false;
     if (out > 0 && start == UINT_MAX) start = u;
   }
-  if (start == UINT_MAX) return true;
+  if (start == UINT_MAX) return g->size == 1;
   bool *reachable = getVerticesReachableFrom(g, start);
   if (!reachable) return false;
   bool ok = true;
   for (unsigned u = 0; u < g->size; u++)
-    if (get_out_degree(g, u) > 0 && !reachable[u])
+    if (get_out_degree(g, u) > 0 && !reachable[u]) {
       ok = false;
+      break;
+    }
   free(reachable);
   return ok;
 }
 
 bool is_eulerian_undirected(const Graph *g) {
-  if (!g) return false;
-  if (g->size == 0) return true;
-  if (!g->edges) return false;
+  if (!is_valid(g) || g->size == 0 || !isUndirected(g)) return false;
+
   unsigned start = UINT_MAX;
   for (unsigned u = 0; u < g->size; u++) {
     unsigned deg = get_out_degree(g, u);
+    // An undirected self-loop is stored as either 1 or 2 (u, u) edges;
+    // each undirected self-loop contributes 2 to vertex degree.
+    if (countSelfLoopsAtVertex(g, u) % 2 == 1) deg += 1;
     if (deg % 2 != 0) return false;
     if (deg > 0 && start == UINT_MAX) start = u;
   }
-  if (start == UINT_MAX) return true;
+
+  // An edgeless graph is connected (and thus trivially Eulerian) iff it has 1 vertex.
+  if (start == UINT_MAX) return g->size == 1;
+
   bool *reachable = getVerticesReachableFrom(g, start);
   if (!reachable) return false;
+
   bool ok = true;
   for (unsigned u = 0; u < g->size; u++)
-    if (get_out_degree(g, u) > 0 && !reachable[u])
+    if (g->edges[u] && !reachable[u]) {
       ok = false;
+      break;
+    }
+
   free(reachable);
   return ok;
 }
@@ -1291,24 +1303,46 @@ bool is_perfect(const Graph *g) {
 bool is_planar(const Graph *g) {
   if (!is_valid(g)) return false;
   if (g->size < 5) return true;
+
   Graph *u = createUnderlying(g);
   if (!u) return false;
+
+  // Euler's formula bound: any simple planar graph with n >= 3 vertices has at most 3n - 6 edges.
+  if (count_undirected_edges(u) > 3 * u->size - 6) {
+    destroy_graph(u);
+    return false;
+  }
+
   Graph *k5 = createComplete(5);
-  Graph *k33 = create_graph(6);
-  for (unsigned i = 0; i < 3; i++)
-    for (unsigned j = 3; j < 6; j++)
-      add_undirected_edge(k33, i, j);
-  bool forbidden = has_induced_subgraph(k5, u) || has_induced_subgraph(k33, u);
+  Graph *k33 = create_complete_bipartite(3, 3);
+  if (!k5 || !k33) {
+    destroy_graph(k5);
+    destroy_graph(k33);
+    destroy_graph(u);
+    return false;
+  }
+
+  // Check for K_5 or K_{3,3} as a (not necessarily induced) subgraph.
+  bool forbidden = count_subgraph_isomorphisms(k5, u) > 0 ||
+                   count_subgraph_isomorphisms(k33, u) > 0;
   destroy_graph(k5);
   destroy_graph(k33);
   if (forbidden) {
     destroy_graph(u);
     return false;
   }
-  for (unsigned v = 0; v < u->size; v++)
+
+  // Planarity is minor-closed: G is planar iff every single-edge deletion G - e
+  // and single-edge contraction G / e is planar.
+  for (unsigned v = 0; v < u->size; v++) {
     if (u->edges[v]) {
       unsigned w = u->edges[v]->destination;
+
       Graph *del = copy_graph(u);
+      if (!del) {
+        destroy_graph(u);
+        return false;
+      }
       delete_first_undirected_edge(del, v, w);
       bool ok = is_planar(del);
       destroy_graph(del);
@@ -1316,7 +1350,12 @@ bool is_planar(const Graph *g) {
         destroy_graph(u);
         return false;
       }
+
       Graph *con = copy_graph(u);
+      if (!con) {
+        destroy_graph(u);
+        return false;
+      }
       contract_vertices(con, v, w);
       ok = is_planar(con);
       destroy_graph(con);
@@ -1326,6 +1365,8 @@ bool is_planar(const Graph *g) {
       }
       break;
     }
+  }
+
   destroy_graph(u);
   return true;
 }
@@ -2156,32 +2197,8 @@ bool is_simple_directed_cycle(const Graph *g, const unsigned *sequence, unsigned
 }
 
 bool is_simple_undirected_cycle(const Graph *g, const unsigned *sequence, unsigned length) {
-  if (!g || g->size == 0 || !g->edges || !sequence || length < 2) return false;
-  for (unsigned v = 0; v < g->size; v++)
-    for (Edge *e = g->edges[v]; e; e = e->next)
-      if (e->destination >= g->size)
-        return false;
-  unsigned adjacency[g->size][g->size] = {};
-  for (unsigned v = 0; v < g->size; v++)
-    for (Edge *e = g->edges[v]; e; e = e->next)
-      adjacency[v][e->destination]++;
-  for (unsigned u = 0; u < g->size; u++)
-    for (unsigned v = 0; v < g->size; v++)
-      if (adjacency[u][v] != adjacency[v][u])
-        return false;
-  for (unsigned i = 0; i < length; i++)
-    if (sequence[i] >= g->size)
-      return false;
-  if (sequence[0] != sequence[length - 1]) return false;
-  for (unsigned i = 1; i < length; i++)
-    for (unsigned j = i + 1; j < length; j++)
-      if (sequence[i] == sequence[j])
-        return false;
-  for (unsigned i = 1; i < length; i++)
-    if (adjacency[sequence[i - 1]][sequence[i]] == 0)
-      return false;
-  if (length == 3 && adjacency[sequence[0]][sequence[1]] < 2) return false;
-  return true;
+  if (!is_valid(g) || length < 4 || !isUndirected(g)) return false;
+  return is_simple_directed_cycle(g, sequence, length);
 }
 
 bool is_hamiltonian_cycle(const Graph *g, const unsigned *sequence, unsigned length) {
@@ -2260,6 +2277,10 @@ bool is_isomorphic(const Graph *g1, const Graph *g2) {
   unsigned *mapping = find_isomorphic_mapping(g1, g2);
   free(mapping);
   return mapping != nullptr;
+}
+
+bool has_subgraph(const Graph *subgraph, const Graph *g) {
+  return count_subgraph_isomorphisms(subgraph, g) > 0;
 }
 
 bool has_induced_subgraph(const Graph *subgraph, const Graph *g) {
@@ -3302,7 +3323,7 @@ static void graph_to_canonical_string_recursive(const Graph *g, unsigned *permut
   return g2;
 }
 
-Graph *create_undirected_barycentric_subdivision(const Graph *g) {
+[[nodiscard]] Graph *create_undirected_barycentric_subdivision(const Graph *g) {
   if (!is_valid(g) || !isUndirected(g)) return nullptr;
   unsigned n = g->size, m = count_undirected_edges(g);
   Graph *sub = create_graph(n + m);
@@ -6937,7 +6958,7 @@ static void find_max_clique(
   return tour;
 }
 
-unsigned *find_eulerian_path_or_circuit(const Graph *g, unsigned *length) {
+[[nodiscard]] unsigned *find_eulerian_path_or_circuit(const Graph *g, unsigned *length) {
   if (!length) return nullptr;
   *length = 0;
   unsigned m = count_directed_edges(g);
@@ -7641,6 +7662,158 @@ double calculate_tsp_tour_weight(const Graph *g) {
   }
   free(tour);
   return weight;
+}
+
+static bool can_bfold_color_rec(const Graph *g, unsigned v, unsigned slot, unsigned b, unsigned colors, unsigned *assigned) {
+  unsigned n = g->size;
+  if (v == n) return true;
+
+  unsigned start = (slot == 0) ? 0 : (assigned[v * b + slot - 1] + 1);
+  for (unsigned c = start; c + (b - slot) <= colors; c++) {
+    bool conflict = false;
+    for (unsigned u = 0; u < v && !conflict; u++) {
+      if (has_directed_edge(g, u, v) || has_directed_edge(g, v, u)) {
+        for (unsigned j = 0; j < b; j++) {
+          if (assigned[u * b + j] == c) {
+            conflict = true;
+            break;
+          }
+        }
+      }
+    }
+    if (!conflict) {
+      assigned[v * b + slot] = c;
+      unsigned next_v = (slot + 1 == b) ? (v + 1) : v;
+      unsigned next_slot = (slot + 1 == b) ? 0 : (slot + 1);
+      if (can_bfold_color_rec(g, next_v, next_slot, b, colors, assigned)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+double calculate_fractional_chromatic_number(const Graph *g) {
+  if (!is_valid(g)) return -1;
+  unsigned n = g->size;
+  if (n == 0) return 0;
+
+  for (unsigned v = 0; v < n; v++) {
+    if (has_directed_edge(g, v, v)) return INFINITY;
+  }
+
+  // By Cramer's rule on the 0-1 independent-set LP constraint matrix,
+  // the optimal denominator b is at most (n + 1)^((n + 1) / 2).
+  unsigned max_b = 1;
+  for (unsigned i = 0; i < (n + 1) / 2; i++) max_b *= (n + 1);
+
+  double best = (double)n;
+  for (unsigned b = 1; b <= max_b; b++) {
+    unsigned *assigned = calloc(n * b, sizeof(unsigned));
+    if (!assigned) return -1.0;
+
+    unsigned upper = (unsigned)ceil(best * b - 1e-12);
+    for (unsigned colors = b; colors < upper; colors++) {
+      if (can_bfold_color_rec(g, 0, 0, b, colors, assigned)) {
+        best = (double)colors / (double)b;
+        break;
+      }
+    }
+    free(assigned);
+  }
+  return best;
+}
+
+static bool can_assign_clique_weights_rec(const Graph *g, unsigned v, unsigned remaining, unsigned b, unsigned *weights, bool *indep) {
+  unsigned n = g->size;
+  if (v == n) {
+    if (remaining != 0) return false;
+    // Verify sum_{u in I} weights[u] <= b for every independent set I
+    // by testing all subsets via simple recursion, or checking incrementally below.
+    return true;
+  }
+
+  unsigned start = (v + 1 == n) ? remaining : 0;
+  for (unsigned w = start; w <= remaining; w++) {
+    weights[v] = w;
+
+    // Check if adding v with weight w violates any independent set in {0..v}
+    bool valid = true;
+    // Enumerate subsets of {0..v} using a stack-allocated boolean array
+    bool subset[n];
+    for (unsigned i = 0; i <= v; i++) subset[i] = false;
+
+    while (true) {
+      unsigned sum = 0;
+      bool is_indep = true;
+      for (unsigned i = 0; i <= v && is_indep; i++) {
+        if (!subset[i]) continue;
+        if (has_directed_edge(g, i, i)) {
+          is_indep = false;
+          break;
+        }
+        sum += weights[i];
+        for (unsigned j = i + 1; j <= v; j++) {
+          if (subset[j] &&
+              (has_directed_edge(g, i, j) || has_directed_edge(g, j, i))) {
+            is_indep = false;
+            break;
+          }
+        }
+      }
+      if (is_indep && sum > b) {
+        valid = false;
+        break;
+      }
+
+      // Advance subset[0..v] like a base-2 counter without bit manipulation
+      unsigned pos = 0;
+      while (pos <= v && subset[pos]) {
+        subset[pos] = false;
+        pos++;
+      }
+      if (pos > v) break;
+      subset[pos] = true;
+    }
+
+    if (valid &&
+        can_assign_clique_weights_rec(g, v + 1, remaining - w, b, weights, indep)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+double calculate_fractional_clique_number(const Graph *g) {
+  if (!is_valid(g)) return -1.0;
+  unsigned n = g->size;
+  if (n == 0) return 0.0;
+
+  // If a vertex has a self-loop, it belongs to no independent set,
+  // so its weight can be arbitrarily large.
+  for (unsigned v = 0; v < n; v++) {
+    if (has_directed_edge(g, v, v)) return INFINITY;
+  }
+
+  unsigned max_b = 1;
+  for (unsigned i = 0; i < (n + 1) / 2; i++) max_b *= (n + 1);
+
+  double best = 1.0;
+  for (unsigned b = 1; b <= max_b; b++) {
+    unsigned *weights = calloc(n, sizeof(unsigned));
+    if (!weights) return -1.0;
+
+    unsigned lower = (unsigned)floor(best * b + 1e-12) + 1;
+    for (unsigned k = lower; k <= n * b; k++) {
+      if (can_assign_clique_weights_rec(g, 0, k, b, weights, nullptr)) {
+        best = (double)k / (double)b;
+      } else {
+        break;
+      }
+    }
+    free(weights);
+  }
+  return best;
 }
 
 double calculateWeightedEccentricity(const Graph *g, unsigned v) {
