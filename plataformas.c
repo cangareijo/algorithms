@@ -25,6 +25,8 @@ typedef struct {
     float m[4][4];
 } Matriz4;
 
+constexpr size_t MÁX_PLATAFORMAS = 12;
+
 typedef enum {
     PLATAFORMA_NORMAL = 0, // Padrão (azul-escuro ou verde-água)
     PLATAFORMA_ELÁSTICA,   // Trampolim: impulsiona o jogador para cima ao aterrar
@@ -95,7 +97,42 @@ typedef struct {
     int altura;
 } Tela;
 
-constexpr size_t MÁX_PLATAFORMAS = 12;
+constexpr int TAXA_AMOSTRAGEM_ÁUDIO = 44100;
+constexpr size_t MÁX_CANAIS_ÁUDIO   = 8;
+
+typedef enum {
+    SOM_SALTO = 0,
+    SOM_SALTO_PAREDE,
+    SOM_ATERRAGEM,
+    SOM_TRAMPOLIM,
+    SOM_PLATAFORMA_FRÁGIL,
+    SOM_QUEDA,
+    SOM_OBJETIVO
+} TipoSom;
+
+typedef enum {
+    ONDA_SENO = 0,
+    ONDA_QUADRADA,
+    ONDA_TRIANGULAR,
+    ONDA_RUÍDO
+} FormaOnda;
+
+typedef struct {
+    bool ativo;
+    FormaOnda onda;
+    float fase;
+    float freq_inicial;
+    float freq_final;
+    float volume;
+    float tempo_decorrido;
+    float duração;
+} CanalÁudio;
+
+typedef struct {
+    SDL_AudioStream* fluxo;
+    CanalÁudio canais[MÁX_CANAIS_ÁUDIO];
+    uint32_t semente_ruído;
+} SistemaÁudio;
 
 typedef struct {
     Entidade jogador;
@@ -209,16 +246,52 @@ void desenhar_sombra_projetada(
 // ============================================================================
 
 bool verificar_colisão_aabb(Entidade a, Entidade b);
-void resolver_colisões_jogador(Entidade* jogador, Entidade* plataformas, size_t total_plataformas, float delta_tempo);
-void atualizar_física(Entidade* jogador, const bool* estado_teclado, float guinada_câmara, float delta_tempo);
 void atualizar_câmara(Câmara* câmara, Entidade alvo, float delta_tempo);
 void atualizar_plataformas(Entidade* plataformas, size_t total_plataformas, float tempo_decorrido, float delta_tempo);
 static void emitir_partículas(EstadoJogo* jogo, Vetor3 origem, Vetor3 direção_base, size_t quantidade, uint32_t cor);
 static void atualizar_partículas(Partícula* partículas, size_t total, float delta_tempo);
 static void renderizar_partículas(Tela* tela, const Partícula* partículas, size_t total, Matriz4 vista_projeção, Vetor3 direção_luz);
 void inicializar_nível(EstadoJogo* jogo, int largura_tela, int altura_tela);
-void atualizar_jogo(EstadoJogo* jogo, const bool* estado_teclado, float delta_tempo);
 void renderizar_jogo(Tela* tela, const EstadoJogo* jogo);
+bool inicializar_áudio(SistemaÁudio* áudio);
+void libertar_áudio(SistemaÁudio* áudio);
+void tocar_som(SistemaÁudio* áudio, TipoSom tipo);
+static float gerar_amostra_canal(CanalÁudio* canal, uint32_t* semente);
+void atualizar_áudio(SistemaÁudio* áudio, float delta_tempo);
+
+static void aplicar_resposta_plataforma(
+    Entidade* jogador,
+    Entidade* plat,
+    ResultadoColisão res,
+    SistemaÁudio* áudio,
+    float delta_tempo
+);
+void resolver_colisões_jogador(
+    Entidade* jogador,
+    Entidade* plataformas,
+    size_t total_plataformas,
+    SistemaÁudio* áudio,
+    float delta_tempo
+);
+static void atualizar_salto(
+    Entidade* jogador,
+    const bool* estado_teclado,
+    SistemaÁudio* áudio,
+    float delta_tempo
+);
+void atualizar_física(
+    Entidade* jogador,
+    const bool* estado_teclado,
+    float guinada_câmara,
+    SistemaÁudio* áudio,
+    float delta_tempo
+);
+void atualizar_jogo(
+    EstadoJogo* jogo,
+    const bool* estado_teclado,
+    SistemaÁudio* áudio,
+    float delta_tempo
+);
 
 // ============================================================================
 // 1. MATEMÁTICA BÁSICA E TRIGONOMETRIA SEM BIBLIOTECAS
@@ -1025,74 +1098,6 @@ static ResultadoColisão testar_colisão_obb_jogador(Entidade jogador, Entidade 
     return res;
 }
 
-static void aplicar_resposta_plataforma(
-    Entidade* jogador,
-    Entidade* plat,
-    ResultadoColisão res,
-    float delta_tempo
-) {
-    // Empurra o jogador para fora da superfície ao longo da normal
-    jogador->posição = vetor3_somar(
-        jogador->posição,
-        vetor3_escalar(res.normal_mundo, res.penetração)
-    );
-
-    // Anula a componente da velocidade que entra na superfície
-    float vel_normal = vetor3_produto_interno(jogador->velocidade, res.normal_mundo);
-    if (vel_normal < 0.0f) {
-        jogador->velocidade = vetor3_subtrair(
-            jogador->velocidade,
-            vetor3_escalar(res.normal_mundo, vel_normal)
-        );
-    }
-
-    // Verifica se a superfície é caminhável (chão plano ou rampa inclinada)
-    if (res.normal_mundo.y > 0.55f) {
-        if (plat->tipo == PLATAFORMA_ELÁSTICA) {
-            jogador->velocidade = vetor3_escalar(res.normal_mundo, 18.5f);
-            jogador->no_chão    = false;
-            jogador->a_saltar   = true;
-            return;
-        }
-
-        jogador->no_chão     = true;
-        jogador->na_parede   = false;
-        jogador->normal_chão = res.normal_mundo;
-
-        if (plat->tipo == PLATAFORMA_FRÁGIL) plat->pisada = true;
-        if (plat->tipo == PLATAFORMA_GELO)   jogador->no_gelo = true;
-
-        // Transporte linear + tangencial (v_rot = omega x r)
-        Vetor3 raio_contacto    = vetor3_subtrair(jogador->posição, plat->posição);
-        Vetor3 vel_tangencial   = vetor3_produto_externo(plat->velocidade_angular, raio_contacto);
-        Vetor3 arrasto_rotação  = vetor3_escalar(vel_tangencial, delta_tempo);
-
-        jogador->posição = vetor3_somar(jogador->posição, plat->velocidade);
-        jogador->posição = vetor3_somar(jogador->posição, arrasto_rotação);
-    } else if (!jogador->no_chão && valor_absoluto(res.normal_mundo.y) < 0.35f) {
-        jogador->na_parede     = true;
-        jogador->normal_parede = vetor3_normalizar((Vetor3){ res.normal_mundo.x, 0.0f, res.normal_mundo.z });
-    }
-}
-
-void resolver_colisões_jogador(Entidade* jogador, Entidade* plataformas, size_t total_plataformas, float delta_tempo) {
-    jogador->no_chão     = false;
-    jogador->na_parede   = false;
-    jogador->no_gelo     = false;
-    jogador->normal_chão = (Vetor3){ 0.0f, 1.0f, 0.0f };
-
-    for (size_t i = 0; i < total_plataformas; i++) {
-        if (plataformas[i].destruída) {
-            continue;
-        }
-
-        ResultadoColisão res = testar_colisão_obb_jogador(*jogador, plataformas[i]);
-        if (res.colidiu) {
-            aplicar_resposta_plataforma(jogador, &plataformas[i], res, delta_tempo);
-        }
-    }
-}
-
 static inline float aproximar_valor(float atual, float alvo, float passo_máximo) {
     float diferença = alvo - atual;
     if (diferença > passo_máximo)  return atual + passo_máximo;
@@ -1180,44 +1185,6 @@ static void atualizar_temporizadores_salto(
     }
 }
 
-static void atualizar_salto(Entidade* jogador, const bool* estado_teclado, float delta_tempo) {
-    constexpr float FORÇA_SALTO      = 12.0f;
-    constexpr float IMPULSO_PAREDE_H = 8.5f;
-    constexpr float IMPULSO_PAREDE_V = 11.5f;
-
-    bool tecla_salto_premida =
-        estado_teclado[SDL_SCANCODE_SPACE]  ||
-        estado_teclado[SDL_SCANCODE_LSHIFT] ||
-        estado_teclado[SDL_SCANCODE_RETURN] ||
-        estado_teclado[SDL_SCANCODE_K];
-
-    bool acabou_de_premir_salto = tecla_salto_premida && !jogador->salto_premido_antes;
-    jogador->salto_premido_antes = tecla_salto_premida;
-
-    atualizar_temporizadores_salto(jogador, acabou_de_premir_salto, delta_tempo);
-
-    bool pode_saltar_chão = jogador->no_chão || jogador->temporizador_coyote > 0.0f;
-
-    if (jogador->temporizador_buffer_salto > 0.0f && pode_saltar_chão) {
-        jogador->velocidade.y              = FORÇA_SALTO;
-        jogador->no_chão                   = false;
-        jogador->a_saltar                  = true;
-        jogador->temporizador_coyote       = 0.0f;
-        jogador->temporizador_buffer_salto = 0.0f;
-    } else if (acabou_de_premir_salto && jogador->na_parede && jogador->tempo_salto_parede <= 0.0f) {
-        jogador->velocidade.x              = jogador->normal_parede.x * IMPULSO_PAREDE_H;
-        jogador->velocidade.y              = IMPULSO_PAREDE_V;
-        jogador->velocidade.z              = jogador->normal_parede.z * IMPULSO_PAREDE_H;
-        jogador->na_parede                 = false;
-        jogador->a_saltar                  = true;
-        jogador->tempo_salto_parede        = 0.18f;
-        jogador->temporizador_buffer_salto = 0.0f;
-    } else if (!tecla_salto_premida && jogador->a_saltar && jogador->velocidade.y > 0.0f) {
-        jogador->velocidade.y *= 0.5f;
-        jogador->a_saltar = false;
-    }
-}
-
 static void aplicar_gravidade_e_integrar(Entidade* jogador, float delta_tempo) {
     constexpr float GRAVIDADE              = 28.0f;
     constexpr float VELOCIDADE_QUEDA_MÁX   = -22.0f;
@@ -1234,12 +1201,6 @@ static void aplicar_gravidade_e_integrar(Entidade* jogador, float delta_tempo) {
     jogador->posição.x += jogador->velocidade.x * delta_tempo;
     jogador->posição.y += jogador->velocidade.y * delta_tempo;
     jogador->posição.z += jogador->velocidade.z * delta_tempo;
-}
-
-void atualizar_física(Entidade* jogador, const bool* estado_teclado, float guinada_câmara, float delta_tempo) {
-    atualizar_movimento_horizontal(jogador, estado_teclado, guinada_câmara, delta_tempo);
-    atualizar_salto(jogador, estado_teclado, delta_tempo);
-    aplicar_gravidade_e_integrar(jogador, delta_tempo);
 }
 
 void atualizar_câmara(Câmara* câmara, Entidade jogador, float delta_tempo) {
@@ -1421,6 +1382,287 @@ static void renderizar_partículas(
     }
 }
 
+// ============================================================================
+// 6. SÍNTESE DE ÁUDIO PROCEDURAL
+// ============================================================================
+
+bool inicializar_áudio(SistemaÁudio* áudio) {
+    *áudio = (SistemaÁudio){ .semente_ruído = 0x12345678u };
+
+    if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
+        return false;
+    }
+
+    SDL_AudioSpec especificação = {
+        .format   = SDL_AUDIO_F32,
+        .channels = 1,
+        .freq     = TAXA_AMOSTRAGEM_ÁUDIO
+    };
+
+    áudio->fluxo = SDL_OpenAudioDeviceStream(
+        SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &especificação, NULL, NULL
+    );
+    if (!áudio->fluxo) {
+        return false;
+    }
+
+    SDL_ResumeAudioStreamDevice(áudio->fluxo);
+    return true;
+}
+
+void libertar_áudio(SistemaÁudio* áudio) {
+    if (áudio->fluxo) {
+        SDL_DestroyAudioStream(áudio->fluxo);
+        áudio->fluxo = NULL;
+    }
+}
+
+void tocar_som(SistemaÁudio* áudio, TipoSom tipo) {
+    if (!áudio || !áudio->fluxo) return;
+
+    CanalÁudio novo = { .ativo = true };
+
+    switch (tipo) {
+        case SOM_SALTO:
+            novo.onda = ONDA_QUADRADA;
+            novo.freq_inicial = 240.0f; novo.freq_final = 560.0f;
+            novo.volume = 0.14f; novo.duração = 0.16f;
+            break;
+        case SOM_SALTO_PAREDE:
+            novo.onda = ONDA_TRIANGULAR;
+            novo.freq_inicial = 340.0f; novo.freq_final = 760.0f;
+            novo.volume = 0.18f; novo.duração = 0.18f;
+            break;
+        case SOM_ATERRAGEM:
+            novo.onda = ONDA_RUÍDO;
+            novo.freq_inicial = 180.0f; novo.freq_final = 60.0f;
+            novo.volume = 0.16f; novo.duração = 0.11f;
+            break;
+        case SOM_TRAMPOLIM:
+            novo.onda = ONDA_SENO;
+            novo.freq_inicial = 220.0f; novo.freq_final = 920.0f;
+            novo.volume = 0.24f; novo.duração = 0.30f;
+            break;
+        case SOM_PLATAFORMA_FRÁGIL:
+            novo.onda = ONDA_RUÍDO;
+            novo.freq_inicial = 400.0f; novo.freq_final = 140.0f;
+            novo.volume = 0.13f; novo.duração = 0.14f;
+            break;
+        case SOM_QUEDA:
+            novo.onda = ONDA_SENO;
+            novo.freq_inicial = 380.0f; novo.freq_final = 75.0f;
+            novo.volume = 0.20f; novo.duração = 0.45f;
+            break;
+        case SOM_OBJETIVO:
+            novo.onda = ONDA_TRIANGULAR;
+            novo.freq_inicial = 523.25f; novo.freq_final = 1046.50f;
+            novo.volume = 0.22f; novo.duração = 0.40f;
+            break;
+    }
+
+    for (size_t i = 0; i < MÁX_CANAIS_ÁUDIO; i++) {
+        if (!áudio->canais[i].ativo) {
+            áudio->canais[i] = novo;
+            return;
+        }
+    }
+    áudio->canais[0] = novo;
+}
+
+static float gerar_amostra_canal(CanalÁudio* canal, uint32_t* semente) {
+    float progresso  = canal->tempo_decorrido / canal->duração;
+    float envoltória = (1.0f - progresso) * (1.0f - progresso);
+    float freq_atual = canal->freq_inicial + (canal->freq_final - canal->freq_inicial) * progresso;
+
+    canal->fase += freq_atual / (float)TAXA_AMOSTRAGEM_ÁUDIO;
+    if (canal->fase >= 1.0f) {
+        canal->fase -= 1.0f;
+    }
+
+    float onda = 0.0f;
+    switch (canal->onda) {
+        case ONDA_SENO:
+            onda = matemática_seno(canal->fase * DOIS_PI);
+            break;
+        case ONDA_QUADRADA:
+            onda = (canal->fase < 0.5f) ? 1.0f : -1.0f;
+            break;
+        case ONDA_TRIANGULAR:
+            onda = 4.0f * valor_absoluto(canal->fase - 0.5f) - 1.0f;
+            break;
+        case ONDA_RUÍDO:
+            onda = aleatório_simétrico(semente);
+            break;
+    }
+
+    canal->tempo_decorrido += 1.0f / (float)TAXA_AMOSTRAGEM_ÁUDIO;
+    if (canal->tempo_decorrido >= canal->duração) {
+        canal->ativo = false;
+    }
+
+    return onda * envoltória * canal->volume;
+}
+
+void atualizar_áudio(SistemaÁudio* áudio, float delta_tempo) {
+    if (!áudio || !áudio->fluxo) return;
+
+    // Mantém cerca de 2 frames de áudio à frente na fila para evitar cortes
+    constexpr int AMOSTRAS_ALVO = (TAXA_AMOSTRAGEM_ÁUDIO / 30);
+    int bytes_na_fila = SDL_GetAudioStreamQueued(áudio->fluxo);
+    int amostras_na_fila = bytes_na_fila / (int)sizeof(float);
+
+    int amostras_gerar = (int)(delta_tempo * (float)TAXA_AMOSTRAGEM_ÁUDIO) + (AMOSTRAS_ALVO - amostras_na_fila);
+    if (amostras_gerar <= 0) return;
+    if (amostras_gerar > 2048) amostras_gerar = 2048;
+
+    float buffer[2048];
+    for (int s = 0; s < amostras_gerar; s++) {
+        float mistura = 0.0f;
+        for (size_t c = 0; c < MÁX_CANAIS_ÁUDIO; c++) {
+            if (áudio->canais[c].ativo) {
+                mistura += gerar_amostra_canal(&áudio->canais[c], &áudio->semente_ruído);
+            }
+        }
+        buffer[s] = limitar(mistura, -0.85f, 0.85f);
+    }
+
+    SDL_PutAudioStreamData(áudio->fluxo, buffer, amostras_gerar * (int)sizeof(float));
+}
+
+// ============================================================================
+// 7. FUNÇÕES MODIFICADAS PARA DISPARAR OS EFEITOS SONOROS
+// ============================================================================
+
+static void aplicar_resposta_plataforma(
+    Entidade* jogador,
+    Entidade* plat,
+    ResultadoColisão res,
+    SistemaÁudio* áudio,
+    float delta_tempo
+) {
+    jogador->posição = vetor3_somar(
+        jogador->posição,
+        vetor3_escalar(res.normal_mundo, res.penetração)
+    );
+
+    float vel_normal = vetor3_produto_interno(jogador->velocidade, res.normal_mundo);
+    if (vel_normal < 0.0f) {
+        jogador->velocidade = vetor3_subtrair(
+            jogador->velocidade,
+            vetor3_escalar(res.normal_mundo, vel_normal)
+        );
+    }
+
+    if (res.normal_mundo.y > 0.55f) {
+        if (plat->tipo == PLATAFORMA_ELÁSTICA) {
+            jogador->velocidade = vetor3_escalar(res.normal_mundo, 18.5f);
+            jogador->no_chão    = false;
+            jogador->a_saltar   = true;
+            tocar_som(áudio, SOM_TRAMPOLIM);
+            return;
+        }
+
+        jogador->no_chão     = true;
+        jogador->na_parede   = false;
+        jogador->normal_chão = res.normal_mundo;
+
+        if (plat->tipo == PLATAFORMA_FRÁGIL) {
+            if (!plat->pisada) tocar_som(áudio, SOM_PLATAFORMA_FRÁGIL);
+            plat->pisada = true;
+        }
+        if (plat->tipo == PLATAFORMA_GELO) jogador->no_gelo = true;
+
+        Vetor3 raio_contacto   = vetor3_subtrair(jogador->posição, plat->posição);
+        Vetor3 vel_tangencial  = vetor3_produto_externo(plat->velocidade_angular, raio_contacto);
+        Vetor3 arrasto_rotação = vetor3_escalar(vel_tangencial, delta_tempo);
+
+        jogador->posição = vetor3_somar(jogador->posição, plat->velocidade);
+        jogador->posição = vetor3_somar(jogador->posição, arrasto_rotação);
+    } else if (!jogador->no_chão && valor_absoluto(res.normal_mundo.y) < 0.35f) {
+        jogador->na_parede     = true;
+        jogador->normal_parede = vetor3_normalizar((Vetor3){ res.normal_mundo.x, 0.0f, res.normal_mundo.z });
+    }
+}
+
+void resolver_colisões_jogador(
+    Entidade* jogador,
+    Entidade* plataformas,
+    size_t total_plataformas,
+    SistemaÁudio* áudio,
+    float delta_tempo
+) {
+    jogador->no_chão     = false;
+    jogador->na_parede   = false;
+    jogador->no_gelo     = false;
+    jogador->normal_chão = (Vetor3){ 0.0f, 1.0f, 0.0f };
+
+    for (size_t i = 0; i < total_plataformas; i++) {
+        if (plataformas[i].destruída) continue;
+
+        ResultadoColisão res = testar_colisão_obb_jogador(*jogador, plataformas[i]);
+        if (res.colidiu) {
+            aplicar_resposta_plataforma(jogador, &plataformas[i], res, áudio, delta_tempo);
+        }
+    }
+}
+
+static void atualizar_salto(
+    Entidade* jogador,
+    const bool* estado_teclado,
+    SistemaÁudio* áudio,
+    float delta_tempo
+) {
+    constexpr float FORÇA_SALTO      = 12.0f;
+    constexpr float IMPULSO_PAREDE_H = 8.5f;
+    constexpr float IMPULSO_PAREDE_V = 11.5f;
+
+    bool tecla_salto_premida =
+        estado_teclado[SDL_SCANCODE_SPACE]  ||
+        estado_teclado[SDL_SCANCODE_LSHIFT] ||
+        estado_teclado[SDL_SCANCODE_RETURN] ||
+        estado_teclado[SDL_SCANCODE_K];
+
+    bool acabou_de_premir_salto = tecla_salto_premida && !jogador->salto_premido_antes;
+    jogador->salto_premido_antes = tecla_salto_premida;
+
+    atualizar_temporizadores_salto(jogador, acabou_de_premir_salto, delta_tempo);
+
+    bool pode_saltar_chão = jogador->no_chão || jogador->temporizador_coyote > 0.0f;
+
+    if (jogador->temporizador_buffer_salto > 0.0f && pode_saltar_chão) {
+        jogador->velocidade.y              = FORÇA_SALTO;
+        jogador->no_chão                   = false;
+        jogador->a_saltar                  = true;
+        jogador->temporizador_coyote       = 0.0f;
+        jogador->temporizador_buffer_salto = 0.0f;
+        tocar_som(áudio, SOM_SALTO);
+    } else if (acabou_de_premir_salto && jogador->na_parede && jogador->tempo_salto_parede <= 0.0f) {
+        jogador->velocidade.x              = jogador->normal_parede.x * IMPULSO_PAREDE_H;
+        jogador->velocidade.y              = IMPULSO_PAREDE_V;
+        jogador->velocidade.z              = jogador->normal_parede.z * IMPULSO_PAREDE_H;
+        jogador->na_parede                 = false;
+        jogador->a_saltar                  = true;
+        jogador->tempo_salto_parede        = 0.18f;
+        jogador->temporizador_buffer_salto = 0.0f;
+        tocar_som(áudio, SOM_SALTO_PAREDE);
+    } else if (!tecla_salto_premida && jogador->a_saltar && jogador->velocidade.y > 0.0f) {
+        jogador->velocidade.y *= 0.5f;
+        jogador->a_saltar = false;
+    }
+}
+
+void atualizar_física(
+    Entidade* jogador,
+    const bool* estado_teclado,
+    float guinada_câmara,
+    SistemaÁudio* áudio,
+    float delta_tempo
+) {
+    atualizar_movimento_horizontal(jogador, estado_teclado, guinada_câmara, delta_tempo);
+    atualizar_salto(jogador, estado_teclado, áudio, delta_tempo);
+    aplicar_gravidade_e_integrar(jogador, delta_tempo);
+}
+
 void inicializar_nível(EstadoJogo* jogo, int largura_tela, int altura_tela) {
     constexpr Vetor3 POSIÇÃO_INICIAL = { 0.0f, 2.0f, 0.0f };
 
@@ -1541,19 +1783,23 @@ void inicializar_nível(EstadoJogo* jogo, int largura_tela, int altura_tela) {
     jogo->tempo_decorrido = 0.0f;
 }
 
-void atualizar_jogo(EstadoJogo* jogo, const bool* estado_teclado, float delta_tempo) {
+void atualizar_jogo(
+    EstadoJogo* jogo,
+    const bool* estado_teclado,
+    SistemaÁudio* áudio,
+    float delta_tempo
+) {
     constexpr Vetor3 POSIÇÃO_INICIAL = { 0.0f, 2.0f, 0.0f };
     jogo->tempo_decorrido += delta_tempo;
 
-    bool estava_no_chão     = jogo->jogador.no_chão;
-    bool estava_na_parede   = jogo->jogador.na_parede;
+    bool estava_no_chão      = jogo->jogador.no_chão;
+    bool estava_na_parede    = jogo->jogador.na_parede;
     float velocidade_y_antes = jogo->jogador.velocidade.y;
 
     atualizar_plataformas(jogo->plataformas, jogo->total_plataformas, jogo->tempo_decorrido, delta_tempo);
-    atualizar_física(&jogo->jogador, estado_teclado, jogo->câmara.guinada, delta_tempo);
-    resolver_colisões_jogador(&jogo->jogador, jogo->plataformas, jogo->total_plataformas, delta_tempo);
+    atualizar_física(&jogo->jogador, estado_teclado, jogo->câmara.guinada, áudio, delta_tempo);
+    resolver_colisões_jogador(&jogo->jogador, jogo->plataformas, jogo->total_plataformas, áudio, delta_tempo);
 
-    // Só emite nuvens se aterrou vindo de uma queda real (velocidade_y_antes < -3.5f)
     if (!estava_no_chão && jogo->jogador.no_chão && velocidade_y_antes < -3.5f) {
         Vetor3 pés = {
             jogo->jogador.posição.x,
@@ -1561,9 +1807,9 @@ void atualizar_jogo(EstadoJogo* jogo, const bool* estado_teclado, float delta_te
             jogo->jogador.posição.z
         };
         emitir_partículas(jogo, pés, (Vetor3){ 0.0f, 0.5f, 0.0f }, 8, 0xF1FAEEFF);
+        tocar_som(áudio, SOM_ATERRAGEM);
     }
 
-    // 2. Faíscas claras ao executar um salto na parede
     if (estava_na_parede && !jogo->jogador.na_parede && jogo->jogador.tempo_salto_parede > 0.15f) {
         emitir_partículas(
             jogo,
@@ -1580,10 +1826,13 @@ void atualizar_jogo(EstadoJogo* jogo, const bool* estado_teclado, float delta_te
     jogo->objetivo.rotação.y = matemática_normalizar_ângulo(jogo->objetivo.rotação.y + 1.8f * delta_tempo);
     jogo->objetivo.rotação.x = matemática_normalizar_ângulo(jogo->objetivo.rotação.x + 0.9f * delta_tempo);
 
-    if (jogo->jogador.posição.y < -15.0f || verificar_colisão_aabb(jogo->jogador, jogo->objetivo)) {
-        // 3. Explosão dourada ao tocar no objetivo
-        if (verificar_colisão_aabb(jogo->jogador, jogo->objetivo)) {
+    bool tocou_objetivo = verificar_colisão_aabb(jogo->jogador, jogo->objetivo);
+    if (jogo->jogador.posição.y < -15.0f || tocou_objetivo) {
+        if (tocou_objetivo) {
             emitir_partículas(jogo, jogo->objetivo.posição, (Vetor3){ 0.0f, 3.0f, 0.0f }, 20, 0xFFD166FF);
+            tocar_som(áudio, SOM_OBJETIVO);
+        } else {
+            tocar_som(áudio, SOM_QUEDA);
         }
 
         jogo->jogador.posição    = POSIÇÃO_INICIAL;
@@ -1620,6 +1869,9 @@ int main(void) {
 
     if (!SDL_Init(SDL_INIT_VIDEO)) return 1;
 
+    SistemaÁudio áudio = {0};
+    inicializar_áudio(&áudio);
+
     SDL_Window* janela = SDL_CreateWindow("Plataformas 3D - C23", LARGURA, ALTURA, 0);
     SDL_SetWindowRelativeMouseMode(janela, true);
     SDL_Renderer* renderizador = janela ? SDL_CreateRenderer(janela, NULL) : NULL;
@@ -1638,6 +1890,7 @@ int main(void) {
     if (!textura || !tela.píxeis || !tela.profundidade) {
         free(tela.píxeis);
         free(tela.profundidade);
+        libertar_áudio(&áudio);
         if (textura) SDL_DestroyTexture(textura);
         if (renderizador) SDL_DestroyRenderer(renderizador);
         if (janela) SDL_DestroyWindow(janela);
@@ -1663,18 +1916,17 @@ int main(void) {
                 constexpr float SENSIBILIDADE_RATO = 0.003f;
                 jogo.câmara.guinada += evento.motion.xrel * SENSIBILIDADE_RATO;
                 jogo.câmara.arfagem -= evento.motion.yrel * SENSIBILIDADE_RATO;
-
-                // Permite olhar bastante para baixo (-1.35 rad) e também para cima (+0.65 rad)
                 jogo.câmara.arfagem = limitar(jogo.câmara.arfagem, -1.35f, 0.65f);
             }
             if (evento.type == SDL_EVENT_QUIT ||
-               (evento.type == SDL_EVENT_KEY_DOWN && evento.key.scancode == SDL_SCANCODE_ESCAPE)) {
+                (evento.type == SDL_EVENT_KEY_DOWN && evento.key.scancode == SDL_SCANCODE_ESCAPE)) {
                 a_correr = false;
             }
         }
 
         const bool* estado_teclado = SDL_GetKeyboardState(NULL);
-        atualizar_jogo(&jogo, estado_teclado, delta_tempo);
+        atualizar_jogo(&jogo, estado_teclado, &áudio, delta_tempo);
+        atualizar_áudio(&áudio, delta_tempo);
         renderizar_jogo(&tela, &jogo);
 
         SDL_UpdateTexture(textura, NULL, tela.píxeis, LARGURA * (int)sizeof(uint32_t));
@@ -1685,6 +1937,7 @@ int main(void) {
 
     free(tela.píxeis);
     free(tela.profundidade);
+    libertar_áudio(&áudio);
     SDL_DestroyTexture(textura);
     SDL_DestroyRenderer(renderizador);
     SDL_DestroyWindow(janela);
