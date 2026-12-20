@@ -36,6 +36,17 @@ typedef struct Triângulo {
     bool selecionado;
 } Triângulo;
 
+typedef struct {
+    Vetor4 pos;
+    Vetor3 normal;
+} VérticeClip;
+
+typedef struct {
+    Vetor4 ecrã;
+    float inv_w;
+    Vetor3 normal;
+} VérticeProjetado;
+
 typedef struct Aresta {
     uint32_t v0;
     uint32_t v1;
@@ -158,6 +169,7 @@ typedef struct Modelador {
     Modo_Edição modo;
     Ferramenta ferramenta;
     bool em_execução;
+    bool sombreamento_suave;
 } Modelador;
 
 typedef struct Aplicação {
@@ -249,6 +261,7 @@ void tela_desenhar_píxel(Tela *tela, int32_t x, int32_t y, float z, Cor_RGBA co
 void tela_desenhar_linha(Tela *tela, int32_t x0, int32_t y0, int32_t x1, int32_t y1, Cor_RGBA cor);
 void tela_desenhar_linha_z(Tela *tela, int32_t x0, int32_t y0, float z0, int32_t x1, int32_t y1, float z1, Cor_RGBA cor);
 void tela_desenhar_triângulo(Tela *tela, Vetor4 v0, Vetor4 v1, Vetor4 v2, Cor_RGBA cor_base, float intensidade_luz);
+void tela_desenhar_triângulo_suave(Tela *tela, VérticeProjetado v0, VérticeProjetado v1, VérticeProjetado v2, Cor_RGBA cor_base, Vetor3 dir_luz);
 void tela_desenhar_retângulo_tracejado(Tela *tela, int32_t x0, int32_t y0, int32_t x1, int32_t y1, Cor_RGBA cor);
 void tela_desenhar_segmento_3d(Tela *tela, Matriz4 vp, float plano_próximo, Vetor3 p0, Vetor3 p1, Cor_RGBA cor);
 bool tela_redimensionar(Tela *tela, uint32_t nova_largura, uint32_t nova_altura);
@@ -426,31 +439,37 @@ Vetor4 vetor4_interpolar(Vetor4 a, Vetor4 b, float t) {
     };
 }
 
-/* Recorta um triângulo em Clip Space contra o plano próximo (w >= plano_próximo e z >= 0).
- * Devolve o número de vértices resultantes (0, 3 ou 4) no array 'saída'. */
 static size_t recortar_triângulo_plano_próximo(
-    const Vetor4 entrada[3],
+    const VérticeClip entrada[3],
     float plano_próximo,
-    Vetor4 saída[4]
+    VérticeClip saída[4]
 ) {
     size_t contagem_saída = 0;
 
     for (size_t i = 0; i < 3; ++i) {
-        Vetor4 atual = entrada[i];
-        Vetor4 anterior = entrada[(i + 2) % 3];
+        VérticeClip atual = entrada[i];
+        VérticeClip anterior = entrada[(i + 2) % 3];
 
-        /* Distância assinada ao plano próximo: dentro se >= 0 */
-        float dist_atual = atual.w - plano_próximo;
-        float dist_anterior = anterior.w - plano_próximo;
+        float dist_atual = atual.pos.w - plano_próximo;
+        float dist_anterior = anterior.pos.w - plano_próximo;
 
-        bool atual_dentro = (dist_atual >= 0.0f) && (atual.z >= 0.0f);
-        bool anterior_dentro = (dist_anterior >= 0.0f) && (anterior.z >= 0.0f);
+        bool atual_dentro = (dist_atual >= 0.0f) && (atual.pos.z >= 0.0f);
+        bool anterior_dentro = (dist_anterior >= 0.0f) && (anterior.pos.z >= 0.0f);
 
         if (atual_dentro != anterior_dentro) {
             float denom = dist_anterior - dist_atual;
             float t = (matemática_absoluto(denom) > ÉPSILON) ? (dist_anterior / denom) : 0.0f;
             t = matemática_limitar(t, 0.0f, 1.0f);
-            saída[contagem_saída++] = vetor4_interpolar(anterior, atual, t);
+
+            Vetor3 n_interp = vetor3_somar(
+                vetor3_escalar(anterior.normal, 1.0f - t),
+                vetor3_escalar(atual.normal, t)
+            );
+
+            saída[contagem_saída++] = (VérticeClip){
+                .pos = vetor4_interpolar(anterior.pos, atual.pos, t),
+                .normal = vetor3_normalizar(n_interp)
+            };
         }
 
         if (atual_dentro) {
@@ -2541,6 +2560,85 @@ void tela_desenhar_retângulo_tracejado(Tela *tela, int32_t x0, int32_t y0, int3
     }
 }
 
+void tela_desenhar_triângulo_suave(
+    Tela *tela,
+    VérticeProjetado v0,
+    VérticeProjetado v1,
+    VérticeProjetado v2,
+    Cor_RGBA cor_base,
+    Vetor3 dir_luz
+) {
+    float área = função_aresta(v0.ecrã.x, v0.ecrã.y, v1.ecrã.x, v1.ecrã.y, v2.ecrã.x, v2.ecrã.y);
+    if (área <= ÉPSILON) {
+        return;
+    }
+
+    float inv_área = 1.0f / área;
+
+    int32_t mín_x = matemática_chão(matemática_mínimo(v0.ecrã.x, matemática_mínimo(v1.ecrã.x, v2.ecrã.x)));
+    int32_t mín_y = matemática_chão(matemática_mínimo(v0.ecrã.y, matemática_mínimo(v1.ecrã.y, v2.ecrã.y)));
+    int32_t máx_x = matemática_teto(matemática_máximo(v0.ecrã.x, matemática_máximo(v1.ecrã.x, v2.ecrã.x)));
+    int32_t máx_y = matemática_teto(matemática_máximo(v0.ecrã.y, matemática_máximo(v1.ecrã.y, v2.ecrã.y)));
+
+    if (mín_x < 0) mín_x = 0;
+    if (mín_y < 0) mín_y = 0;
+    if (máx_x >= (int32_t)tela->largura) máx_x = (int32_t)tela->largura - 1;
+    if (máx_y >= (int32_t)tela->altura)  máx_y = (int32_t)tela->altura - 1;
+
+    if (mín_x > máx_x || mín_y > máx_y) {
+        return;
+    }
+
+    Vetor3 n0_w = vetor3_escalar(v0.normal, v0.inv_w);
+    Vetor3 n1_w = vetor3_escalar(v1.normal, v1.inv_w);
+    Vetor3 n2_w = vetor3_escalar(v2.normal, v2.inv_w);
+
+    for (int32_t y = mín_y; y <= máx_y; ++y) {
+        size_t deslocamento_linha = (size_t)y * (size_t)tela->largura;
+        float py = (float)y + 0.5f;
+
+        for (int32_t x = mín_x; x <= máx_x; ++x) {
+            float px = (float)x + 0.5f;
+
+            float w0 = função_aresta(v1.ecrã.x, v1.ecrã.y, v2.ecrã.x, v2.ecrã.y, px, py) * inv_área;
+            float w1 = função_aresta(v2.ecrã.x, v2.ecrã.y, v0.ecrã.x, v0.ecrã.y, px, py) * inv_área;
+            float w2 = função_aresta(v0.ecrã.x, v0.ecrã.y, v1.ecrã.x, v1.ecrã.y, px, py) * inv_área;
+
+            if (w0 >= 0.0f && w1 >= 0.0f && w2 >= 0.0f) {
+                float z = w0 * v0.ecrã.z + w1 * v1.ecrã.z + w2 * v2.ecrã.z;
+
+                if (z >= 0.0f && z <= 1.0f) {
+                    size_t índice = deslocamento_linha + (size_t)x;
+                    if (z < tela->profundidade[índice]) {
+                        float inv_w = w0 * v0.inv_w + w1 * v1.inv_w + w2 * v2.inv_w;
+                        float w = (inv_w > ÉPSILON) ? (1.0f / inv_w) : 1.0f;
+
+                        Vetor3 normal_interp = {
+                            (w0 * n0_w.x + w1 * n1_w.x + w2 * n2_w.x) * w,
+                            (w0 * n0_w.y + w1 * n1_w.y + w2 * n2_w.y) * w,
+                            (w0 * n0_w.z + w1 * n1_w.z + w2 * n2_w.z) * w
+                        };
+                        normal_interp = vetor3_normalizar(normal_interp);
+
+                        float difusa = matemática_máximo(0.0f, vetor3_produto_escalar(normal_interp, dir_luz));
+                        float luz = matemática_limitar(0.25f + 0.75f * difusa, 0.15f, 1.0f);
+
+                        Cor_RGBA cor_final = {
+                            .r = (uint8_t)((float)cor_base.r * luz),
+                            .g = (uint8_t)((float)cor_base.g * luz),
+                            .b = (uint8_t)((float)cor_base.b * luz),
+                            .a = cor_base.a
+                        };
+
+                        tela->profundidade[índice] = z;
+                        tela->píxeis[índice] = cor_final.valor;
+                    }
+                }
+            }
+        }
+    }
+}
+
 void tela_desenhar_segmento_3d(Tela *tela, Matriz4 vp, float plano_próximo, Vetor3 p0, Vetor3 p1, Cor_RGBA cor) {
     Vetor4 clip0 = matriz4_multiplicar_vetor4(vp, (Vetor4){ p0.x, p0.y, p0.z, 1.0f });
     Vetor4 clip1 = matriz4_multiplicar_vetor4(vp, (Vetor4){ p1.x, p1.y, p1.z, 1.0f });
@@ -2718,62 +2816,64 @@ static void renderizar_malha_faces(Tela *tela, const Modelador *modelador, Matri
 
     for (size_t i = 0; i < malha->contagem_triângulos; ++i) {
         Triângulo tri = malha->triângulos[i];
-        Vetor3 v0 = malha->vértices[tri.índices[0]].posição;
-        Vetor3 v1 = malha->vértices[tri.índices[1]].posição;
-        Vetor3 v2 = malha->vértices[tri.índices[2]].posição;
+        Vértice v0 = malha->vértices[tri.índices[0]];
+        Vértice v1 = malha->vértices[tri.índices[1]];
+        Vértice v2 = malha->vértices[tri.índices[2]];
 
-        /* Back-face culling no espaço do mundo */
-        Vetor3 para_câmara = vetor3_subtrair(câmara->posição, v0);
+        Vetor3 para_câmara = vetor3_subtrair(câmara->posição, v0.posição);
         if (vetor3_produto_escalar(tri.normal_face, para_câmara) <= 0.0f) {
             continue;
         }
-
-        /* Iluminação difusa simples + luz ambiente */
-        float intensidade = matemática_máximo(0.0f, vetor3_produto_escalar(tri.normal_face, dir_luz));
-        float fator_luz = 0.25f + (0.75f * intensidade);
 
         bool face_selecionada = (modelador->modo == MODO_FACE) && tri.selecionado;
         Cor_RGBA cor_base = face_selecionada
             ? (Cor_RGBA){ .r = 255, .g = 150, .b = 50, .a = 255 }
             : tri.cor;
 
-        Vetor4 entrada[3] = {
-            matriz4_multiplicar_vetor4(vp, (Vetor4){ v0.x, v0.y, v0.z, 1.0f }),
-            matriz4_multiplicar_vetor4(vp, (Vetor4){ v1.x, v1.y, v1.z, 1.0f }),
-            matriz4_multiplicar_vetor4(vp, (Vetor4){ v2.x, v2.y, v2.z, 1.0f })
+        VérticeClip entrada[3] = {
+            { matriz4_multiplicar_vetor4(vp, (Vetor4){ v0.posição.x, v0.posição.y, v0.posição.z, 1.0f }), v0.normal },
+            { matriz4_multiplicar_vetor4(vp, (Vetor4){ v1.posição.x, v1.posição.y, v1.posição.z, 1.0f }), v1.normal },
+            { matriz4_multiplicar_vetor4(vp, (Vetor4){ v2.posição.x, v2.posição.y, v2.posição.z, 1.0f }), v2.normal }
         };
 
-        Vetor4 recortados[4];
+        VérticeClip recortados[4];
         size_t total_vértices = recortar_triângulo_plano_próximo(entrada, câmara->plano_próximo, recortados);
         if (total_vértices < 3) continue;
 
-        /* Triangulação em leque (caso o recorte gere um quadrilátero de 4 vértices) */
         for (size_t t = 1; t + 1 < total_vértices; ++t) {
-            Vetor4 c[3] = { recortados[0], recortados[t], recortados[t + 1] };
-            Vetor4 ecrã[3];
+            VérticeClip c[3] = { recortados[0], recortados[t], recortados[t + 1] };
+            VérticeProjetado proj[3];
 
             for (size_t k = 0; k < 3; ++k) {
-                float inv_w = 1.0f / c[k].w;
-                ecrã[k].x = ((c[k].x * inv_w) + 1.0f) * meia_largura;
-                ecrã[k].y = (1.0f - (c[k].y * inv_w)) * meia_altura;
-                ecrã[k].z = c[k].z * inv_w;
-                ecrã[k].w = c[k].w;
+                float inv_w = 1.0f / c[k].pos.w;
+                proj[k].ecrã.x = ((c[k].pos.x * inv_w) + 1.0f) * meia_largura;
+                proj[k].ecrã.y = (1.0f - (c[k].pos.y * inv_w)) * meia_altura;
+                proj[k].ecrã.z = c[k].pos.z * inv_w;
+                proj[k].ecrã.w = c[k].pos.w;
+                proj[k].inv_w  = inv_w;
+                proj[k].normal = c[k].normal;
             }
 
-            tela_desenhar_triângulo(tela, ecrã[0], ecrã[1], ecrã[2], cor_base, fator_luz);
+            if (modelador->sombreamento_suave) {
+                tela_desenhar_triângulo_suave(tela, proj[0], proj[1], proj[2], cor_base, dir_luz);
+            } else {
+                float intensidade = matemática_máximo(0.0f, vetor3_produto_escalar(tri.normal_face, dir_luz));
+                float fator_luz = 0.25f + (0.75f * intensidade);
+                tela_desenhar_triângulo(tela, proj[0].ecrã, proj[1].ecrã, proj[2].ecrã, cor_base, fator_luz);
+            }
 
             Cor_RGBA cor_aresta = face_selecionada
                 ? (Cor_RGBA){ .r = 255, .g = 210, .b = 120, .a = 255 }
                 : (Cor_RGBA){ .r = 25, .g = 28, .b = 32, .a = 255 };
 
-            float z0_aresta = matemática_máximo(0.0f, ecrã[0].z - desvio_z);
-            float z1_aresta = matemática_máximo(0.0f, ecrã[1].z - desvio_z);
-            float z2_aresta = matemática_máximo(0.0f, ecrã[2].z - desvio_z);
+            float z0_aresta = matemática_máximo(0.0f, proj[0].ecrã.z - desvio_z);
+            float z1_aresta = matemática_máximo(0.0f, proj[1].ecrã.z - desvio_z);
+            float z2_aresta = matemática_máximo(0.0f, proj[2].ecrã.z - desvio_z);
 
-            tela_desenhar_linha_z(tela, (int32_t)ecrã[0].x, (int32_t)ecrã[0].y, z0_aresta, (int32_t)ecrã[1].x, (int32_t)ecrã[1].y, z1_aresta, cor_aresta);
-            tela_desenhar_linha_z(tela, (int32_t)ecrã[1].x, (int32_t)ecrã[1].y, z1_aresta, (int32_t)ecrã[2].x, (int32_t)ecrã[2].y, z2_aresta, cor_aresta);
+            tela_desenhar_linha_z(tela, (int32_t)proj[0].ecrã.x, (int32_t)proj[0].ecrã.y, z0_aresta, (int32_t)proj[1].ecrã.x, (int32_t)proj[1].ecrã.y, z1_aresta, cor_aresta);
+            tela_desenhar_linha_z(tela, (int32_t)proj[1].ecrã.x, (int32_t)proj[1].ecrã.y, z1_aresta, (int32_t)proj[2].ecrã.x, (int32_t)proj[2].ecrã.y, z2_aresta, cor_aresta);
             if (t + 2 == total_vértices) {
-                tela_desenhar_linha_z(tela, (int32_t)ecrã[2].x, (int32_t)ecrã[2].y, z2_aresta, (int32_t)ecrã[0].x, (int32_t)ecrã[0].y, z0_aresta, cor_aresta);
+                tela_desenhar_linha_z(tela, (int32_t)proj[2].ecrã.x, (int32_t)proj[2].ecrã.y, z2_aresta, (int32_t)proj[0].ecrã.x, (int32_t)proj[0].ecrã.y, z0_aresta, cor_aresta);
             }
         }
     }
@@ -3574,6 +3674,9 @@ static void aplicação_processar_teclado(Aplicação *app, SDL_KeyboardEvent te
                 }
             }
             break;
+        case SDLK_N:
+            mod->sombreamento_suave = !mod->sombreamento_suave;
+            break;
         case SDLK_DELETE:
             if (malha_apagar_seleção(&mod->malha_ativa, mod->modo)) {
                 histórico_registar(&app->histórico, &mod->malha_ativa);
@@ -3779,6 +3882,7 @@ int main(int argc, char *argv[]) {
  *   - [A]           : Limpar seleção atual
  *   - [S]           : Exportar malha atual para "modelo_exportado.obj"
  *   - [O]           : Importar malha a partir de "modelo_exportado.obj"
+ *   - [N]           : Alternar entre sombreamento suave e plano
  *   - [Setas / PgUp / PgDn] : Mover seleção em passos fixos nos eixos X, Z e Y
  *
  * HISTÓRICO DE AÇÕES:
