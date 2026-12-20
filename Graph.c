@@ -20,8 +20,11 @@ bool equal_unsigned_arrays(unsigned n, const unsigned a[n], const unsigned b[n])
 bool uf_union(unsigned parent[], unsigned i, unsigned j);
 bool **allocateFalseMatrix(unsigned m, unsigned n);
 unsigned count_subset_elements(unsigned n, const bool set[n]);
+
+unsigned calculate_hadamard_denominator_bound(unsigned n);
 unsigned unsignedMinimum(unsigned a, unsigned b);
 unsigned unsignedMaximum(unsigned a, unsigned b);
+unsigned count_matched_edges(unsigned n, const unsigned matching[n]);
 unsigned uf_find(unsigned parent[], unsigned i);
 
 void sort_doubles_ascending(unsigned n, double arr[n]);
@@ -60,7 +63,7 @@ bool is_eulerian_undirected(const Graph *g);
 bool is_weakly_connected(const Graph *g);
 bool is_strongly_connected(const Graph *g);
 bool isBipartite(const Graph *g);
-bool isUndirected(const Graph *g);
+bool is_undirected(const Graph *g);
 bool has_parallel_edges(const Graph *g);
 bool is_directed_forest(const Graph *g);
 bool is_undirected_forest(const Graph *g);
@@ -100,6 +103,9 @@ bool is_comparability_graph(const Graph *g);
 bool is_threshold_graph(const Graph *g);
 bool is_strongly_regular(const Graph *g);
 bool is_claw_free(const Graph *g);
+bool is_biconnected(const Graph *g);
+bool is_bridge_free(const Graph *g);
+bool is_dag(const Graph *g);
 bool isKRegular(const Graph *g, unsigned k);
 bool is_k_connected(const Graph *g, unsigned k);
 bool is_proper_coloring(const Graph *g, const unsigned *coloring);
@@ -345,6 +351,9 @@ unsigned calculate_boxicity(const Graph *g);
 unsigned calculate_domatic_number(const Graph *g);
 unsigned calculate_odd_girth(const Graph *g);
 unsigned calculate_arboricity(const Graph *g);
+unsigned count_bridges(const Graph *g);
+unsigned calculate_matching_number(const Graph *g);
+unsigned calculate_edge_cover_number(const Graph *g);
 unsigned countSelfLoopsAtVertex(const Graph *g, unsigned v);
 unsigned get_out_degree(const Graph *g, unsigned v);
 unsigned getInDegree(const Graph *g, unsigned v);
@@ -618,12 +627,29 @@ unsigned count_subset_elements(unsigned n, const bool set[n]) {
   return size;
 }
 
+
+
+unsigned calculate_hadamard_denominator_bound(unsigned n) {
+  unsigned bound = 1;
+  for (unsigned i = 0; i < (n + 1) / 2; i++) bound *= (n + 1);
+  return bound;
+}
+
 unsigned unsignedMinimum(unsigned a, unsigned b) {
   return a <= b ? a : b;
 }
 
 unsigned unsignedMaximum(unsigned a, unsigned b) {
   return a >= b ? a : b;
+}
+
+unsigned count_matched_edges(unsigned n, const unsigned matching[n]) {
+  if (!matching) return 0;
+  unsigned count = 0;
+  for (unsigned v = 0; v < n; v++)
+    if (matching[v] < n && matching[v] > v)
+      count++;
+  return count;
 }
 
 unsigned uf_find(unsigned parent[], unsigned i) {
@@ -968,7 +994,7 @@ bool is_eulerian_directed(const Graph *g) {
 }
 
 bool is_eulerian_undirected(const Graph *g) {
-  if (!is_valid(g) || g->size == 0 || !isUndirected(g)) return false;
+  if (!is_valid(g) || g->size == 0 || !is_undirected(g)) return false;
 
   unsigned start = UINT_MAX;
   for (unsigned u = 0; u < g->size; u++) {
@@ -1031,7 +1057,7 @@ bool isBipartite(const Graph *g) {
   return true;
 }
 
-bool isUndirected(const Graph *g) {
+bool is_undirected(const Graph *g) {
   if (!g) return false;
   if (g->size == 0) return true;
   if (!g->edges) return false;
@@ -1061,7 +1087,7 @@ bool is_directed_forest(const Graph *g) {
 }
 
 bool is_undirected_forest(const Graph *g) {
-  return isUndirected(g) && !has_self_loops(g) && count_undirected_edges(g) == g->size - count_components(g);
+  return is_undirected(g) && !has_self_loops(g) && count_undirected_edges(g) == g->size - count_components(g);
 }
 
 bool is_directed_tree(const Graph *g) {
@@ -1070,7 +1096,7 @@ bool is_directed_tree(const Graph *g) {
 
 bool is_undirected_tree(const Graph *g) {
   return is_valid(g) && g->size > 0 && is_weakly_connected(g) &&
-    isUndirected(g) && !has_self_loops(g) && count_undirected_edges(g) == g->size - 1;
+    is_undirected(g) && !has_self_loops(g) && count_undirected_edges(g) == g->size - 1;
 }
 
 bool is_directed_path_graph(const Graph *g) {
@@ -1133,11 +1159,11 @@ bool is_undirected_path_graph(const Graph *g) {
 }
 
 bool isCycleGraph(const Graph *g) {
-  return getSize(g) >= 3 && !has_self_loops(g) && !has_parallel_edges(g) && isUndirected(g) && is_weakly_connected(g) && isKRegular(g, 2);
+  return getSize(g) >= 3 && !has_self_loops(g) && !has_parallel_edges(g) && is_undirected(g) && is_weakly_connected(g) && isKRegular(g, 2);
 }
 
 bool isStarGraph(const Graph *g) {
-  if (!g || g->size < 2 || !isUndirected(g)) return false;
+  if (!g || g->size < 2 || !is_undirected(g)) return false;
   unsigned count = 0;
   for (unsigned v = 0; v < g->size; v++)
     if (get_out_degree(g, v) == g->size - 1)
@@ -1148,7 +1174,7 @@ bool isStarGraph(const Graph *g) {
 }
 
 bool is_wheel_graph(const Graph *g) {
-  if (!is_valid(g) || g->size < 4 || !isUndirected(g)) return false;
+  if (!is_valid(g) || g->size < 4 || !is_undirected(g)) return false;
   unsigned hub = UINT_MAX;
   unsigned hubCount = 0;
   for (unsigned v = 0; v < g->size; v++)
@@ -1225,7 +1251,7 @@ bool has_directed_cycle(const Graph *g) {
 }
 
 bool has_undirected_cycle(const Graph *g) {
-  return isUndirected(g) && !is_undirected_forest(g);
+  return is_undirected(g) && !is_undirected_forest(g);
 }
 
 bool hasNegativeCycle(const Graph *g) {
@@ -1270,7 +1296,7 @@ bool is_chordal(const Graph *g) {
 }
 
 bool is_strongly_chordal(const Graph *g) {
-  if (!is_valid(g) || !isUndirected(g)) return false;
+  if (!is_valid(g) || !is_undirected(g)) return false;
   Graph *copy = copy_graph(g);
   if (!copy) return false;
   while (copy->size > 0) {
@@ -1560,13 +1586,13 @@ bool is_panconnected(const Graph *g) {
 }
 
 bool is_cactus(const Graph *g) {
-  if (!is_valid(g) || !isUndirected(g) || !is_weakly_connected(g) || has_self_loops(g) || has_parallel_edges(g))
+  if (!is_valid(g) || !is_undirected(g) || !is_weakly_connected(g) || has_self_loops(g) || has_parallel_edges(g))
     return false;
   return count_simple_cycles(g) == count_undirected_edges(g) + 1 - g->size;
 }
 
 bool is_split_graph(const Graph *g) {
-  if (!is_valid(g) || !isUndirected(g)) return false;
+  if (!is_valid(g) || !is_undirected(g)) return false;
   if (has_self_loops(g) || has_parallel_edges(g)) return false;
   unsigned n = g->size;
   if (n <= 2) return true;
@@ -1595,7 +1621,7 @@ bool is_split_graph(const Graph *g) {
 }
 
 bool is_cograph(const Graph *g) {
-  if (!is_valid(g) || !isUndirected(g)) return false;
+  if (!is_valid(g) || !is_undirected(g)) return false;
   unsigned n = g->size;
   for (unsigned a = 0; a < n; a++)
     for (unsigned b = 0; b < n; b++) {
@@ -1633,7 +1659,7 @@ static bool orient_and_propagate(unsigned n, bool adj[n][n], int dir[n][n], unsi
 }
 
 bool is_comparability_graph(const Graph *g) {
-  if (!is_valid(g) || !isUndirected(g)) return false;
+  if (!is_valid(g) || !is_undirected(g)) return false;
   if (has_self_loops(g) || has_parallel_edges(g)) return false;
   unsigned n = g->size;
   if (n <= 2) return true;
@@ -1665,7 +1691,7 @@ bool is_comparability_graph(const Graph *g) {
 }
 
 bool is_threshold_graph(const Graph *g) {
-  if (!is_valid(g) || !isUndirected(g)) return false;
+  if (!is_valid(g) || !is_undirected(g)) return false;
   if (has_self_loops(g) || has_parallel_edges(g)) return false;
   unsigned n = g->size;
   if (n <= 1) return true;
@@ -1694,7 +1720,7 @@ bool is_threshold_graph(const Graph *g) {
 }
 
 bool is_strongly_regular(const Graph *g) {
-  if (!is_valid(g) || !isUndirected(g)) return false;
+  if (!is_valid(g) || !is_undirected(g)) return false;
   if (has_self_loops(g) || has_parallel_edges(g)) return false;
   unsigned n = g->size;
   if (n < 3) return false;
@@ -1720,7 +1746,7 @@ bool is_strongly_regular(const Graph *g) {
 }
 
 bool is_claw_free(const Graph *g) {
-  if (!is_valid(g) || !isUndirected(g)) return false;
+  if (!is_valid(g) || !is_undirected(g)) return false;
   unsigned n = g->size;
   for (unsigned center = 0; center < n; center++)
     for (unsigned a = 0; a < n; a++) {
@@ -1735,6 +1761,26 @@ bool is_claw_free(const Graph *g) {
       }
     }
   return true;
+}
+
+bool is_biconnected(const Graph *g) {
+  return is_valid(g) && is_undirected(g) && is_k_connected(g, 2);
+}
+
+bool is_bridge_free(const Graph *g) {
+  if (!is_valid(g) || !is_undirected(g))
+    return false;
+
+  for (unsigned u = 0; u < g->size; u++)
+    for (Edge *e = g->edges[u]; e; e = e->next)
+      if (u < e->destination && is_undirected_bridge(g, u, e->destination))
+        return false;
+
+  return true;
+}
+
+bool is_dag(const Graph *g) {
+  return is_valid(g) && !has_directed_cycle(g);
 }
 
 bool isKRegular(const Graph *g, unsigned k) {
@@ -1851,7 +1897,7 @@ bool is_simplicial(const Graph *g, unsigned v) {
 }
 
 bool is_simple_vertex(const Graph *g, unsigned v) {
-  if (!is_valid(g) || !isUndirected(g) || v >= g->size) return false;
+  if (!is_valid(g) || !is_undirected(g) || v >= g->size) return false;
   for (unsigned x = 0; x < g->size; x++)
     if (x == v || has_directed_edge(g, v, x))
       for (unsigned y = 0; y < g->size; y++)
@@ -2197,7 +2243,7 @@ bool is_simple_directed_cycle(const Graph *g, const unsigned *sequence, unsigned
 }
 
 bool is_simple_undirected_cycle(const Graph *g, const unsigned *sequence, unsigned length) {
-  if (!is_valid(g) || length < 4 || !isUndirected(g)) return false;
+  if (!is_valid(g) || length < 4 || !is_undirected(g)) return false;
   return is_simple_directed_cycle(g, sequence, length);
 }
 
@@ -2205,7 +2251,7 @@ bool is_hamiltonian_cycle(const Graph *g, const unsigned *sequence, unsigned len
   if (!is_valid(g) || !sequence || g->size == 0) return false;
   if (length == 0 || length - 1 != g->size) return false;
   if (sequence[0] != sequence[length - 1]) return false;
-  if (isUndirected(g) && g->size < 3) return false;
+  if (is_undirected(g) && g->size < 3) return false;
   return isHamiltonianPath(g, sequence, length - 1) && has_directed_edge(g, sequence[length - 2], sequence[length - 1]);
 }
 
@@ -3324,7 +3370,7 @@ static void graph_to_canonical_string_recursive(const Graph *g, unsigned *permut
 }
 
 [[nodiscard]] Graph *create_undirected_barycentric_subdivision(const Graph *g) {
-  if (!is_valid(g) || !isUndirected(g)) return nullptr;
+  if (!is_valid(g) || !is_undirected(g)) return nullptr;
   unsigned n = g->size, m = count_undirected_edges(g);
   Graph *sub = create_graph(n + m);
   if (!sub) return nullptr;
@@ -3475,7 +3521,7 @@ static void create_cactus_graph_dfs(
 }
 
 [[nodiscard]] Graph *create_cactus_graph(const Graph *g) {
-  if (!is_valid(g) || !isUndirected(g) || !is_weakly_connected(g))
+  if (!is_valid(g) || !is_undirected(g) || !is_weakly_connected(g))
     return nullptr;
 
   Graph *cactus = create_graph(g->size);
@@ -3870,7 +3916,7 @@ static void create_cactus_graph_dfs(
 }
 
 [[nodiscard]] Graph *create_mycielskian(const Graph *g) {
-  if (!is_valid(g) || !isUndirected(g)) return nullptr;
+  if (!is_valid(g) || !is_undirected(g)) return nullptr;
   unsigned n = g->size;
   if (n == 0) return create_graph(0);
 
@@ -5292,11 +5338,11 @@ unsigned count_simple_cycles(const Graph *g) {
       if (canonical) count++;
     } while (next_permutation(g->size, p));
   }
-  return isUndirected(g) ? count / 2 : count;
+  return is_undirected(g) ? count / 2 : count;
 }
 
 unsigned calculate_boxicity(const Graph *g) {
-  if (!is_valid(g) || !isUndirected(g)) return 0;
+  if (!is_valid(g) || !is_undirected(g)) return 0;
   if (has_self_loops(g) || has_parallel_edges(g)) return 0;
   unsigned n = g->size;
   if (n <= 1) return 0;
@@ -5400,7 +5446,7 @@ unsigned calculate_boxicity(const Graph *g) {
 }
 
 unsigned calculate_domatic_number(const Graph *g) {
-  if (!is_valid(g) || !isUndirected(g) || g->size == 0) return 0;
+  if (!is_valid(g) || !is_undirected(g) || g->size == 0) return 0;
   unsigned n = g->size;
 
   // Build closed neighborhood adjacency matrix: closed_adj[u][v] is true iff u == v or {u, v} in E
@@ -5476,7 +5522,7 @@ unsigned calculate_domatic_number(const Graph *g) {
 }
 
 unsigned calculate_odd_girth(const Graph *g) {
-  if (!is_valid(g) || !isUndirected(g) || g->size == 0) return UINT_MAX;
+  if (!is_valid(g) || !is_undirected(g) || g->size == 0) return UINT_MAX;
   unsigned n = g->size;
   unsigned best = UINT_MAX;
 
@@ -5511,7 +5557,7 @@ unsigned calculate_odd_girth(const Graph *g) {
 }
 
 unsigned calculate_arboricity(const Graph *g) {
-  if (!is_valid(g) || !isUndirected(g) || g->size < 2) return 0;
+  if (!is_valid(g) || !is_undirected(g) || g->size < 2) return 0;
   unsigned n = g->size;
   unsigned max_arboricity = 0;
 
@@ -5532,6 +5578,34 @@ unsigned calculate_arboricity(const Graph *g) {
       max_arboricity = needed;
   }
   return max_arboricity;
+}
+
+unsigned count_bridges(const Graph *g) {
+  if (!is_valid(g) || !is_undirected(g))
+    return 0;
+
+  Graph *bridges = find_undirected_bridges(g);
+  if (!bridges)
+    return 0;
+
+  unsigned count = count_undirected_edges(bridges);
+  destroy_graph(bridges);
+  return count;
+}
+
+unsigned calculate_matching_number(const Graph *g) {
+  if (!is_valid(g) || g->size < 2) return 0;
+  unsigned *matching = find_maximum_unweighted_matching(g);
+  if (!matching) return 0;
+  unsigned count = count_matched_edges(g->size, matching);
+  free(matching);
+  return count;
+}
+
+unsigned calculate_edge_cover_number(const Graph *g) {
+  if (!is_valid(g) || !is_undirected(g) || g->size == 0 || has_isolated_vertices(g))
+    return 0;
+  return g->size - calculate_matching_number(g);
 }
 
 unsigned countSelfLoopsAtVertex(const Graph *g, unsigned v) {
@@ -8605,7 +8679,7 @@ double calculatePathWeight(const Graph *g, const unsigned *path, unsigned length
 }
 
 [[nodiscard]] double *calculate_chromatic_polynomial(const Graph *g) {
-  if (!is_valid(g) || !isUndirected(g)) return nullptr;
+  if (!is_valid(g) || !is_undirected(g)) return nullptr;
   unsigned n = g->size;
 
   double *coeffs = calloc(n + 1, sizeof(double));
@@ -9194,7 +9268,7 @@ double calculatePathWeight(const Graph *g, const unsigned *path, unsigned length
 }
 
 [[nodiscard]] double **calculate_tutte_polynomial(const Graph *g) {
-  if (!is_valid(g) || !isUndirected(g)) return nullptr;
+  if (!is_valid(g) || !is_undirected(g)) return nullptr;
   unsigned n = g->size;
   unsigned m = count_undirected_edges(g);
 
