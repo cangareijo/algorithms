@@ -227,14 +227,15 @@ void malha_extrudir_faces_selecionadas(Malha *malha, float distância);
 bool malha_subdividir(Malha *malha, bool apenas_selecionados);
 void malha_escalar_seleção(Malha *malha, Vetor3 pivô, Eixo_Gizmo eixo, float fator);
 bool malha_apagar_seleção(Malha *malha, Modo_Edição modo);
+void malha_limpar_seleção(Malha *malha);
 size_t malha_fundir_vértices_próximos(Malha *malha, float distância_máxima, bool apenas_selecionados);
+bool malha_inserir_faces_selecionadas(Malha *malha, float fator_inserção);
 void malha_criar_plano(Malha *malha, float tamanho);
 void malha_criar_cubo(Malha *malha, float tamanho);
 void malha_criar_cilindro(Malha *malha, float raio, float altura, uint32_t segmentos);
 void malha_criar_esfera_uv(Malha *malha, float raio, uint32_t fatias, uint32_t anéis);
 bool malha_importar_obj(Malha *malha, const char *caminho);
 bool malha_exportar_obj(const Malha *malha, const char *caminho_ficheiro);
-void malha_limpar_seleção(Malha *malha);
 
 void histórico_registar(Histórico_Ações *histórico, const Malha *malha);
 bool histórico_desfazer(Histórico_Ações *histórico, Malha *malha);
@@ -1282,7 +1283,6 @@ void malha_rodar_seleção(Malha *malha, Vetor3 pivô, Eixo_Gizmo eixo, float â
         }
     }
 
-    free(marcados);
     if (houve_alteração) {
         malha_recalcular_normais(malha);
     }
@@ -1311,7 +1311,6 @@ void malha_escalar_seleção(Malha *malha, Vetor3 pivô, Eixo_Gizmo eixo, float 
         }
     }
 
-    free(marcados);
     if (houve_alteração) {
         malha_recalcular_normais(malha);
     }
@@ -1514,6 +1513,160 @@ size_t malha_fundir_vértices_próximos(Malha *malha, float distância_máxima, 
     malha_recalcular_normais(malha);
 
     return vértices_fundidos;
+}
+
+static bool aresta_é_contorno_seleção(
+    const Malha *malha,
+    size_t contagem_tri_inicial,
+    size_t índice_tri_atual,
+    uint32_t a0,
+    uint32_t a1
+) {
+    for (size_t j = 0; j < contagem_tri_inicial; ++j) {
+        if (índice_tri_atual == j || !malha->triângulos[j].selecionado) {
+            continue;
+        }
+        const uint32_t *u = malha->triângulos[j].índices;
+        if ((u[0] == a1 && u[1] == a0) ||
+            (u[1] == a1 && u[2] == a0) ||
+            (u[2] == a1 && u[0] == a0)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool criar_vértices_inseridos(
+    Malha *malha,
+    size_t contagem_tri_inicial,
+    size_t contagem_vért_inicial,
+    Vetor3 centroide,
+    float fator_inserção,
+    uint32_t *mapa_vértices
+) {
+    for (size_t i = 0; i < contagem_tri_inicial; ++i) {
+        if (!malha->triângulos[i].selecionado) {
+            continue;
+        }
+
+        for (int k = 0; k < 3; ++k) {
+            uint32_t idx_antigo = malha->triângulos[i].índices[k];
+            if (idx_antigo >= contagem_vért_inicial || mapa_vértices[idx_antigo] != UINT32_MAX) {
+                continue;
+            }
+
+            Vértice novo_v = malha->vértices[idx_antigo];
+            Vetor3 direção_centro = vetor3_subtrair(centroide, novo_v.posição);
+            novo_v.posição = vetor3_somar(novo_v.posição, vetor3_escalar(direção_centro, fator_inserção));
+            novo_v.selecionado = true;
+
+            uint32_t idx_novo = 0;
+            if (!malha_adicionar_vértice(malha, novo_v, &idx_novo)) {
+                return false;
+            }
+            mapa_vértices[idx_antigo] = idx_novo;
+        }
+    }
+    return true;
+}
+
+bool malha_inserir_faces_selecionadas(Malha *malha, float fator_inserção) {
+    if (!malha || malha->contagem_triângulos == 0) {
+        return false;
+    }
+
+    float fator = matemática_limitar(fator_inserção, 0.01f, 0.99f);
+    size_t contagem_tri_inicial = malha->contagem_triângulos;
+    size_t contagem_vért_inicial = malha->contagem_vértices;
+
+    bool *marcados = malha_obter_máscara_vértices_selecionados(malha);
+    if (!marcados) {
+        return false;
+    }
+
+    /* 1. Calcular centroide dos vértices das faces selecionadas */
+    memória_zerar(marcados, contagem_vért_inicial * sizeof(bool));
+    Vetor3 soma = { 0.0f, 0.0f, 0.0f };
+    size_t total_vértices_sel = 0;
+
+    for (size_t i = 0; i < contagem_tri_inicial; ++i) {
+        if (!malha->triângulos[i].selecionado) continue;
+        for (int k = 0; k < 3; ++k) {
+            uint32_t idx = malha->triângulos[i].índices[k];
+            if (!marcados[idx]) {
+                marcados[idx] = true;
+                soma = vetor3_somar(soma, malha->vértices[idx].posição);
+                total_vértices_sel++;
+            }
+        }
+    }
+
+    if (total_vértices_sel == 0) {
+        return false;
+    }
+
+    Vetor3 centroide = vetor3_escalar(soma, 1.0f / (float)total_vértices_sel);
+
+    uint32_t *mapa_vértices = malloc(contagem_vért_inicial * sizeof(uint32_t));
+    if (!mapa_vértices) {
+        return false;
+    }
+    for (size_t i = 0; i < contagem_vért_inicial; ++i) {
+        mapa_vértices[i] = UINT32_MAX;
+    }
+
+    /* 2. Criar vértices interiores contraídos */
+    if (!criar_vértices_inseridos(malha, contagem_tri_inicial, contagem_vért_inicial, centroide, fator, mapa_vértices)) {
+        free(mapa_vértices);
+        return false;
+    }
+
+    /* 3. Gerar o anel de borda entre o contorno exterior e os novos vértices */
+    for (size_t i = 0; i < contagem_tri_inicial; ++i) {
+        if (!malha->triângulos[i].selecionado) continue;
+
+        uint32_t v[3] = {
+            malha->triângulos[i].índices[0],
+            malha->triângulos[i].índices[1],
+            malha->triângulos[i].índices[2]
+        };
+
+        for (int aresta = 0; aresta < 3; ++aresta) {
+            uint32_t a0 = v[aresta];
+            uint32_t a1 = v[(aresta + 1) % 3];
+
+            if (aresta_é_contorno_seleção(malha, contagem_tri_inicial, i, a0, a1)) {
+                uint32_t b0 = mapa_vértices[a0];
+                uint32_t b1 = mapa_vértices[a1];
+                Cor_RGBA cor_borda = malha->triângulos[i].cor;
+
+                malha_adicionar_triângulo(malha, (Triângulo){
+                    .índices = { a0, a1, b1 },
+                    .cor = cor_borda,
+                    .selecionado = false
+                });
+                malha_adicionar_triângulo(malha, (Triângulo){
+                    .índices = { a0, b1, b0 },
+                    .cor = cor_borda,
+                    .selecionado = false
+                });
+            }
+        }
+    }
+
+    /* 4. Atualizar os triângulos interiores para os novos vértices contraídos */
+    for (size_t i = 0; i < contagem_tri_inicial; ++i) {
+        if (malha->triângulos[i].selecionado) {
+            malha->triângulos[i].índices[0] = mapa_vértices[malha->triângulos[i].índices[0]];
+            malha->triângulos[i].índices[1] = mapa_vértices[malha->triângulos[i].índices[1]];
+            malha->triângulos[i].índices[2] = mapa_vértices[malha->triângulos[i].índices[2]];
+        }
+    }
+
+    free(mapa_vértices);
+    malha_recalcular_normais(malha);
+    malha_reconstruir_arestas(malha);
+    return true;
 }
 
 void malha_extrudir_faces_selecionadas(Malha *malha, float distância) {
@@ -3414,6 +3567,13 @@ static void aplicação_processar_teclado(Aplicação *app, SDL_KeyboardEvent te
         case SDLK_X:
             mod->ferramenta = FERRAMENTA_ESCALAR;
             break;
+        case SDLK_I:
+            if (mod->modo == MODO_FACE) {
+                if (malha_inserir_faces_selecionadas(&mod->malha_ativa, 0.25f)) {
+                    histórico_registar(&app->histórico, &mod->malha_ativa);
+                }
+            }
+            break;
         case SDLK_DELETE:
             if (malha_apagar_seleção(&mod->malha_ativa, mod->modo)) {
                 histórico_registar(&app->histórico, &mod->malha_ativa);
@@ -3614,6 +3774,7 @@ int main(int argc, char *argv[]) {
  *   - [E]           : Extrudir faces selecionadas (no Modo Face)
  *   - [D]           : Subdividir faces selecionadas (ou toda a malha se nada estiver selecionado)
  *   - [M]           : Fundir vértices próximos (selecionados ou duplicados)
+ *   - [I]           : Inserir face (Inset) nas faces selecionadas (no Modo Face)
  *   - [Delete]      : Apagar elementos selecionados (faces, arestas ou vértices)
  *   - [A]           : Limpar seleção atual
  *   - [S]           : Exportar malha atual para "modelo_exportado.obj"
