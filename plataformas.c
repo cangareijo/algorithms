@@ -140,9 +140,20 @@ typedef struct {
 } CanalÁudio;
 
 typedef struct {
+    float freq_melodia;
+    float freq_baixo;
+    float duração;
+} NotaMusical;
+
+typedef struct {
     SDL_AudioStream* fluxo;
     CanalÁudio canais[MÁX_CANAIS_ÁUDIO];
     uint32_t semente_ruído;
+    size_t índice_nota_música;
+    float tempo_nota_música;
+    float fase_melodia;
+    float fase_baixo;
+    bool música_ativa;
 } SistemaÁudio;
 
 typedef struct {
@@ -271,6 +282,7 @@ void renderizar_jogo(Tela* tela, const EstadoJogo* jogo);
 bool inicializar_áudio(SistemaÁudio* áudio);
 void libertar_áudio(SistemaÁudio* áudio);
 void tocar_som(SistemaÁudio* áudio, TipoSom tipo);
+static float gerar_amostra_música(SistemaÁudio* áudio, float passo_tempo);
 static float gerar_amostra_canal(CanalÁudio* canal, uint32_t* semente);
 void atualizar_áudio(SistemaÁudio* áudio, float delta_tempo);
 
@@ -1410,7 +1422,10 @@ static void renderizar_partículas(
 // ============================================================================
 
 bool inicializar_áudio(SistemaÁudio* áudio) {
-    *áudio = (SistemaÁudio){ .semente_ruído = 0x12345678u };
+    *áudio = (SistemaÁudio){
+        .semente_ruído = 0x12345678u,
+        .música_ativa  = true
+    };
 
     if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
         return false;
@@ -1431,6 +1446,49 @@ bool inicializar_áudio(SistemaÁudio* áudio) {
 
     SDL_ResumeAudioStreamDevice(áudio->fluxo);
     return true;
+}
+
+static float gerar_amostra_música(SistemaÁudio* áudio, float passo_tempo) {
+    if (!áudio->música_ativa) return 0.0f;
+
+    static constexpr NotaMusical PARTITURA[] = {
+        // Compasso 1 (Dó Maior)
+        { 523.25f, 130.81f, 0.28f }, { 659.25f, 130.81f, 0.28f },
+        { 783.99f, 196.00f, 0.28f }, { 659.25f, 196.00f, 0.28f },
+        // Compasso 2 (Lá Menor)
+        { 587.33f, 110.00f, 0.28f }, { 523.25f, 110.00f, 0.28f },
+        { 440.00f, 164.81f, 0.28f }, { 523.25f, 164.81f, 0.28f },
+        // Compasso 3 (Fá Maior)
+        { 440.00f,  87.31f, 0.28f }, { 523.25f,  87.31f, 0.28f },
+        { 659.25f, 130.81f, 0.28f }, { 587.33f, 130.81f, 0.28f },
+        // Compasso 4 (Sol Maior)
+        { 392.00f,  98.00f, 0.28f }, { 493.88f,  98.00f, 0.28f },
+        { 587.33f, 146.83f, 0.28f }, { 493.88f, 146.83f, 0.28f }
+    };
+    constexpr size_t TOTAL_NOTAS = sizeof(PARTITURA) / sizeof(PARTITURA[0]);
+
+    const NotaMusical* nota = &PARTITURA[áudio->índice_nota_música];
+    áudio->tempo_nota_música += passo_tempo;
+
+    if (áudio->tempo_nota_música >= nota->duração) {
+        áudio->tempo_nota_música -= nota->duração;
+        áudio->índice_nota_música = (áudio->índice_nota_música + 1) % TOTAL_NOTAS;
+        nota = &PARTITURA[áudio->índice_nota_música];
+    }
+
+    float progresso   = áudio->tempo_nota_música / nota->duração;
+    float env_melodia = (progresso < 0.05f) ? (progresso / 0.05f) : (1.0f - (progresso - 0.05f) * 0.75f);
+    float env_baixo   = (progresso < 0.04f) ? (progresso / 0.04f) : (1.0f - (progresso - 0.04f) * 0.85f);
+
+    áudio->fase_melodia += nota->freq_melodia * passo_tempo;
+    if (áudio->fase_melodia >= 1.0f) áudio->fase_melodia -= 1.0f;
+    float onda_melodia = 4.0f * valor_absoluto(áudio->fase_melodia - 0.5f) - 1.0f;
+
+    áudio->fase_baixo += nota->freq_baixo * passo_tempo;
+    if (áudio->fase_baixo >= 1.0f) áudio->fase_baixo -= 1.0f;
+    float onda_baixo = matemática_seno(áudio->fase_baixo * DOIS_PI);
+
+    return (onda_melodia * env_melodia * 0.045f) + (onda_baixo * env_baixo * 0.065f);
 }
 
 void libertar_áudio(SistemaÁudio* áudio) {
@@ -1534,8 +1592,9 @@ static float gerar_amostra_canal(CanalÁudio* canal, uint32_t* semente) {
 void atualizar_áudio(SistemaÁudio* áudio, float delta_tempo) {
     if (!áudio || !áudio->fluxo) return;
 
-    // Mantém cerca de 2 frames de áudio à frente na fila para evitar cortes
     constexpr int AMOSTRAS_ALVO = (TAXA_AMOSTRAGEM_ÁUDIO / 30);
+    constexpr float PASSO_TEMPO = 1.0f / (float)TAXA_AMOSTRAGEM_ÁUDIO;
+
     int bytes_na_fila = SDL_GetAudioStreamQueued(áudio->fluxo);
     int amostras_na_fila = bytes_na_fila / (int)sizeof(float);
 
@@ -1545,7 +1604,7 @@ void atualizar_áudio(SistemaÁudio* áudio, float delta_tempo) {
 
     float buffer[2048];
     for (int s = 0; s < amostras_gerar; s++) {
-        float mistura = 0.0f;
+        float mistura = gerar_amostra_música(áudio, PASSO_TEMPO);
         for (size_t c = 0; c < MÁX_CANAIS_ÁUDIO; c++) {
             if (áudio->canais[c].ativo) {
                 mistura += gerar_amostra_canal(&áudio->canais[c], &áudio->semente_ruído);
@@ -2104,6 +2163,9 @@ int main(void) {
             if (evento.type == SDL_EVENT_QUIT ||
                 (evento.type == SDL_EVENT_KEY_DOWN && evento.key.scancode == SDL_SCANCODE_ESCAPE)) {
                 a_correr = false;
+            }
+            if (evento.type == SDL_EVENT_KEY_DOWN && evento.key.scancode == SDL_SCANCODE_M) {
+                áudio.música_ativa = !áudio.música_ativa;
             }
         }
 
