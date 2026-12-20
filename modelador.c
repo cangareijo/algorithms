@@ -592,8 +592,8 @@ static bool ponto_3d_para_ecrã(Matriz4 vp, Vetor3 ponto, uint32_t largura, uint
     return true;
 }
 
-static bool ponto_dentro_caixa(int32_t px, int32_t py, int32_t min_x, int32_t min_y, int32_t max_x, int32_t max_y) {
-    return px >= min_x && px <= max_x && py >= min_y && py <= max_y;
+static bool ponto_dentro_caixa(int32_t px, int32_t py, int32_t mín_x, int32_t mín_y, int32_t máx_x, int32_t máx_y) {
+    return px >= mín_x && px <= máx_x && py >= mín_y && py <= máx_y;
 }
 
 /* --- Interseção e Ray Picking --- */
@@ -1869,17 +1869,17 @@ static uint32_t obter_ou_criar_vértice_médio(
     size_t *contagem_registo
 ) {
     /* Ordenar índices para que (A, B) e (B, A) sejam tratados como a mesma aresta */
-    uint32_t min_v = v0 < v1 ? v0 : v1;
-    uint32_t max_v = v0 > v1 ? v0 : v1;
+    uint32_t mín_v = v0 < v1 ? v0 : v1;
+    uint32_t máx_v = v0 > v1 ? v0 : v1;
 
     for (size_t i = 0; i < *contagem_registo; ++i) {
-        if (registo[i].v0 == min_v && registo[i].v1 == max_v) {
+        if (registo[i].v0 == mín_v && registo[i].v1 == máx_v) {
             return registo[i].índice_médio;
         }
     }
 
-    Vetor3 p0 = malha->vértices[min_v].posição;
-    Vetor3 p1 = malha->vértices[max_v].posição;
+    Vetor3 p0 = malha->vértices[mín_v].posição;
+    Vetor3 p1 = malha->vértices[máx_v].posição;
 
     Vértice novo_vértice = {
         .posição = {
@@ -1887,17 +1887,17 @@ static uint32_t obter_ou_criar_vértice_médio(
             .y = (p0.y + p1.y) * 0.5f,
             .z = (p0.z + p1.z) * 0.5f
         },
-        .selecionado = malha->vértices[min_v].selecionado && malha->vértices[max_v].selecionado
+        .selecionado = malha->vértices[mín_v].selecionado && malha->vértices[máx_v].selecionado
     };
 
     uint32_t novo_índice = 0;
     if (!malha_adicionar_vértice(malha, novo_vértice, &novo_índice)) {
-        return min_v;
+        return mín_v;
     }
 
     registo[*contagem_registo] = (Aresta_Dividida){
-        .v0 = min_v,
-        .v1 = max_v,
+        .v0 = mín_v,
+        .v1 = máx_v,
         .índice_médio = novo_índice
     };
     (*contagem_registo)++;
@@ -2278,17 +2278,17 @@ void tela_desenhar_triângulo(Tela *tela, Vetor4 v0, Vetor4 v1, Vetor4 v2, Cor_R
     float inv_área = 1.0f / área;
 
     /* 2. Calcular a caixa envolvente (bounding box) e recortar aos limites do ecrã */
-    int32_t min_x = matemática_chão(matemática_mínimo(v0.x, matemática_mínimo(v1.x, v2.x)));
-    int32_t min_y = matemática_chão(matemática_mínimo(v0.y, matemática_mínimo(v1.y, v2.y)));
-    int32_t max_x = matemática_teto(matemática_máximo(v0.x, matemática_máximo(v1.x, v2.x)));
-    int32_t max_y = matemática_teto(matemática_máximo(v0.y, matemática_máximo(v1.y, v2.y)));
+    int32_t mín_x = matemática_chão(matemática_mínimo(v0.x, matemática_mínimo(v1.x, v2.x)));
+    int32_t mín_y = matemática_chão(matemática_mínimo(v0.y, matemática_mínimo(v1.y, v2.y)));
+    int32_t máx_x = matemática_teto(matemática_máximo(v0.x, matemática_máximo(v1.x, v2.x)));
+    int32_t máx_y = matemática_teto(matemática_máximo(v0.y, matemática_máximo(v1.y, v2.y)));
 
-    if (min_x < 0) min_x = 0;
-    if (min_y < 0) min_y = 0;
-    if (max_x >= (int32_t)tela->largura) max_x = (int32_t)tela->largura - 1;
-    if (max_y >= (int32_t)tela->altura)  max_y = (int32_t)tela->altura - 1;
+    if (mín_x < 0) mín_x = 0;
+    if (mín_y < 0) mín_y = 0;
+    if (máx_x >= (int32_t)tela->largura) máx_x = (int32_t)tela->largura - 1;
+    if (máx_y >= (int32_t)tela->altura)  máx_y = (int32_t)tela->altura - 1;
 
-    if (min_x > max_x || min_y > max_y) {
+    if (mín_x > máx_x || mín_y > máx_y) {
         return;
     }
 
@@ -2312,9 +2312,9 @@ void tela_desenhar_triângulo(Tela *tela, Vetor4 v0, Vetor4 v1, Vetor4 v2, Cor_R
     float passo_x2 = v1.y - v0.y;
     float passo_y2 = v0.x - v1.x;
 
-    /* 5. Avaliar as funções de aresta apenas uma vez no canto inicial (min_x, min_y) */
-    float px_inicial = (float)min_x + 0.5f;
-    float py_inicial = (float)min_y + 0.5f;
+    /* 5. Avaliar as funções de aresta apenas uma vez no canto inicial (mín_x, mín_y) */
+    float px_inicial = (float)mín_x + 0.5f;
+    float py_inicial = (float)mín_y + 0.5f;
 
     float linha_w0 = função_aresta(v1.x, v1.y, v2.x, v2.y, px_inicial, py_inicial);
     float linha_w1 = função_aresta(v2.x, v2.y, v0.x, v0.y, px_inicial, py_inicial);
@@ -2330,7 +2330,7 @@ void tela_desenhar_triângulo(Tela *tela, Vetor4 v0, Vetor4 v1, Vetor4 v2, Cor_R
     float linha_z  = linha_w0 * z0_norm + linha_w1 * z1_norm + linha_w2 * z2_norm;
 
     /* 6. Ciclo incremental (apenas somas no ciclo interno) */
-    for (int32_t y = min_y; y <= max_y; ++y) {
+    for (int32_t y = mín_y; y <= máx_y; ++y) {
         float w0 = linha_w0;
         float w1 = linha_w1;
         float w2 = linha_w2;
@@ -2338,7 +2338,7 @@ void tela_desenhar_triângulo(Tela *tela, Vetor4 v0, Vetor4 v1, Vetor4 v2, Cor_R
 
         size_t deslocamento_linha = (size_t)y * (size_t)tela->largura;
 
-        for (int32_t x = min_x; x <= max_x; ++x) {
+        for (int32_t x = mín_x; x <= máx_x; ++x) {
             /* Se o centro do píxel estiver dentro ou nas bordas do triângulo */
             if (w0 >= 0.0f && w1 >= 0.0f && w2 >= 0.0f) {
                 /* Teste de profundidade direto para evitar chamadas de função por píxel */
@@ -2368,22 +2368,22 @@ void tela_desenhar_triângulo(Tela *tela, Vetor4 v0, Vetor4 v1, Vetor4 v2, Cor_R
 
 /* Desenha o contorno tracejado da caixa de seleção 2D diretamente no framebuffer */
 void tela_desenhar_retângulo_tracejado(Tela *tela, int32_t x0, int32_t y0, int32_t x1, int32_t y1, Cor_RGBA cor) {
-    int32_t min_x = x0 < x1 ? x0 : x1;
-    int32_t max_x = x0 > x1 ? x0 : x1;
-    int32_t min_y = y0 < y1 ? y0 : y1;
-    int32_t max_y = y0 > y1 ? y0 : y1;
+    int32_t mín_x = x0 < x1 ? x0 : x1;
+    int32_t máx_x = x0 > x1 ? x0 : x1;
+    int32_t mín_y = y0 < y1 ? y0 : y1;
+    int32_t máx_y = y0 > y1 ? y0 : y1;
 
-    for (int32_t x = min_x; x <= max_x; ++x) {
-        if (((x - min_x) / 4) % 2 == 0) {
-            tela_desenhar_píxel(tela, x, min_y, 0.0f, cor);
-            tela_desenhar_píxel(tela, x, max_y, 0.0f, cor);
+    for (int32_t x = mín_x; x <= máx_x; ++x) {
+        if (((x - mín_x) / 4) % 2 == 0) {
+            tela_desenhar_píxel(tela, x, mín_y, 0.0f, cor);
+            tela_desenhar_píxel(tela, x, máx_y, 0.0f, cor);
         }
     }
 
-    for (int32_t y = min_y; y <= max_y; ++y) {
-        if (((y - min_y) / 4) % 2 == 0) {
-            tela_desenhar_píxel(tela, min_x, y, 0.0f, cor);
-            tela_desenhar_píxel(tela, max_x, y, 0.0f, cor);
+    for (int32_t y = mín_y; y <= máx_y; ++y) {
+        if (((y - mín_y) / 4) % 2 == 0) {
+            tela_desenhar_píxel(tela, mín_x, y, 0.0f, cor);
+            tela_desenhar_píxel(tela, máx_x, y, 0.0f, cor);
         }
     }
 }
@@ -2431,14 +2431,14 @@ void tela_desenhar_segmento_3d(Tela *tela, Matriz4 vp, float plano_próximo, Vet
     float dy = y1 - y0;
     float dz = z1 - z0;
 
-    float t_min = 0.0f;
-    float t_max = 1.0f;
+    float t_mín = 0.0f;
+    float t_máx = 1.0f;
 
-    const float max_x = (float)tela->largura - 1.0f;
-    const float max_y = (float)tela->altura - 1.0f;
+    const float máx_x = (float)tela->largura - 1.0f;
+    const float máx_y = (float)tela->altura - 1.0f;
 
     const float p[4] = { -dx, dx, -dy, dy };
-    const float q[4] = { x0, max_x - x0, y0, max_y - y0 };
+    const float q[4] = { x0, máx_x - x0, y0, máx_y - y0 };
 
     for (int i = 0; i < 4; ++i) {
         if (matemática_absoluto(p[i]) < ÉPSILON) {
@@ -2448,25 +2448,25 @@ void tela_desenhar_segmento_3d(Tela *tela, Matriz4 vp, float plano_próximo, Vet
         } else {
             float t = q[i] / p[i];
             if (p[i] < 0.0f) {
-                if (t > t_min) t_min = t;
+                if (t > t_mín) t_mín = t;
             } else {
-                if (t < t_max) t_max = t;
+                if (t < t_máx) t_máx = t;
             }
         }
     }
 
-    if (t_min > t_max) {
+    if (t_mín > t_máx) {
         return; /* Linha totalmente fora do ecrã */
     }
 
     /* Ajustar extremos visíveis */
-    float vx0 = x0 + t_min * dx;
-    float vy0 = y0 + t_min * dy;
-    float vz0 = z0 + t_min * dz;
+    float vx0 = x0 + t_mín * dx;
+    float vy0 = y0 + t_mín * dy;
+    float vz0 = z0 + t_mín * dz;
 
-    float vx1 = x0 + t_max * dx;
-    float vy1 = y0 + t_max * dy;
-    float vz1 = z0 + t_max * dz;
+    float vx1 = x0 + t_máx * dx;
+    float vy1 = y0 + t_máx * dy;
+    float vz1 = z0 + t_máx * dz;
 
     float vdx = vx1 - vx0;
     float vdy = vy1 - vy0;
@@ -2775,13 +2775,13 @@ void modelador_renderizar_cena(Modelador *modelador) {
 /* Seleciona vértices, arestas ou faces cujos pontos projetados caem dentro da caixa */
 static void modelador_aplicar_seleção_caixa(Modelador *modelador) {
     Caixa_Seleção *caixa = &modelador->caixa_seleção;
-    int32_t min_x = caixa->início_x < caixa->atual_x ? caixa->início_x : caixa->atual_x;
-    int32_t max_x = caixa->início_x > caixa->atual_x ? caixa->início_x : caixa->atual_x;
-    int32_t min_y = caixa->início_y < caixa->atual_y ? caixa->início_y : caixa->atual_y;
-    int32_t max_y = caixa->início_y > caixa->atual_y ? caixa->início_y : caixa->atual_y;
+    int32_t mín_x = caixa->início_x < caixa->atual_x ? caixa->início_x : caixa->atual_x;
+    int32_t máx_x = caixa->início_x > caixa->atual_x ? caixa->início_x : caixa->atual_x;
+    int32_t mín_y = caixa->início_y < caixa->atual_y ? caixa->início_y : caixa->atual_y;
+    int32_t máx_y = caixa->início_y > caixa->atual_y ? caixa->início_y : caixa->atual_y;
 
     /* Ignora cliques sem arrasto significativo */
-    if ((max_x - min_x) < 4 && (max_y - min_y) < 4) {
+    if ((máx_x - mín_x) < 4 && (máx_y - mín_y) < 4) {
         return;
     }
 
@@ -2800,7 +2800,7 @@ static void modelador_aplicar_seleção_caixa(Modelador *modelador) {
         for (size_t i = 0; i < malha->contagem_vértices; ++i) {
             int32_t sx, sy;
             if (ponto_3d_para_ecrã(vp, malha->vértices[i].posição, modelador->tela.largura, modelador->tela.altura, &sx, &sy)) {
-                if (ponto_dentro_caixa(sx, sy, min_x, min_y, max_x, max_y)) {
+                if (ponto_dentro_caixa(sx, sy, mín_x, mín_y, máx_x, máx_y)) {
                     if (modelador->modo == MODO_VÉRTICE) malha->vértices[i].selecionado = true;
                     algum_dentro = true;
                 }
@@ -2814,7 +2814,7 @@ static void modelador_aplicar_seleção_caixa(Modelador *modelador) {
             Vetor3 meio = vetor3_escalar(vetor3_somar(malha->vértices[malha->arestas[i].v0].posição, malha->vértices[malha->arestas[i].v1].posição), 0.5f);
             int32_t sx, sy;
             if (ponto_3d_para_ecrã(vp, meio, modelador->tela.largura, modelador->tela.altura, &sx, &sy)) {
-                if (ponto_dentro_caixa(sx, sy, min_x, min_y, max_x, max_y)) {
+                if (ponto_dentro_caixa(sx, sy, mín_x, mín_y, máx_x, máx_y)) {
                     malha->arestas[i].selecionada = true;
                 }
             }
@@ -2827,7 +2827,7 @@ static void modelador_aplicar_seleção_caixa(Modelador *modelador) {
             Vetor3 centro = vetor3_escalar(vetor3_somar(vetor3_somar(v0, v1), v2), 1.0f / 3.0f);
             int32_t sx, sy;
             if (ponto_3d_para_ecrã(vp, centro, modelador->tela.largura, modelador->tela.altura, &sx, &sy)) {
-                if (ponto_dentro_caixa(sx, sy, min_x, min_y, max_x, max_y)) {
+                if (ponto_dentro_caixa(sx, sy, mín_x, mín_y, máx_x, máx_y)) {
                     malha->triângulos[i].selecionado = true;
                 }
             }
