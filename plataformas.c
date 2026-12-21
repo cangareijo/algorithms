@@ -81,6 +81,20 @@ typedef struct {
     Vetor3 normal_chão;        // Normal da superfície onde o jogador está apoiado
 } Entidade;
 
+constexpr size_t MÁX_INIMIGOS = 8;
+
+typedef struct {
+    Vetor3 posição;
+    Vetor3 ponto_inicial;
+    Vetor3 ponto_final;
+    Vetor3 tamanho;
+    Vetor3 rotação;
+    float velocidade;
+    float progresso;
+    int direção;
+    bool derrotado;
+} Inimigo;
+
 typedef struct {
     Vetor3 posição;
     Vetor3 velocidade;
@@ -141,7 +155,8 @@ typedef enum {
     SOM_PLATAFORMA_FRÁGIL,
     SOM_QUEDA,
     SOM_OBJETIVO,
-    SOM_COLECIONÁVEL
+    SOM_COLECIONÁVEL,
+    SOM_DERROTAR_INIMIGO,
 } TipoSom;
 
 typedef enum {
@@ -186,6 +201,8 @@ typedef struct {
     size_t total_plataformas;
     Colecionável colecionáveis[MÁX_COLECIONÁVEIS];
     size_t total_colecionáveis;
+    Inimigo inimigos[MÁX_INIMIGOS];
+    size_t total_inimigos;
     int pontuação;
     int total_coletados;
     Partícula partículas[MÁX_PARTÍCULAS];
@@ -353,13 +370,8 @@ void atualizar_física(
     SistemaÁudio* áudio,
     float delta_tempo
 );
-void atualizar_jogo(
-    EstadoJogo* jogo,
-    const bool* estado_teclado,
-    SistemaÁudio* áudio,
-    float delta_tempo
-);
 
+void atualizar_jogo(EstadoJogo* jogo, const bool* estado_teclado, SistemaÁudio* áudio, float delta_tempo);
 static void inicializar_colecionáveis(EstadoJogo* jogo);
 static void atualizar_colecionáveis(EstadoJogo* jogo, SistemaÁudio* áudio, float delta_tempo);
 static void renderizar_colecionáveis(Tela* tela, const EstadoJogo* jogo, Matriz4 vista_projeção, Vetor3 direção_luz);
@@ -367,6 +379,9 @@ static void desenhar_retângulo_2d(Tela* tela, int x, int y, int largura, int al
 static void desenhar_dígito_2d(Tela* tela, int dígito, int x, int y, int escala, uint32_t cor);
 static void desenhar_número_2d(Tela* tela, int número, int x, int y, int escala, uint32_t cor);
 static void renderizar_hud(Tela* tela, const EstadoJogo* jogo);
+static void inicializar_inimigos(EstadoJogo* jogo);
+static void atualizar_inimigos(EstadoJogo* jogo, SistemaÁudio* áudio, float delta_tempo);
+static void renderizar_inimigos(Tela* tela, const EstadoJogo* jogo, Matriz4 vista_projeção, Vetor3 direção_luz);
 
 // ============================================================================
 // 1. MATEMÁTICA BÁSICA E TRIGONOMETRIA SEM BIBLIOTECAS
@@ -1676,6 +1691,11 @@ void tocar_som(SistemaÁudio* áudio, TipoSom tipo) {
             novo.freq_inicial = 660.0f; novo.freq_final = 990.0f;
             novo.volume = 0.56f; novo.duração = 0.14f;
             break;
+        case SOM_DERROTAR_INIMIGO:
+            novo.onda = ONDA_QUADRADA;
+            novo.freq_inicial = 480.0f; novo.freq_final = 160.0f;
+            novo.volume = 0.15f; novo.duração = 0.18f;
+            break;
     }
 
     for (size_t i = 0; i < MÁX_CANAIS_ÁUDIO; i++) {
@@ -2029,18 +2049,118 @@ static void renderizar_hud(Tela* tela, const EstadoJogo* jogo) {
     desenhar_número_2d(tela, jogo->pontuação, 28, 45, 3, 0xFFD166FF);
 }
 
+static void inicializar_inimigos(EstadoJogo* jogo) {
+    Inimigo lista[] = {
+        {
+            .ponto_inicial = { -2.2f, 0.45f,  2.0f },
+            .ponto_final   = {  2.2f, 0.45f,  2.0f },
+            .tamanho       = { 0.45f, 0.45f, 0.45f },
+            .velocidade    = 1.1f,
+            .direção       = 1
+        },
+        {
+            .ponto_inicial = { -2.6f, 4.95f, 27.5f },
+            .ponto_final   = {  2.6f, 4.95f, 27.5f },
+            .tamanho       = { 0.45f, 0.45f, 0.45f },
+            .velocidade    = 1.4f,
+            .direção       = 1
+        },
+        {
+            .ponto_inicial = { -2.2f, 10.95f, 35.5f },
+            .ponto_final   = {  2.2f, 10.95f, 35.5f },
+            .tamanho       = { 0.45f, 0.45f, 0.45f },
+            .velocidade    = 1.6f,
+            .direção       = -1
+        }
+    };
+
+    jogo->total_inimigos = sizeof(lista) / sizeof(lista[0]);
+    for (size_t i = 0; i < jogo->total_inimigos; i++) {
+        jogo->inimigos[i] = lista[i];
+        jogo->inimigos[i].posição = lista[i].ponto_inicial;
+    }
+}
+
+static void atualizar_inimigos(EstadoJogo* jogo, SistemaÁudio* áudio, float delta_tempo) {
+    constexpr Vetor3 POSIÇÃO_INICIAL  = { 0.0f, 2.0f, 0.0f };
+    constexpr float IMPULSO_PISAR     = 13.5f;
+    constexpr int PONTOS_INIMIGO      = 250;
+
+    for (size_t i = 0; i < jogo->total_inimigos; i++) {
+        Inimigo* inimigo = &jogo->inimigos[i];
+        if (inimigo->derrotado) continue;
+
+        inimigo->progresso += (float)inimigo->direção * inimigo->velocidade * delta_tempo;
+        if (inimigo->progresso >= 1.0f) {
+            inimigo->progresso = 1.0f;
+            inimigo->direção = -1;
+        } else if (inimigo->progresso <= 0.0f) {
+            inimigo->progresso = 0.0f;
+            inimigo->direção = 1;
+        }
+
+        Vetor3 deslocamento = vetor3_subtrair(inimigo->ponto_final, inimigo->ponto_inicial);
+        inimigo->posição = vetor3_somar(inimigo->ponto_inicial, vetor3_escalar(deslocamento, inimigo->progresso));
+        inimigo->rotação.y = matemática_normalizar_ângulo(inimigo->rotação.y + 3.2f * (float)inimigo->direção * delta_tempo);
+
+        Entidade hitbox = { .posição = inimigo->posição, .tamanho = inimigo->tamanho };
+        if (!verificar_colisão_aabb(jogo->jogador, hitbox)) continue;
+
+        float pés_jogador = jogo->jogador.posição.y - jogo->jogador.tamanho.y;
+        bool pisou_por_cima = (jogo->jogador.velocidade.y < 0.0f) && (pés_jogador >= inimigo->posição.y - 0.1f);
+
+        if (pisou_por_cima) {
+            inimigo->derrotado = true;
+            jogo->jogador.velocidade.y = IMPULSO_PISAR;
+            jogo->jogador.a_saltar = true;
+            jogo->pontuação += PONTOS_INIMIGO;
+            emitir_partículas(jogo, inimigo->posição, (Vetor3){ 0.0f, 2.5f, 0.0f }, 14, 0xD90429FF);
+            tocar_som(áudio, SOM_DERROTAR_INIMIGO);
+        } else {
+            emitir_partículas(jogo, jogo->jogador.posição, (Vetor3){ 0.0f, 2.0f, 0.0f }, 16, 0xE63946FF);
+            tocar_som(áudio, SOM_QUEDA);
+            inicializar_colecionáveis(jogo);
+            inicializar_inimigos(jogo);
+            jogo->jogador.posição = POSIÇÃO_INICIAL;
+            jogo->jogador.velocidade = (Vetor3){ 0.0f, 0.0f, 0.0f };
+            return;
+        }
+    }
+}
+
+static void renderizar_inimigos(
+    Tela* tela,
+    const EstadoJogo* jogo,
+    Matriz4 vista_projeção,
+    Vetor3 direção_luz
+) {
+    for (size_t i = 0; i < jogo->total_inimigos; i++) {
+        const Inimigo* inimigo = &jogo->inimigos[i];
+        if (inimigo->derrotado) continue;
+
+        Entidade cubo = {
+            .posição = inimigo->posição,
+            .tamanho = inimigo->tamanho,
+            .rotação = inimigo->rotação,
+            .cor     = 0x9B2226FF
+        };
+
+        desenhar_sombra_projetada(tela, cubo, jogo->plataformas, jogo->total_plataformas, vista_projeção);
+        desenhar_caixa(tela, cubo, vista_projeção, direção_luz, TEXTURA_NENHUMA, 0.0f);
+    }
+}
+
 void inicializar_nível(EstadoJogo* jogo, int largura_tela, int altura_tela) {
     constexpr Vetor3 POSIÇÃO_INICIAL = { 0.0f, 2.0f, 0.0f };
 
     jogo->semente_aleatória = 0x9E3779B9u;
 
     jogo->jogador = (Entidade){
-        .posição    = POSIÇÃO_INICIAL, // Garante que a constante é utilizada
+        .posição    = POSIÇÃO_INICIAL,
         .tamanho    = { 0.5f, 0.5f, 0.5f },
         .cor        = 0xE63946FF
     };
 
-    // Na função inicializar_nível:
     jogo->objetivo = (Entidade){
         .posição    = { 0.0f, 13.0f, 37.5f },
         .tamanho    = { 0.6f, 0.6f, 0.6f },
@@ -2048,10 +2168,7 @@ void inicializar_nível(EstadoJogo* jogo, int largura_tela, int altura_tela) {
     };
 
     Entidade lista[] = {
-        // Plataforma de partida
         { .posição = { 0.0f, -0.5f,  0.0f }, .tamanho = { 3.0f, 0.5f, 3.0f }, .cor = 0x457B9DFF },
-
-        // Plataforma móvel horizontal
         {
             .posição      = { 0.0f, 0.5f, 7.0f },
             .posição_base = { 0.0f, 0.5f, 7.0f },
@@ -2060,17 +2177,13 @@ void inicializar_nível(EstadoJogo* jogo, int largura_tela, int altura_tela) {
             .tamanho      = { 2.0f, 0.5f, 2.0f },
             .cor          = 0x2A9D8FFF
         },
-
-        // Plataforma intermédia
         {
             .tipo         = PLATAFORMA_ELÁSTICA,
             .posição      = { 3.5f, 1.8f, 13.0f },
             .posição_base = { 3.5f, 1.8f, 13.0f },
             .tamanho      = { 2.0f, 0.5f, 2.0f },
-            .cor          = 0xF77F00FF // Laranja vivo (trampolim)
+            .cor          = 0xF77F00FF
         },
-
-        // Plataforma ascendente (elevador: ocupa z de 17.0 a 21.0)
         {
             .posição      = { -2.5f, 3.0f, 19.0f },
             .posição_base = { -2.5f, 3.0f, 19.0f },
@@ -2079,8 +2192,6 @@ void inicializar_nível(EstadoJogo* jogo, int largura_tela, int altura_tela) {
             .tamanho      = { 2.0f, 0.5f, 2.0f },
             .cor          = 0x2A9D8FFF
         },
-
-        // Plataforma frágil (ponte entre o elevador e o gelo: ocupa z de 21.7 a 25.3)
         {
             .tipo         = PLATAFORMA_FRÁGIL,
             .posição      = { -1.0f, 4.0f, 23.5f },
@@ -2088,8 +2199,6 @@ void inicializar_nível(EstadoJogo* jogo, int largura_tela, int altura_tela) {
             .tamanho      = { 1.8f, 0.4f, 1.8f },
             .cor          = 0xBC6C25FF
         },
-
-        // Base da secção das duas paredes (gelo mais largo para suportar as paredes afastadas)
         {
             .tipo         = PLATAFORMA_GELO,
             .posição      = { 0.0f, 4.0f, 29.5f },
@@ -2097,32 +2206,21 @@ void inicializar_nível(EstadoJogo* jogo, int largura_tela, int altura_tela) {
             .tamanho      = { 3.5f, 0.5f, 3.0f },
             .cor          = 0xA8DADCFF
         },
-
-        // Parede Esquerda (face interior em x = -2.1f)
         { .posição = { -2.5f, 7.25f, 30.0f }, .tamanho = { 0.4f, 2.75f, 2.5f }, .cor = 0x457B9DFF },
-
-        // Parede Direita (face interior em x = +2.1f)
         { .posição = {  2.5f, 7.25f, 30.0f }, .tamanho = { 0.4f, 2.75f, 2.5f }, .cor = 0x457B9DFF },
-
-        // Última plataforma (alcançada no topo das duas paredes)
         { .posição = { 0.0f, 10.0f, 37.5f }, .tamanho = { 3.0f, 0.5f, 3.0f }, .cor = 0x1D3557FF },
-
-        // Rampa inclinada (~20 graus no eixo X) à esquerda da plataforma inicial
         {
             .posição = { -6.5f, 0.8f, 3.0f },
             .tamanho = { 2.0f, 0.4f, 4.0f },
             .rotação = { -0.35f, 0.0f, 0.0f },
             .cor     = 0x457B9DFF
         },
-
-        // Plataforma giratória no topo da rampa (roda no eixo Y a 1.2 rad/s)
         {
             .posição            = { -6.5f, 2.2f, 11.0f },
             .tamanho            = { 3.5f, 0.4f, 1.4f },
             .velocidade_angular = { 0.0f, 1.2f, 0.0f },
             .cor                = 0xE76F51FF
         },
-        // Sequência de plataformas cíclicas à direita (alternam entre si)
         {
             .tipo               = PLATAFORMA_CÍCLICA,
             .posição            = { 6.5f, 0.0f, 3.0f },
@@ -2141,7 +2239,7 @@ void inicializar_nível(EstadoJogo* jogo, int largura_tela, int altura_tela) {
             .cor                = 0x9B5DE5FF,
             .duração_visível    = 2.6f,
             .duração_oculta     = 2.0f,
-            .desfasamento_ciclo = 2.3f // Desfasada meio ciclo em relação à anterior
+            .desfasamento_ciclo = 2.3f
         },
     };
 
@@ -2151,6 +2249,7 @@ void inicializar_nível(EstadoJogo* jogo, int largura_tela, int altura_tela) {
     }
 
     inicializar_colecionáveis(jogo);
+    inicializar_inimigos(jogo);
 
     jogo->câmara = (Câmara){
         .posição        = { 0.0f, 5.0f, -8.0f },
@@ -2210,6 +2309,7 @@ void atualizar_jogo(
     }
 
     atualizar_colecionáveis(jogo, áudio, delta_tempo);
+    atualizar_inimigos(jogo, áudio, delta_tempo);
     atualizar_partículas(jogo->partículas, MÁX_PARTÍCULAS, delta_tempo);
     atualizar_câmara(&jogo->câmara, jogo->jogador, delta_tempo);
 
@@ -2223,9 +2323,11 @@ void atualizar_jogo(
             jogo->pontuação += bónus_conclusão;
             emitir_partículas(jogo, jogo->objetivo.posição, (Vetor3){ 0.0f, 3.0f, 0.0f }, 20, 0xFFD166FF);
             tocar_som(áudio, SOM_OBJETIVO);
+            inicializar_inimigos(jogo);
         } else {
             tocar_som(áudio, SOM_QUEDA);
             inicializar_colecionáveis(jogo);
+            inicializar_inimigos(jogo);
         }
 
         jogo->jogador.posição    = POSIÇÃO_INICIAL;
@@ -2266,6 +2368,7 @@ void renderizar_jogo(Tela* tela, const EstadoJogo* jogo) {
 
     desenhar_caixa(tela, jogo->objetivo, vista_projeção, DIREÇÃO_LUZ, TEXTURA_NENHUMA, 0.0f);
     renderizar_colecionáveis(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
+    renderizar_inimigos(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
     desenhar_caixa(tela, jogo->jogador, vista_projeção, DIREÇÃO_LUZ, TEXTURA_NENHUMA, 0.0f);
 
     renderizar_partículas(tela, jogo->partículas, MÁX_PARTÍCULAS, vista_projeção, DIREÇÃO_LUZ);
