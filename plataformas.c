@@ -25,14 +25,15 @@ typedef struct {
     float m[4][4];
 } Matriz4;
 
-constexpr size_t MÁX_PLATAFORMAS   = 12;
+constexpr size_t MÁX_PLATAFORMAS   = 16; // Aumentado para comportar as novas plataformas cíclicas
 constexpr size_t MÁX_COLECIONÁVEIS = 16;
 
 typedef enum {
     PLATAFORMA_NORMAL = 0, // Padrão (azul-escuro ou verde-água)
     PLATAFORMA_ELÁSTICA,   // Trampolim: impulsiona o jogador para cima ao aterrar
     PLATAFORMA_FRÁGIL,     // Treme ao ser pisada, cai após 0.8s e regenera-se após 3.0s
-    PLATAFORMA_GELO        // Superfície escorregadia com atrito horizontal reduzido
+    PLATAFORMA_GELO,       // Superfície escorregadia com atrito horizontal reduzido
+    PLATAFORMA_CÍCLICA     // Alterna entre visível e invisível num ciclo contínuo
 } TipoPlataforma;
 
 typedef struct {
@@ -68,6 +69,9 @@ typedef struct {
     bool pisada;               // Ativada quando o jogador aterra numa plataforma frágil
     bool destruída;            // Desativa colisão e renderização temporariamente
     float temporizador_estado; // Controla a queda e a regeneração da plataforma frágil
+    float duração_visível;     // Tempo em segundos que a plataforma cíclica fica ativa
+    float duração_oculta;      // Tempo em segundos que a plataforma cíclica fica desaparecida
+    float desfasamento_ciclo;  // Atraso inicial do ciclo para intercalar várias plataformas
 
     float temporizador_coyote;
     float temporizador_buffer_salto;
@@ -105,7 +109,8 @@ typedef enum {
     TEXTURA_XADREZ,
     TEXTURA_ALVO,
     TEXTURA_FISSURAS,
-    TEXTURA_GELO
+    TEXTURA_GELO,
+    TEXTURA_CÍCLICA
 } TipoTextura;
 
 typedef struct {
@@ -306,6 +311,8 @@ void desenhar_sombra_projetada(
 
 bool verificar_colisão_aabb(Entidade a, Entidade b);
 void atualizar_câmara(Câmara* câmara, Entidade alvo, float delta_tempo);
+static void atualizar_plataforma_frágil(Entidade* plat, float delta_tempo);
+static void atualizar_plataforma_cíclica(Entidade* plat, float tempo_decorrido);
 void atualizar_plataformas(Entidade* plataformas, size_t total_plataformas, float tempo_decorrido, float delta_tempo);
 static void emitir_partículas(EstadoJogo* jogo, Vetor3 origem, Vetor3 direção_base, size_t quantidade, uint32_t cor);
 static void atualizar_partículas(Partícula* partículas, size_t total, float delta_tempo);
@@ -747,6 +754,9 @@ static uint32_t aplicar_textura_procedural(
     } else if (tipo == TEXTURA_GELO) {
         float faixa = módulo_positivo(u * 0.7f + v * 0.7f, 1.2f);
         fator = (faixa < 0.14f) ? 1.30f : 0.94f;
+    } else if (tipo == TEXTURA_CÍCLICA) {
+        float risca = módulo_positivo(u - v + tempo * 0.8f, 0.6f);
+        fator = (risca < 0.22f) ? 1.28f : 0.82f;
     }
 
     uint32_t r = (uint32_t)limitar((float)((cor_base >> 24) & 0xFFu) * fator, 0.0f, 255.0f);
@@ -1360,54 +1370,82 @@ void atualizar_câmara(Câmara* câmara, Entidade jogador, float delta_tempo) {
     câmara->posição.z += (posição_desejada.z - câmara->posição.z) * suavização;
 }
 
-void atualizar_plataformas(Entidade* plataformas, size_t total_plataformas, float tempo_decorrido, float delta_tempo) {
-    constexpr float TEMPO_ATÉ_CAIR     = 0.8f;
-    constexpr float TEMPO_REGENERAÇÃO  = 3.0f;
+static void atualizar_plataforma_frágil(Entidade* plat, float delta_tempo) {
+    constexpr float TEMPO_ATÉ_CAIR    = 0.8f;
+    constexpr float TEMPO_REGENERAÇÃO = 3.0f;
 
+    if (plat->destruída) {
+        plat->temporizador_estado -= delta_tempo;
+        if (plat->temporizador_estado <= 0.0f) {
+            plat->destruída           = false;
+            plat->pisada              = false;
+            plat->temporizador_estado = 0.0f;
+            plat->posição             = plat->posição_base;
+            plat->velocidade          = (Vetor3){ 0.0f, 0.0f, 0.0f };
+        }
+        return;
+    }
+
+    if (plat->pisada) {
+        plat->temporizador_estado += delta_tempo;
+        float tremor = matemática_seno(plat->temporizador_estado * 45.0f) * 0.08f;
+        plat->posição.x = plat->posição_base.x + tremor;
+
+        if (plat->temporizador_estado >= TEMPO_ATÉ_CAIR) {
+            plat->destruída           = true;
+            plat->temporizador_estado = TEMPO_REGENERAÇÃO;
+        }
+    }
+}
+
+static void atualizar_plataforma_cíclica(Entidade* plat, float tempo_decorrido) {
+    constexpr float JANELA_AVISO = 0.85f;
+
+    float t_visível = plat->duração_visível > 0.1f ? plat->duração_visível : 2.5f;
+    float t_oculta  = plat->duração_oculta  > 0.1f ? plat->duração_oculta  : 1.8f;
+    float período   = t_visível + t_oculta;
+
+    float fase = módulo_positivo(tempo_decorrido + plat->desfasamento_ciclo, período);
+    plat->destruída = (fase >= t_visível);
+
+    if (!plat->destruída) {
+        float tempo_restante = t_visível - fase;
+        if (tempo_restante < JANELA_AVISO) {
+            // Pisca a alta frequência nos últimos 0.85 segundos antes de desaparecer
+            float pulso = matemática_seno(tempo_decorrido * 38.0f);
+            plat->cor = (pulso > 0.0f) ? 0xFFFFFFFF : 0x9B5DE5FF;
+        } else {
+            plat->cor = 0x9B5DE5FF; // Roxo vivo no estado estável
+        }
+    }
+}
+
+void atualizar_plataformas(Entidade* plataformas, size_t total_plataformas, float tempo_decorrido, float delta_tempo) {
     for (size_t i = 0; i < total_plataformas; i++) {
         Entidade* plat = &plataformas[i];
 
-        // Lógica de plataformas frágeis
         if (plat->tipo == PLATAFORMA_FRÁGIL) {
+            atualizar_plataforma_frágil(plat, delta_tempo);
+            continue;
+        }
+
+        if (plat->tipo == PLATAFORMA_CÍCLICA) {
+            atualizar_plataforma_cíclica(plat, tempo_decorrido);
             if (plat->destruída) {
-                plat->temporizador_estado -= delta_tempo;
-                if (plat->temporizador_estado <= 0.0f) {
-                    plat->destruída           = false;
-                    plat->pisada              = false;
-                    plat->temporizador_estado = 0.0f;
-                    plat->posição             = plat->posição_base;
-                    plat->velocidade          = (Vetor3){ 0.0f, 0.0f, 0.0f };
-                }
-                continue;
-            }
-
-            if (plat->pisada) {
-                plat->temporizador_estado += delta_tempo;
-
-                // Vibração horizontal rápida como aviso visual antes de cair
-                float tremor = matemática_seno(plat->temporizador_estado * 45.0f) * 0.08f;
-                plat->posição.x = plat->posição_base.x + tremor;
-
-                if (plat->temporizador_estado >= TEMPO_ATÉ_CAIR) {
-                    plat->destruída           = true;
-                    plat->temporizador_estado = TEMPO_REGENERAÇÃO;
-                }
+                plat->velocidade = (Vetor3){ 0.0f, 0.0f, 0.0f };
                 continue;
             }
         }
 
-        // Dentro do ciclo de atualizar_plataformas:
         plat->rotação.x = matemática_normalizar_ângulo(plat->rotação.x + plat->velocidade_angular.x * delta_tempo);
         plat->rotação.y = matemática_normalizar_ângulo(plat->rotação.y + plat->velocidade_angular.y * delta_tempo);
         plat->rotação.z = matemática_normalizar_ângulo(plat->rotação.z + plat->velocidade_angular.z * delta_tempo);
 
-        // Ignora plataformas totalmente estáticas
         if (plat->amplitude.x == 0.0f && plat->amplitude.y == 0.0f && plat->amplitude.z == 0.0f) {
             plat->velocidade = (Vetor3){ 0.0f, 0.0f, 0.0f };
             continue;
         }
 
-        // Movimento sinusoidal padrão (para plataformas móveis)
         Vetor3 posição_anterior = plat->posição;
 
         plat->posição.x = plat->posição_base.x + plat->amplitude.x * matemática_seno(tempo_decorrido * plat->frequência);
@@ -2079,10 +2117,31 @@ void inicializar_nível(EstadoJogo* jogo, int largura_tela, int altura_tela) {
 
         // Plataforma giratória no topo da rampa (roda no eixo Y a 1.2 rad/s)
         {
-            .posição            = { -6.5f, 2.2f, 10.5f },
+            .posição            = { -6.5f, 2.2f, 11.0f },
             .tamanho            = { 3.5f, 0.4f, 1.4f },
             .velocidade_angular = { 0.0f, 1.2f, 0.0f },
             .cor                = 0xE76F51FF
+        },
+        // Sequência de plataformas cíclicas à direita (alternam entre si)
+        {
+            .tipo               = PLATAFORMA_CÍCLICA,
+            .posição            = { 6.5f, 0.0f, 3.0f },
+            .posição_base       = { 6.5f, 0.0f, 3.0f },
+            .tamanho            = { 1.6f, 0.4f, 1.6f },
+            .cor                = 0x9B5DE5FF,
+            .duração_visível    = 2.6f,
+            .duração_oculta     = 2.0f,
+            .desfasamento_ciclo = 0.0f
+        },
+        {
+            .tipo               = PLATAFORMA_CÍCLICA,
+            .posição            = { 6.5f, 1.0f, 8.0f },
+            .posição_base       = { 6.5f, 1.0f, 8.0f },
+            .tamanho            = { 1.6f, 0.4f, 1.6f },
+            .cor                = 0x9B5DE5FF,
+            .duração_visível    = 2.6f,
+            .duração_oculta     = 2.0f,
+            .desfasamento_ciclo = 2.3f // Desfasada meio ciclo em relação à anterior
         },
     };
 
@@ -2179,6 +2238,7 @@ static TipoTextura obter_textura_plataforma(TipoPlataforma tipo) {
         case PLATAFORMA_ELÁSTICA: return TEXTURA_ALVO;
         case PLATAFORMA_FRÁGIL:   return TEXTURA_FISSURAS;
         case PLATAFORMA_GELO:     return TEXTURA_GELO;
+        case PLATAFORMA_CÍCLICA:  return TEXTURA_CÍCLICA;
         default:                  return TEXTURA_XADREZ;
     }
 }
