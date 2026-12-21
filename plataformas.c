@@ -1507,42 +1507,42 @@ void tocar_som(SistemaÁudio* áudio, TipoSom tipo) {
         case SOM_SALTO:
             novo.onda = ONDA_QUADRADA;
             novo.freq_inicial = 240.0f; novo.freq_final = 560.0f;
-            novo.volume = 0.14f; novo.duração = 0.16f;
+            novo.volume = 0.12f; novo.duração = 0.16f;
             break;
         case SOM_SALTO_PAREDE:
             novo.onda = ONDA_TRIANGULAR;
             novo.freq_inicial = 340.0f; novo.freq_final = 760.0f;
-            novo.volume = 0.18f; novo.duração = 0.18f;
+            novo.volume = 0.28f; novo.duração = 0.18f;
             break;
         case SOM_ATERRAGEM:
             novo.onda = ONDA_RUÍDO;
             novo.freq_inicial = 180.0f; novo.freq_final = 60.0f;
-            novo.volume = 0.16f; novo.duração = 0.11f;
+            novo.volume = 0.12f; novo.duração = 0.11f;
             break;
         case SOM_TRAMPOLIM:
             novo.onda = ONDA_SENO;
             novo.freq_inicial = 220.0f; novo.freq_final = 920.0f;
-            novo.volume = 0.24f; novo.duração = 0.30f;
+            novo.volume = 0.44f; novo.duração = 0.30f;
             break;
         case SOM_PLATAFORMA_FRÁGIL:
             novo.onda = ONDA_RUÍDO;
             novo.freq_inicial = 400.0f; novo.freq_final = 140.0f;
-            novo.volume = 0.13f; novo.duração = 0.14f;
+            novo.volume = 0.12f; novo.duração = 0.14f;
             break;
         case SOM_QUEDA:
             novo.onda = ONDA_SENO;
             novo.freq_inicial = 380.0f; novo.freq_final = 75.0f;
-            novo.volume = 0.20f; novo.duração = 0.45f;
+            novo.volume = 0.40f; novo.duração = 0.45f;
             break;
         case SOM_OBJETIVO:
             novo.onda = ONDA_TRIANGULAR;
             novo.freq_inicial = 523.25f; novo.freq_final = 1046.50f;
-            novo.volume = 0.22f; novo.duração = 0.40f;
+            novo.volume = 0.32f; novo.duração = 0.40f;
             break;
         case SOM_COLECIONÁVEL:
             novo.onda = ONDA_SENO;
             novo.freq_inicial = 660.0f; novo.freq_final = 990.0f;
-            novo.volume = 0.16f; novo.duração = 0.14f;
+            novo.volume = 0.56f; novo.duração = 0.14f;
             break;
     }
 
@@ -1910,7 +1910,7 @@ void inicializar_nível(EstadoJogo* jogo, int largura_tela, int altura_tela) {
 
     // Na função inicializar_nível:
     jogo->objetivo = (Entidade){
-        .posição    = { 0.0f, 11.2f, 37.5f },
+        .posição    = { 0.0f, 13.0f, 37.5f },
         .tamanho    = { 0.6f, 0.6f, 0.6f },
         .cor        = 0xFFD166FF
     };

@@ -269,8 +269,9 @@ bool tela_redimensionar(Tela *tela, uint32_t nova_largura, uint32_t nova_altura)
 void câmara_atualizar_órbita(Câmara *câmara, Estado_Rato rato);
 void câmara_inicializar(Câmara *câmara, Vetor3 alvo, float distância_órbita);
 
+static void renderizar_malha_faces(Tela *tela, const Modelador *modelador, Matriz4 vp);
 void modelador_renderizar_cena(Modelador *modelador);
-static void modelador_aplicar_seleção_caixa(Modelador *modelador);
+void modelador_aplicar_seleção_caixa(Modelador *modelador);
 void modelador_processar_interação(Modelador *modelador);
 
 
@@ -3026,7 +3027,7 @@ void modelador_renderizar_cena(Modelador *modelador) {
 }
 
 /* Seleciona vértices, arestas ou faces cujos pontos projetados caem dentro da caixa */
-static void modelador_aplicar_seleção_caixa(Modelador *modelador) {
+void modelador_aplicar_seleção_caixa(Modelador *modelador) {
     Caixa_Seleção *caixa = &modelador->caixa_seleção;
     int32_t mín_x = caixa->início_x < caixa->atual_x ? caixa->início_x : caixa->atual_x;
     int32_t máx_x = caixa->início_x > caixa->atual_x ? caixa->início_x : caixa->atual_x;

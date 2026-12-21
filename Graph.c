@@ -20,12 +20,12 @@ bool equal_unsigned_arrays(unsigned n, const unsigned a[n], const unsigned b[n])
 bool uf_union(unsigned parent[], unsigned i, unsigned j);
 bool **allocateFalseMatrix(unsigned m, unsigned n);
 unsigned count_subset_elements(unsigned n, const bool set[n]);
-
 unsigned calculate_hadamard_denominator_bound(unsigned n);
 unsigned unsignedMinimum(unsigned a, unsigned b);
 unsigned unsignedMaximum(unsigned a, unsigned b);
 unsigned count_matched_edges(unsigned n, const unsigned matching[n]);
 unsigned uf_find(unsigned parent[], unsigned i);
+unsigned **allocate_unsigned_zero_matrix(unsigned m, unsigned n);
 
 void sort_doubles_ascending(unsigned n, double arr[n]);
 void jacobi_eigenvalues(unsigned n, double A[n][n], double eigenvalues[n]);
@@ -87,7 +87,9 @@ bool is_chordal(const Graph *g);
 bool is_strongly_chordal(const Graph *g);
 bool is_perfect(const Graph *g);
 bool is_planar(const Graph *g);
-bool isOuterplanar(const Graph *g);
+bool is_outerplanar(const Graph *g);
+bool is_maximal_planar(const Graph *g);
+bool is_maximal_outerplanar(const Graph *g);
 bool is_self_centered(const Graph *g);
 bool is_distance_regular(const Graph *g);
 bool hasHamiltonianPathSufficientCondition(const Graph *g);
@@ -106,6 +108,8 @@ bool is_claw_free(const Graph *g);
 bool is_biconnected(const Graph *g);
 bool is_bridge_free(const Graph *g);
 bool is_dag(const Graph *g);
+bool is_line_graph(const Graph *g);
+bool is_series_parallel(const Graph *g);
 bool isKRegular(const Graph *g, unsigned k);
 bool is_k_connected(const Graph *g, unsigned k);
 bool is_proper_coloring(const Graph *g, const unsigned *coloring);
@@ -147,6 +151,7 @@ bool is_totally_dominated_vertex(const Graph *g, const bool *set, unsigned v);
 bool is_clique_extension(const Graph *g, const bool *set, unsigned v);
 bool is_roman_dominated_vertex(const Graph *g, const char *set, unsigned v);
 bool is_topological_sort(const Graph *g, const unsigned *ordering);
+bool is_valid_matching(const Graph *g, const unsigned *matching);
 bool is_maximal_matching(const Graph *g, const unsigned *matching);
 bool is_perfect_matching(const Graph *g, const unsigned *matching);
 bool is_automorphism(const Graph *g, const unsigned *mapping);
@@ -424,6 +429,7 @@ unsigned *find_eulerian_path_or_circuit(const Graph *g, unsigned *length);
 unsigned *get_shortest_path(const Graph *g, unsigned u, unsigned v);
 unsigned *find_isomorphic_mapping(const Graph *g1, const Graph *g2);
 
+unsigned **create_unweighted_adjacency_matrix(const Graph *g);
 unsigned **calculate_all_pairs_unweighted_distances(const Graph *g);
 unsigned **find_minimal_automorphism_generators(const Graph *g);
 
@@ -657,6 +663,20 @@ unsigned uf_find(unsigned parent[], unsigned i) {
     parent[i] = uf_find(parent, parent[i]);
   }
   return parent[i];
+}
+
+[[nodiscard]] unsigned **allocate_unsigned_zero_matrix(unsigned m, unsigned n) {
+  unsigned **matrix = malloc(m * sizeof(unsigned *));
+  if (!matrix) return nullptr;
+  for (unsigned i = 0; i < m; i++) {
+    matrix[i] = calloc(n, sizeof(unsigned));
+    if (!matrix[i]) {
+      for (unsigned j = 0; j < i; j++) free(matrix[j]);
+      free(matrix);
+      return nullptr;
+    }
+  }
+  return matrix;
 }
 
 
@@ -1397,7 +1417,7 @@ bool is_planar(const Graph *g) {
   return true;
 }
 
-bool isOuterplanar(const Graph *g) {
+bool is_outerplanar(const Graph *g) {
   if (!g) return false;
   if (g->size <= 3) return true;
   if (!g->edges) return false;
@@ -1433,6 +1453,20 @@ bool isOuterplanar(const Graph *g) {
     if (!removed[v])
       return false;
   return true;
+}
+
+bool is_maximal_planar(const Graph *g) {
+  if (!is_valid(g) || !is_undirected(g)) return false;
+  if (has_self_loops(g) || has_parallel_edges(g)) return false;
+  if (g->size <= 2) return isComplete(g);
+  return is_planar(g) && count_undirected_edges(g) == 3 * g->size - 6;
+}
+
+bool is_maximal_outerplanar(const Graph *g) {
+  if (!is_valid(g) || !is_undirected(g)) return false;
+  if (has_self_loops(g) || has_parallel_edges(g)) return false;
+  if (g->size <= 1) return true;
+  return is_outerplanar(g) && count_undirected_edges(g) == 2 * g->size - 3;
 }
 
 bool is_self_centered(const Graph *g) {
@@ -1783,6 +1817,138 @@ bool is_dag(const Graph *g) {
   return is_valid(g) && !has_directed_cycle(g);
 }
 
+bool is_line_graph(const Graph *g) {
+  if (!is_valid(g) || !is_undirected(g)) return false;
+  if (has_self_loops(g) || has_parallel_edges(g)) return false;
+  if (g->size <= 3) return true;
+
+  // Beineke's 9 forbidden induced subgraphs:
+  // { num_vertices, num_edges, { u0, v0, u1, v1, ... } }
+  static const struct {
+    unsigned n;
+    unsigned m;
+    unsigned edges[20];
+  } forbidden[9] = {
+    // 1. K_{1,3} (claw)
+    { 4, 3, { 0,1, 0,2, 0,3 } },
+    // 2. K_5 - e
+    { 5, 9, { 0,1, 0,2, 0,3, 0,4, 1,2, 1,3, 1,4, 2,3, 2,4 } },
+    // 3. K_{1,1,3} (two adjacent hubs connected to 3 independent vertices)
+    { 5, 7, { 0,1, 0,2, 0,3, 0,4, 1,2, 1,3, 1,4 } },
+    // 4. Diamond + pendant on a degree-2 vertex
+    { 5, 6, { 0,1, 0,2, 0,3, 1,2, 1,3, 2,4 } },
+    // 5. Triangle with 2 leaves on one vertex and 1 leaf on another
+    { 6, 7, { 0,1, 1,2, 2,0, 0,3, 0,4, 1,5 } },
+    // 6. K_4 - e with a leaf on each degree-3 vertex
+    { 6, 7, { 0,1, 0,2, 0,3, 1,2, 1,3, 0,4, 1,5 } },
+    // 7. 2-fan + pendant (K_4 - e dominated by vertex 4, plus leaf 5 on vertex 0)
+    { 6, 9, { 0,1, 0,2, 0,3, 1,2, 1,3, 0,4, 1,4, 2,4, 3,4 } },
+    // 8. 3-prism minus one prism edge (or 4-wheel with 2 leaves / pyramid variant)
+    { 6, 8, { 0,1, 1,2, 2,0, 3,4, 4,5, 5,3, 0,3, 1,4 } },
+    // 9. W_5 (5-wheel)
+    { 6, 10, { 0,1, 0,2, 0,3, 0,4, 0,5, 1,2, 2,3, 3,4, 4,5, 5,1 } }
+  };
+
+  for (unsigned i = 0; i < 9; i++) {
+    Graph *f = create_graph(forbidden[i].n);
+    if (!f) return false;
+    for (unsigned e = 0; e < forbidden[i].m; e++)
+      add_undirected_edge(f, forbidden[i].edges[2 * e], forbidden[i].edges[2 * e + 1]);
+
+    bool found = has_induced_subgraph(f, g);
+    destroy_graph(f);
+    if (found) return false;
+  }
+
+  return true;
+}
+
+bool is_series_parallel(const Graph *g) {
+  if (!is_valid(g) || !is_undirected(g)) return false;
+
+  unsigned n = g->size;
+  if (n <= 3) return true;
+
+  unsigned mult[n][n] = {};
+  unsigned deg[n] = {};
+  bool active[n];
+  for (unsigned i = 0; i < n; i++) active[i] = true;
+
+  for (unsigned u = 0; u < n; u++)
+    for (Edge *e = g->edges[u]; e; e = e->next)
+      if (u < e->destination) {
+        mult[u][e->destination]++;
+        mult[e->destination][u]++;
+        deg[u]++;
+        deg[e->destination]++;
+      }
+
+  unsigned remaining = n;
+  bool changed = true;
+  while (changed && remaining > 0) {
+    changed = false;
+
+    // 1. Parallel reduction: merge parallel edges between u and v into a single edge
+    for (unsigned u = 0; u < n; u++) {
+      if (!active[u]) continue;
+      for (unsigned v = u + 1; v < n; v++) {
+        if (active[v] && mult[u][v] > 1) {
+          unsigned extra = mult[u][v] - 1;
+          mult[u][v] = 1;
+          mult[v][u] = 1;
+          deg[u] -= extra;
+          deg[v] -= extra;
+          changed = true;
+        }
+      }
+    }
+
+    // 2. Leaf / isolated vertex removal (deg <= 1) and series reduction (deg == 2)
+    for (unsigned v = 0; v < n; v++) {
+      if (!active[v]) continue;
+
+      if (deg[v] == 0) {
+        active[v] = false;
+        remaining--;
+        changed = true;
+      } else if (deg[v] == 1) {
+        for (unsigned u = 0; u < n; u++) {
+          if (active[u] && mult[v][u] > 0) {
+            deg[u] -= mult[v][u];
+            mult[v][u] = 0;
+            mult[u][v] = 0;
+            break;
+          }
+        }
+        deg[v] = 0;
+        active[v] = false;
+        remaining--;
+        changed = true;
+      } else if (deg[v] == 2) {
+        // Check if v has 2 distinct neighbors (a single parallel pair was already merged above)
+        unsigned nbr[2], count = 0;
+        for (unsigned u = 0; u < n && count < 2; u++)
+          if (active[u] && mult[v][u] == 1)
+            nbr[count++] = u;
+
+        if (count == 2) {
+          unsigned a = nbr[0], b = nbr[1];
+          mult[v][a] = mult[a][v] = 0;
+          mult[v][b] = mult[b][v] = 0;
+          mult[a][b]++;
+          mult[b][a]++;
+          deg[v] = 0;
+          active[v] = false;
+          remaining--;
+          changed = true;
+        }
+      }
+    }
+  }
+
+  return remaining == 0;
+}
+
 bool isKRegular(const Graph *g, unsigned k) {
   if (!g) return true;
   for (unsigned v = 0; v < g->size; v++)
@@ -2095,6 +2261,18 @@ bool is_topological_sort(const Graph *g, const unsigned *sequence) {
       if (position[v] >= position[e->destination])
         return false;
 
+  return true;
+}
+
+bool is_valid_matching(const Graph *g, const unsigned *matching) {
+  if (!is_valid(g) || (g->size > 0 && !matching)) return false;
+  for (unsigned v = 0; v < g->size; v++) {
+    if (matching[v] == v) return false;
+    if (matching[v] < g->size) {
+      if (matching[matching[v]] != v) return false;
+      if (!has_directed_edge(g, v, matching[v])) return false;
+    }
+  }
   return true;
 }
 
@@ -5341,39 +5519,64 @@ unsigned count_simple_cycles(const Graph *g) {
   return is_undirected(g) ? count / 2 : count;
 }
 
+static bool can_cover_with_interval_graphs(
+  Graph *factors[], unsigned k, const unsigned non_u[], const unsigned non_v[], unsigned non_count, unsigned idx)
+{
+  if (idx == non_count) {
+    for (unsigned d = 0; d < k; d++)
+      if (!is_interval_graph(factors[d]))
+        return false;
+    return true;
+  }
+
+  // Subset of {0 .. k - 1} indicating which interval supergraphs include non-edge idx.
+  // At least one factor must exclude it so the intersection equals G.
+  bool include[k] = {};
+  do {
+    bool all_included = true;
+    for (unsigned d = 0; d < k; d++)
+      if (!include[d]) {
+        all_included = false;
+        break;
+      }
+    if (all_included) continue;
+
+    for (unsigned d = 0; d < k; d++)
+      if (include[d])
+        add_undirected_edge(factors[d], non_u[idx], non_v[idx]);
+
+    bool ok = can_cover_with_interval_graphs(factors, k, non_u, non_v, non_count, idx + 1);
+
+    for (unsigned d = 0; d < k; d++)
+      if (include[d])
+        delete_first_undirected_edge(factors[d], non_u[idx], non_v[idx]);
+
+    if (ok) return true;
+  } while (next_subset(k, include));
+
+  return false;
+}
+
 unsigned calculate_boxicity(const Graph *g) {
   if (!is_valid(g) || !is_undirected(g)) return 0;
   if (has_self_loops(g) || has_parallel_edges(g)) return 0;
-  unsigned n = g->size;
-  if (n <= 1) return 0;
+  if (g->size <= 1 || isComplete(g)) return 0;
 
-  // Boxicity 0 iff G is a complete graph (all pairs of distinct vertices are adjacent)
-  bool is_complete = true;
-  for (unsigned u = 0; u < n && is_complete; u++)
+  unsigned n = g->size;
+  unsigned non_u[n * n];
+  unsigned non_v[n * n];
+  unsigned non_count = 0;
+  for (unsigned u = 0; u < n; u++)
     for (unsigned v = u + 1; v < n; v++)
       if (!has_directed_edge(g, u, v)) {
-        is_complete = false;
-        break;
+        non_u[non_count] = u;
+        non_v[non_count] = v;
+        non_count++;
       }
-  if (is_complete) return 0;
 
-  // Try k = 1, 2, ..., floor(n / 2) interval graphs I_1, ..., I_k whose intersection equals G
+  // Roberts' theorem: boxicity(G) <= floor(n / 2) for all n >= 2
   unsigned max_k = n / 2;
   for (unsigned k = 1; k < max_k; k++) {
-    // Each factor I_d (0 <= d < k) is a supergraph of G (contains all edges of G)
-    // and every non-edge {u, v} of G must be absent in at least one factor I_d.
-    unsigned non_u[n * n];
-    unsigned non_v[n * n];
-    unsigned non_count = 0;
-    for (unsigned u = 0; u < n; u++)
-      for (unsigned v = u + 1; v < n; v++)
-        if (!has_directed_edge(g, u, v)) {
-          non_u[non_count] = u;
-          non_v[non_count] = v;
-          non_count++;
-        }
-
-    // Backtrack over subsets of non-edges assigned to each of the k interval graphs
     Graph *factors[k];
     for (unsigned d = 0; d < k; d++) {
       factors[d] = copy_graph(g);
@@ -5383,61 +5586,7 @@ unsigned calculate_boxicity(const Graph *g) {
       }
     }
 
-    // State stack for iterative backtracking over (edge_idx, factor_idx)
-    // For each non-edge i, we decide which subset of factors[0..k-1] include edge i
-    // (at least one factor must exclude edge i so the intersection remains G).
-    unsigned mask[non_count ? non_count : 1] = {};
-    unsigned max_mask = 1;
-    for (unsigned d = 0; d < k; d++) max_mask *= 2;
-    max_mask -= 1; // Exclude all-1s mask so at least one factor omits the non-edge
-
-    unsigned idx = 0;
-    bool found = false;
-    while (true) {
-      if (idx == non_count) {
-        bool all_interval = true;
-        for (unsigned d = 0; d < k; d++)
-          if (!is_interval_graph(factors[d])) {
-            all_interval = false;
-            break;
-          }
-        if (all_interval) {
-          found = true;
-          break;
-        }
-        idx--;
-        // Undo mask[idx]
-        unsigned m = mask[idx];
-        for (unsigned d = 0; d < k; d++) {
-          if (m % 2 == 1) delete_first_undirected_edge(factors[d], non_u[idx], non_v[idx]);
-          m /= 2;
-        }
-        mask[idx]++;
-      }
-
-      while (idx < non_count && mask[idx] >= max_mask) {
-        mask[idx] = 0;
-        if (idx == 0) break;
-        idx--;
-        unsigned m = mask[idx];
-        for (unsigned d = 0; d < k; d++) {
-          if (m % 2 == 1) delete_first_undirected_edge(factors[d], non_u[idx], non_v[idx]);
-          m /= 2;
-        }
-        mask[idx]++;
-      }
-
-      if (idx == 0 && mask[0] >= max_mask) break;
-
-      // Apply current mask[idx]
-      unsigned m = mask[idx];
-      for (unsigned d = 0; d < k; d++) {
-        if (m % 2 == 1) add_undirected_edge(factors[d], non_u[idx], non_v[idx]);
-        m /= 2;
-      }
-      idx++;
-    }
-
+    bool found = can_cover_with_interval_graphs(factors, k, non_u, non_v, non_count, 0);
     for (unsigned d = 0; d < k; d++) destroy_graph(factors[d]);
     if (found) return k;
   }
@@ -7123,6 +7272,17 @@ static void find_max_clique(
 }
 
 
+
+[[nodiscard]] unsigned **create_unweighted_adjacency_matrix(const Graph *g) {
+  if (!g || (g->size > 0 && !g->edges)) return nullptr;
+  unsigned **matrix = allocate_unsigned_zero_matrix(g->size, g->size);
+  if (!matrix) return nullptr;
+  for (unsigned v = 0; v < g->size; v++)
+    for (Edge *e = g->edges[v]; e; e = e->next)
+      if (e->destination < g->size)
+        matrix[v][e->destination] += 1;
+  return matrix;
+}
 
 [[nodiscard]] unsigned **calculate_all_pairs_unweighted_distances(const Graph *g) {
   if (!g) return nullptr;
