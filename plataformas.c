@@ -36,6 +36,17 @@ typedef enum {
     PLATAFORMA_CÍCLICA     // Alterna entre visível e invisível num ciclo contínuo
 } TipoPlataforma;
 
+constexpr size_t MÁX_VENTOINHAS = 6;
+
+typedef struct {
+    Vetor3 posição;
+    Vetor3 tamanho_base;
+    float altura_corrente;
+    float força_ascendente;
+    float rotação_hélices;
+    float temporizador_partículas;
+} Ventoinha;
+
 typedef struct {
     Vetor3 posição;
     Vetor3 posição_base;
@@ -203,6 +214,8 @@ typedef struct {
     size_t total_colecionáveis;
     Inimigo inimigos[MÁX_INIMIGOS];
     size_t total_inimigos;
+    Ventoinha ventoinhas[MÁX_VENTOINHAS];
+    size_t total_ventoinhas;
     int pontuação;
     int total_coletados;
     Partícula partículas[MÁX_PARTÍCULAS];
@@ -363,14 +376,8 @@ static void atualizar_salto(
     SistemaÁudio* áudio,
     float delta_tempo
 );
-void atualizar_física(
-    Entidade* jogador,
-    const bool* estado_teclado,
-    float guinada_câmara,
-    SistemaÁudio* áudio,
-    float delta_tempo
-);
 
+void atualizar_física(Entidade* jogador, const bool* estado_teclado, float guinada_câmara, SistemaÁudio* áudio, float delta_tempo);
 void atualizar_jogo(EstadoJogo* jogo, const bool* estado_teclado, SistemaÁudio* áudio, float delta_tempo);
 static void inicializar_colecionáveis(EstadoJogo* jogo);
 static void atualizar_colecionáveis(EstadoJogo* jogo, SistemaÁudio* áudio, float delta_tempo);
@@ -382,6 +389,9 @@ static void renderizar_hud(Tela* tela, const EstadoJogo* jogo);
 static void inicializar_inimigos(EstadoJogo* jogo);
 static void atualizar_inimigos(EstadoJogo* jogo, SistemaÁudio* áudio, float delta_tempo);
 static void renderizar_inimigos(Tela* tela, const EstadoJogo* jogo, Matriz4 vista_projeção, Vetor3 direção_luz);
+static void inicializar_ventoinhas(EstadoJogo* jogo);
+static void atualizar_ventoinhas(EstadoJogo* jogo, float delta_tempo);
+static void renderizar_ventoinhas(Tela* tela, const EstadoJogo* jogo, Matriz4 vista_projeção, Vetor3 direção_luz);
 
 // ============================================================================
 // 1. MATEMÁTICA BÁSICA E TRIGONOMETRIA SEM BIBLIOTECAS
@@ -2055,21 +2065,21 @@ static void inicializar_inimigos(EstadoJogo* jogo) {
             .ponto_inicial = { -2.2f, 0.45f,  2.0f },
             .ponto_final   = {  2.2f, 0.45f,  2.0f },
             .tamanho       = { 0.45f, 0.45f, 0.45f },
-            .velocidade    = 1.1f,
+            .velocidade    = 1.0f,
             .direção       = 1
         },
         {
-            .ponto_inicial = { -2.6f, 4.95f, 27.5f },
-            .ponto_final   = {  2.6f, 4.95f, 27.5f },
+            .ponto_inicial = { -2.6f, 4.95f, 29.0f },
+            .ponto_final   = {  2.6f, 4.95f, 29.0f },
             .tamanho       = { 0.45f, 0.45f, 0.45f },
-            .velocidade    = 1.4f,
+            .velocidade    = 1.0f,
             .direção       = 1
         },
         {
-            .ponto_inicial = { -2.2f, 10.95f, 35.5f },
-            .ponto_final   = {  2.2f, 10.95f, 35.5f },
+            .ponto_inicial = { -2.2f, 10.95f, 37.0f },
+            .ponto_final   = {  2.2f, 10.95f, 37.0f },
             .tamanho       = { 0.45f, 0.45f, 0.45f },
-            .velocidade    = 1.6f,
+            .velocidade    = 1.0f,
             .direção       = -1
         }
     };
@@ -2150,6 +2160,89 @@ static void renderizar_inimigos(
     }
 }
 
+static void inicializar_ventoinhas(EstadoJogo* jogo) {
+    Ventoinha lista[] = {
+        {
+            .posição          = { 11.0f, 1.5f, 6.0f },
+            .tamanho_base     = { 1.4f, 0.25f, 1.4f },
+            .altura_corrente  = 8.5f,
+            .força_ascendente = 46.0f
+        },
+        {
+            .posição          = { 6.0f, 4.25f, 44.0f },
+            .tamanho_base     = { 1.6f, 0.25f, 1.6f },
+            .altura_corrente  = 8.0f,
+            .força_ascendente = 50.0f
+        }
+    };
+
+    jogo->total_ventoinhas = sizeof(lista) / sizeof(lista[0]);
+    for (size_t i = 0; i < jogo->total_ventoinhas; i++) {
+        jogo->ventoinhas[i] = lista[i];
+    }
+}
+
+static void atualizar_ventoinhas(EstadoJogo* jogo, float delta_tempo) {
+    constexpr float VELOCIDADE_MÁX_SUBIDA = 11.5f;
+
+    for (size_t i = 0; i < jogo->total_ventoinhas; i++) {
+        Ventoinha* v = &jogo->ventoinhas[i];
+        v->rotação_hélices = matemática_normalizar_ângulo(v->rotação_hélices + 14.0f * delta_tempo);
+        v->temporizador_partículas += delta_tempo;
+
+        if (v->temporizador_partículas >= 0.08f) {
+            v->temporizador_partículas = 0.0f;
+            float ox = (aleatório_simétrico(&jogo->semente_aleatória) * 2.0f - 1.0f) * (v->tamanho_base.x * 0.75f);
+            float oz = (aleatório_simétrico(&jogo->semente_aleatória) * 2.0f - 1.0f) * (v->tamanho_base.z * 0.75f);
+            Vetor3 origem = { v->posição.x + ox, v->posição.y + 0.3f, v->posição.z + oz };
+            emitir_partículas(jogo, origem, (Vetor3){ 0.0f, v->altura_corrente * 0.85f, 0.0f }, 1, 0xF1FAEEFF);
+        }
+
+        Entidade zona_ar = {
+            .posição = { v->posição.x, v->posição.y + v->altura_corrente * 0.5f, v->posição.z },
+            .tamanho = { v->tamanho_base.x, v->altura_corrente * 0.5f, v->tamanho_base.z }
+        };
+
+        if (verificar_colisão_aabb(jogo->jogador, zona_ar)) {
+            jogo->jogador.velocidade.y += v->força_ascendente * delta_tempo;
+            if (jogo->jogador.velocidade.y > VELOCIDADE_MÁX_SUBIDA) {
+                jogo->jogador.velocidade.y = VELOCIDADE_MÁX_SUBIDA;
+            }
+            jogo->jogador.no_chão = false;
+            jogo->jogador.a_saltar = false;
+        }
+    }
+}
+
+static void renderizar_ventoinhas(
+    Tela* tela,
+    const EstadoJogo* jogo,
+    Matriz4 vista_projeção,
+    Vetor3 direção_luz
+) {
+    for (size_t i = 0; i < jogo->total_ventoinhas; i++) {
+        const Ventoinha* v = &jogo->ventoinhas[i];
+
+        Entidade base = {
+            .posição = v->posição,
+            .tamanho = v->tamanho_base,
+            .cor     = 0x2B2D42FF
+        };
+        desenhar_caixa(tela, base, vista_projeção, direção_luz, TEXTURA_NENHUMA, 0.0f);
+
+        for (int pá = 0; pá < 2; pá++) {
+            float ângulo = matemática_normalizar_ângulo(v->rotação_hélices + (float)pá * (PI * 0.5f));
+            Entidade hélice = {
+                .posição = { v->posição.x, v->posição.y + v->tamanho_base.y + 0.08f, v->posição.z },
+                .tamanho = { v->tamanho_base.x * 0.85f, 0.05f, 0.16f },
+                .rotação = { 0.0f, ângulo, 0.0f },
+                .cor     = 0x8D99AEFF
+            };
+            desenhar_caixa(tela, hélice, vista_projeção, direção_luz, TEXTURA_NENHUMA, 0.0f);
+        }
+    }
+}
+
 void inicializar_nível(EstadoJogo* jogo, int largura_tela, int altura_tela) {
     constexpr Vetor3 POSIÇÃO_INICIAL = { 0.0f, 2.0f, 0.0f };
 
@@ -2162,7 +2255,7 @@ void inicializar_nível(EstadoJogo* jogo, int largura_tela, int altura_tela) {
     };
 
     jogo->objetivo = (Entidade){
-        .posição    = { 0.0f, 13.0f, 37.5f },
+        .posição    = { 0.0f, 13.0f, 40.0f },
         .tamanho    = { 0.6f, 0.6f, 0.6f },
         .cor        = 0xFFD166FF
     };
@@ -2201,14 +2294,14 @@ void inicializar_nível(EstadoJogo* jogo, int largura_tela, int altura_tela) {
         },
         {
             .tipo         = PLATAFORMA_GELO,
-            .posição      = { 0.0f, 4.0f, 29.5f },
-            .posição_base = { 0.0f, 4.0f, 29.5f },
-            .tamanho      = { 3.5f, 0.5f, 3.0f },
+            .posição      = { 0.0f, 4.0f, 34.0f },
+            .posição_base = { 0.0f, 4.0f, 34.0f },
+            .tamanho      = { 9.0f, 0.5f, 7.0f },
             .cor          = 0xA8DADCFF
         },
-        { .posição = { -2.5f, 7.25f, 30.0f }, .tamanho = { 0.4f, 2.75f, 2.5f }, .cor = 0x457B9DFF },
-        { .posição = {  2.5f, 7.25f, 30.0f }, .tamanho = { 0.4f, 2.75f, 2.5f }, .cor = 0x457B9DFF },
-        { .posição = { 0.0f, 10.0f, 37.5f }, .tamanho = { 3.0f, 0.5f, 3.0f }, .cor = 0x1D3557FF },
+        { .posição = { -4.0f, 7.25f, 33.0f }, .tamanho = { 2.0f, 2.75f, 2.5f }, .cor = 0x457B9DFF },
+        { .posição = {  4.0f, 7.25f, 33.0f }, .tamanho = { 2.0f, 2.75f, 2.5f }, .cor = 0x457B9DFF },
+        { .posição = { 0.0f, 10.0f, 39.0f }, .tamanho = { 3.0f, 0.5f, 3.0f }, .cor = 0x1D3557FF },
         {
             .posição = { -6.5f, 0.8f, 3.0f },
             .tamanho = { 2.0f, 0.4f, 4.0f },
@@ -2250,6 +2343,7 @@ void inicializar_nível(EstadoJogo* jogo, int largura_tela, int altura_tela) {
 
     inicializar_colecionáveis(jogo);
     inicializar_inimigos(jogo);
+    inicializar_ventoinhas(jogo);
 
     jogo->câmara = (Câmara){
         .posição        = { 0.0f, 5.0f, -8.0f },
@@ -2286,6 +2380,7 @@ void atualizar_jogo(
 
     atualizar_plataformas(jogo->plataformas, jogo->total_plataformas, jogo->tempo_decorrido, delta_tempo);
     atualizar_física(&jogo->jogador, estado_teclado, jogo->câmara.guinada, áudio, delta_tempo);
+    atualizar_ventoinhas(jogo, delta_tempo);
     resolver_colisões_jogador(&jogo->jogador, jogo->plataformas, jogo->total_plataformas, áudio, delta_tempo);
 
     if (!estava_no_chão && jogo->jogador.no_chão && velocidade_y_antes < -3.5f) {
@@ -2369,6 +2464,7 @@ void renderizar_jogo(Tela* tela, const EstadoJogo* jogo) {
     desenhar_caixa(tela, jogo->objetivo, vista_projeção, DIREÇÃO_LUZ, TEXTURA_NENHUMA, 0.0f);
     renderizar_colecionáveis(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
     renderizar_inimigos(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
+    renderizar_ventoinhas(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
     desenhar_caixa(tela, jogo->jogador, vista_projeção, DIREÇÃO_LUZ, TEXTURA_NENHUMA, 0.0f);
 
     renderizar_partículas(tela, jogo->partículas, MÁX_PARTÍCULAS, vista_projeção, DIREÇÃO_LUZ);
