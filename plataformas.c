@@ -722,7 +722,7 @@ static inline float módulo_positivo(float x, float divisor) {
     return x - (float)((int)q - (q < 0.0f ? 1 : 0)) * divisor;
 }
 
-static uint32_t aplicar_textura_procedural(
+static uint32_t aplicar_textura_procedimental(
     uint32_t cor_base,
     TipoTextura tipo,
     float u,
@@ -829,7 +829,7 @@ static void preencher_varrimento_triângulo(
                     float u = (b0 * v0.u_sobre_w + b1 * v1.u_sobre_w + b2 * v2.u_sobre_w) * w_real;
                     float v = (b0 * v0.v_sobre_w + b1 * v1.v_sobre_w + b2 * v2.v_sobre_w) * w_real;
 
-                    uint32_t cor_final = aplicar_textura_procedural(cor, textura, u, v, tempo);
+                    uint32_t cor_final = aplicar_textura_procedimental(cor, textura, u, v, tempo);
                     if (w_real > DISTÂNCIA_INÍCIO) {
                         float fator_nevoeiro = (w_real - DISTÂNCIA_INÍCIO) / (DISTÂNCIA_FIM - DISTÂNCIA_INÍCIO);
                         cor_final = misturar_cores_rgba(cor_final, COR_NEVOEIRO, fator_nevoeiro);
@@ -1550,7 +1550,7 @@ static void renderizar_partículas(
 }
 
 // ============================================================================
-// 6. SÍNTESE DE ÁUDIO PROCEDURAL
+// 6. SÍNTESE DE ÁUDIO PROCEDIMENTAL
 // ============================================================================
 
 bool inicializar_áudio(SistemaÁudio* áudio) {
