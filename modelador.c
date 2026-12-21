@@ -150,7 +150,14 @@ typedef enum Eixo_Gizmo : uint8_t {
     EIXO_Z
 } Eixo_Gizmo;
 
-typedef struct Estado_Gizmo {
+typedef struct {
+    bool ativo;
+    Eixo_Gizmo eixo;
+    bool recorte_central;
+    float tolerância_fusão;
+} Configuração_Espelho;
+
+typedef struct {
     bool visível;
     Vetor3 origem;
     float comprimento;
@@ -159,20 +166,21 @@ typedef struct Estado_Gizmo {
     float parâmetro_anterior;
 } Estado_Gizmo;
 
-typedef struct Modelador {
+typedef struct {
     Malha malha_ativa;
     Câmara câmara;
     Tela tela;
     Estado_Rato rato;
     Estado_Gizmo gizmo;
-    Caixa_Seleção caixa_seleção; /* Novo */
+    Caixa_Seleção caixa_seleção;
+    Configuração_Espelho espelho;
     Modo_Edição modo;
     Ferramenta ferramenta;
     bool em_execução;
     bool sombreamento_suave;
 } Modelador;
 
-typedef struct Aplicação {
+typedef struct {
     SDL_Window *janela;
     SDL_Renderer *renderizador_sdl;
     SDL_Texture *textura_ecrã;
@@ -209,6 +217,11 @@ float  vetor3_produto_escalar(Vetor3 a, Vetor3 b);
 Vetor3 vetor3_produto_vetorial(Vetor3 a, Vetor3 b);
 float  vetor3_comprimento(Vetor3 v);
 Vetor3 vetor3_normalizar(Vetor3 v);
+static inline Vetor3 vetor3_espelhar(Vetor3 v, Eixo_Gizmo eixo);
+static inline float vetor3_obter_eixo(Vetor3 v, Eixo_Gizmo eixo);
+static inline Vetor3 vetor3_definir_eixo(Vetor3 v, Eixo_Gizmo eixo, float valor);
+static inline Vetor3 aplicar_recorte_espelho(Vetor3 original, Vetor3 novo, Configuração_Espelho espelho);
+
 Vetor4 vetor4_interpolar(Vetor4 a, Vetor4 b, float t);
 
 Matriz4 matriz4_identidade(void);
@@ -233,11 +246,11 @@ void malha_inicializar(Malha *malha);
 void malha_libertar(Malha *malha);
 void malha_recalcular_normais(Malha *malha);
 void malha_reconstruir_arestas(Malha *malha);
-void malha_mover_seleção(Malha *malha, Vetor3 deslocamento);
+void malha_mover_seleção(Malha *malha, Vetor3 deslocamento, Configuração_Espelho espelho);
 void malha_rodar_seleção(Malha *malha, Vetor3 pivô, Eixo_Gizmo eixo, float ângulo_rad);
 void malha_extrudir_faces_selecionadas(Malha *malha, float distância);
 bool malha_subdividir(Malha *malha, bool apenas_selecionados);
-void malha_escalar_seleção(Malha *malha, Vetor3 pivô, Eixo_Gizmo eixo, float fator);
+void malha_escalar_seleção(Malha *malha, Vetor3 pivô, Eixo_Gizmo eixo, float fator, Configuração_Espelho espelho);
 bool malha_apagar_seleção(Malha *malha, Modo_Edição modo);
 void malha_limpar_seleção(Malha *malha);
 size_t malha_fundir_vértices_próximos(Malha *malha, float distância_máxima, bool apenas_selecionados);
@@ -248,6 +261,7 @@ void malha_criar_cilindro(Malha *malha, float raio, float altura, uint32_t segme
 void malha_criar_esfera_uv(Malha *malha, float raio, uint32_t fatias, uint32_t anéis);
 bool malha_importar_obj(Malha *malha, const char *caminho);
 bool malha_exportar_obj(const Malha *malha, const char *caminho_ficheiro);
+bool malha_aplicar_espelho(Malha *malha, Configuração_Espelho espelho);
 
 void histórico_registar(Histórico_Ações *histórico, const Malha *malha);
 bool histórico_desfazer(Histórico_Ações *histórico, Malha *malha);
@@ -427,6 +441,39 @@ Vetor3 vetor3_normalizar(Vetor3 v) {
     }
     float inv_comp = matemática_inverso_raiz_quadrada(comp_sq);
     return vetor3_escalar(v, inv_comp);
+}
+
+static Vetor3 vetor3_espelhar(Vetor3 v, Eixo_Gizmo eixo) {
+    if (eixo == EIXO_X) v.x = -v.x;
+    else if (eixo == EIXO_Y) v.y = -v.y;
+    else if (eixo == EIXO_Z) v.z = -v.z;
+    return v;
+}
+
+static float vetor3_obter_eixo(Vetor3 v, Eixo_Gizmo eixo) {
+    if (eixo == EIXO_X) return v.x;
+    if (eixo == EIXO_Y) return v.y;
+    return v.z;
+}
+
+static Vetor3 vetor3_definir_eixo(Vetor3 v, Eixo_Gizmo eixo, float valor) {
+    if (eixo == EIXO_X) v.x = valor;
+    else if (eixo == EIXO_Y) v.y = valor;
+    else v.z = valor;
+    return v;
+}
+
+static Vetor3 aplicar_recorte_espelho(Vetor3 pos_anterior, Vetor3 pos_nova, Configuração_Espelho espelho) {
+    if (!espelho.ativo || !espelho.recorte_central) {
+        return pos_nova;
+    }
+    float c_ant = vetor3_obter_eixo(pos_anterior, espelho.eixo);
+    float c_nov = vetor3_obter_eixo(pos_nova, espelho.eixo);
+
+    if (matemática_absoluto(c_ant) <= espelho.tolerância_fusão || (c_ant * c_nov) < 0.0f) {
+        return vetor3_definir_eixo(pos_nova, espelho.eixo, 0.0f);
+    }
+    return pos_nova;
 }
 
 /* --- Operações com Vetor4 --- */
@@ -1263,7 +1310,7 @@ static bool *malha_obter_máscara_vértices_selecionados(Malha *malha) {
     return marcados;
 }
 
-void malha_mover_seleção(Malha *malha, Vetor3 deslocamento) {
+void malha_mover_seleção(Malha *malha, Vetor3 deslocamento, Configuração_Espelho espelho) {
     bool *marcados = malha_obter_máscara_vértices_selecionados(malha);
     if (!marcados) {
         return;
@@ -1272,7 +1319,9 @@ void malha_mover_seleção(Malha *malha, Vetor3 deslocamento) {
     bool houve_alteração = false;
     for (size_t i = 0; i < malha->contagem_vértices; ++i) {
         if (marcados[i]) {
-            malha->vértices[i].posição = vetor3_somar(malha->vértices[i].posição, deslocamento);
+            Vetor3 pos_ant = malha->vértices[i].posição;
+            Vetor3 pos_nov = vetor3_somar(pos_ant, deslocamento);
+            malha->vértices[i].posição = aplicar_recorte_espelho(pos_ant, pos_nov, espelho);
             houve_alteração = true;
         }
     }
@@ -1308,7 +1357,7 @@ void malha_rodar_seleção(Malha *malha, Vetor3 pivô, Eixo_Gizmo eixo, float â
     }
 }
 
-void malha_escalar_seleção(Malha *malha, Vetor3 pivô, Eixo_Gizmo eixo, float fator) {
+void malha_escalar_seleção(Malha *malha, Vetor3 pivô, Eixo_Gizmo eixo, float fator, Configuração_Espelho espelho) {
     bool *marcados = malha_obter_máscara_vértices_selecionados(malha);
     if (!marcados) {
         return;
@@ -1324,9 +1373,11 @@ void malha_escalar_seleção(Malha *malha, Vetor3 pivô, Eixo_Gizmo eixo, float 
     bool houve_alteração = false;
     for (size_t i = 0; i < malha->contagem_vértices; ++i) {
         if (marcados[i]) {
-            Vetor3 rel = vetor3_subtrair(malha->vértices[i].posição, pivô);
+            Vetor3 pos_ant = malha->vértices[i].posição;
+            Vetor3 rel = vetor3_subtrair(pos_ant, pivô);
             Vetor4 res = matriz4_multiplicar_vetor4(mat_escala, (Vetor4){ rel.x, rel.y, rel.z, 1.0f });
-            malha->vértices[i].posição = vetor3_somar(pivô, (Vetor3){ res.x, res.y, res.z });
+            Vetor3 pos_nov = vetor3_somar(pivô, (Vetor3){ res.x, res.y, res.z });
+            malha->vértices[i].posição = aplicar_recorte_espelho(pos_ant, pos_nov, espelho);
             houve_alteração = true;
         }
     }
@@ -2031,6 +2082,56 @@ bool malha_exportar_obj(const Malha *malha, const char *caminho_ficheiro) {
     }
 
     fclose(ficheiro);
+    return true;
+}
+
+bool malha_aplicar_espelho(Malha *malha, Configuração_Espelho espelho) {
+    if (!malha || !espelho.ativo || malha->contagem_vértices == 0) {
+        return false;
+    }
+
+    size_t n_vértices_orig = malha->contagem_vértices;
+    size_t n_triângulos_orig = malha->contagem_triângulos;
+
+    for (size_t i = 0; i < n_vértices_orig; ++i) {
+        Vértice v = malha->vértices[i];
+        if (espelho.recorte_central &&
+            matemática_absoluto(vetor3_obter_eixo(v.posição, espelho.eixo)) <= espelho.tolerância_fusão) {
+            malha->vértices[i].posição = vetor3_definir_eixo(v.posição, espelho.eixo, 0.0f);
+            v.posição = malha->vértices[i].posição;
+        }
+        v.posição = vetor3_espelhar(v.posição, espelho.eixo);
+        v.normal = vetor3_espelhar(v.normal, espelho.eixo);
+        v.selecionado = false;
+        if (!malha_adicionar_vértice(malha, v, nullptr)) {
+            return false;
+        }
+    }
+
+    uint32_t deslocamento_v = (uint32_t)n_vértices_orig;
+    for (size_t i = 0; i < n_triângulos_orig; ++i) {
+        Triângulo orig = malha->triângulos[i];
+        Triângulo esp = {
+            .índices = {
+                orig.índices[0] + deslocamento_v,
+                orig.índices[2] + deslocamento_v,
+                orig.índices[1] + deslocamento_v
+            },
+            .cor = orig.cor,
+            .selecionado = false
+        };
+        if (!malha_adicionar_triângulo(malha, esp)) {
+            return false;
+        }
+    }
+
+    if (espelho.recorte_central) {
+        malha_fundir_vértices_próximos(malha, espelho.tolerância_fusão, false);
+    } else {
+        malha_recalcular_normais(malha);
+        malha_reconstruir_arestas(malha);
+    }
+
     return true;
 }
 
@@ -2806,76 +2907,105 @@ static void renderizar_grelha(Tela *tela, Matriz4 vp, float plano_próximo) {
     }
 }
 
-static void renderizar_malha_faces(Tela *tela, const Modelador *modelador, Matriz4 vp) {
+static void renderizar_triângulo_malha(
+    Tela *tela,
+    const Modelador *modelador,
+    Matriz4 vp,
+    Triângulo tri,
+    bool espelhar
+) {
     const Malha *malha = &modelador->malha_ativa;
     const Câmara *câmara = &modelador->câmara;
-
     const float meia_largura = (float)tela->largura * 0.5f;
     const float meia_altura = (float)tela->altura * 0.5f;
     const Vetor3 dir_luz = vetor3_normalizar((Vetor3){ 0.4f, 0.8f, 0.5f });
     const float desvio_z = 0.0005f;
 
-    for (size_t i = 0; i < malha->contagem_triângulos; ++i) {
-        Triângulo tri = malha->triângulos[i];
-        Vértice v0 = malha->vértices[tri.índices[0]];
-        Vértice v1 = malha->vértices[tri.índices[1]];
-        Vértice v2 = malha->vértices[tri.índices[2]];
+    uint32_t idx0 = tri.índices[0];
+    uint32_t idx1 = tri.índices[espelhar ? 2 : 1];
+    uint32_t idx2 = tri.índices[espelhar ? 1 : 2];
 
-        Vetor3 para_câmara = vetor3_subtrair(câmara->posição, v0.posição);
-        if (vetor3_produto_escalar(tri.normal_face, para_câmara) <= 0.0f) {
-            continue;
+    Vértice v0 = malha->vértices[idx0];
+    Vértice v1 = malha->vértices[idx1];
+    Vértice v2 = malha->vértices[idx2];
+    Vetor3 normal_face = tri.normal_face;
+
+    if (espelhar) {
+        Eixo_Gizmo eixo = modelador->espelho.eixo;
+        v0.posição = vetor3_espelhar(v0.posição, eixo);
+        v1.posição = vetor3_espelhar(v1.posição, eixo);
+        v2.posição = vetor3_espelhar(v2.posição, eixo);
+        v0.normal = vetor3_espelhar(v0.normal, eixo);
+        v1.normal = vetor3_espelhar(v1.normal, eixo);
+        v2.normal = vetor3_espelhar(v2.normal, eixo);
+        normal_face = vetor3_espelhar(normal_face, eixo);
+    }
+
+    Vetor3 para_câmara = vetor3_subtrair(câmara->posição, v0.posição);
+    if (vetor3_produto_escalar(normal_face, para_câmara) <= 0.0f) {
+        return;
+    }
+
+    bool face_selecionada = !espelhar && (modelador->modo == MODO_FACE) && tri.selecionado;
+    Cor_RGBA cor_base = face_selecionada
+        ? (Cor_RGBA){ .r = 255, .g = 150, .b = 50, .a = 255 }
+        : tri.cor;
+
+    VérticeClip entrada[3] = {
+        { matriz4_multiplicar_vetor4(vp, (Vetor4){ v0.posição.x, v0.posição.y, v0.posição.z, 1.0f }), v0.normal },
+        { matriz4_multiplicar_vetor4(vp, (Vetor4){ v1.posição.x, v1.posição.y, v1.posição.z, 1.0f }), v1.normal },
+        { matriz4_multiplicar_vetor4(vp, (Vetor4){ v2.posição.x, v2.posição.y, v2.posição.z, 1.0f }), v2.normal }
+    };
+
+    VérticeClip recortados[4];
+    size_t total_vértices = recortar_triângulo_plano_próximo(entrada, câmara->plano_próximo, recortados);
+    if (total_vértices < 3) return;
+
+    for (size_t t = 1; t + 1 < total_vértices; ++t) {
+        VérticeClip c[3] = { recortados[0], recortados[t], recortados[t + 1] };
+        VérticeProjetado proj[3];
+
+        for (size_t k = 0; k < 3; ++k) {
+            float inv_w = 1.0f / c[k].pos.w;
+            proj[k].ecrã.x = ((c[k].pos.x * inv_w) + 1.0f) * meia_largura;
+            proj[k].ecrã.y = (1.0f - (c[k].pos.y * inv_w)) * meia_altura;
+            proj[k].ecrã.z = c[k].pos.z * inv_w;
+            proj[k].ecrã.w = c[k].pos.w;
+            proj[k].inv_w  = inv_w;
+            proj[k].normal = c[k].normal;
         }
 
-        bool face_selecionada = (modelador->modo == MODO_FACE) && tri.selecionado;
-        Cor_RGBA cor_base = face_selecionada
-            ? (Cor_RGBA){ .r = 255, .g = 150, .b = 50, .a = 255 }
-            : tri.cor;
+        if (modelador->sombreamento_suave) {
+            tela_desenhar_triângulo_suave(tela, proj[0], proj[1], proj[2], cor_base, dir_luz);
+        } else {
+            float intensidade = matemática_máximo(0.0f, vetor3_produto_escalar(normal_face, dir_luz));
+            float fator_luz = 0.25f + (0.75f * intensidade);
+            tela_desenhar_triângulo(tela, proj[0].ecrã, proj[1].ecrã, proj[2].ecrã, cor_base, fator_luz);
+        }
 
-        VérticeClip entrada[3] = {
-            { matriz4_multiplicar_vetor4(vp, (Vetor4){ v0.posição.x, v0.posição.y, v0.posição.z, 1.0f }), v0.normal },
-            { matriz4_multiplicar_vetor4(vp, (Vetor4){ v1.posição.x, v1.posição.y, v1.posição.z, 1.0f }), v1.normal },
-            { matriz4_multiplicar_vetor4(vp, (Vetor4){ v2.posição.x, v2.posição.y, v2.posição.z, 1.0f }), v2.normal }
-        };
+        Cor_RGBA cor_aresta = face_selecionada
+            ? (Cor_RGBA){ .r = 255, .g = 210, .b = 120, .a = 255 }
+            : (espelhar ? (Cor_RGBA){ .r = 65, .g = 110, .b = 150, .a = 255 }
+                        : (Cor_RGBA){ .r = 25, .g = 28, .b = 32, .a = 255 });
 
-        VérticeClip recortados[4];
-        size_t total_vértices = recortar_triângulo_plano_próximo(entrada, câmara->plano_próximo, recortados);
-        if (total_vértices < 3) continue;
+        float z0_aresta = matemática_máximo(0.0f, proj[0].ecrã.z - desvio_z);
+        float z1_aresta = matemática_máximo(0.0f, proj[1].ecrã.z - desvio_z);
+        float z2_aresta = matemática_máximo(0.0f, proj[2].ecrã.z - desvio_z);
 
-        for (size_t t = 1; t + 1 < total_vértices; ++t) {
-            VérticeClip c[3] = { recortados[0], recortados[t], recortados[t + 1] };
-            VérticeProjetado proj[3];
+        tela_desenhar_linha_z(tela, (int32_t)proj[0].ecrã.x, (int32_t)proj[0].ecrã.y, z0_aresta, (int32_t)proj[1].ecrã.x, (int32_t)proj[1].ecrã.y, z1_aresta, cor_aresta);
+        tela_desenhar_linha_z(tela, (int32_t)proj[1].ecrã.x, (int32_t)proj[1].ecrã.y, z1_aresta, (int32_t)proj[2].ecrã.x, (int32_t)proj[2].ecrã.y, z2_aresta, cor_aresta);
+        if (t + 2 == total_vértices) {
+            tela_desenhar_linha_z(tela, (int32_t)proj[2].ecrã.x, (int32_t)proj[2].ecrã.y, z2_aresta, (int32_t)proj[0].ecrã.x, (int32_t)proj[0].ecrã.y, z0_aresta, cor_aresta);
+        }
+    }
+}
 
-            for (size_t k = 0; k < 3; ++k) {
-                float inv_w = 1.0f / c[k].pos.w;
-                proj[k].ecrã.x = ((c[k].pos.x * inv_w) + 1.0f) * meia_largura;
-                proj[k].ecrã.y = (1.0f - (c[k].pos.y * inv_w)) * meia_altura;
-                proj[k].ecrã.z = c[k].pos.z * inv_w;
-                proj[k].ecrã.w = c[k].pos.w;
-                proj[k].inv_w  = inv_w;
-                proj[k].normal = c[k].normal;
-            }
-
-            if (modelador->sombreamento_suave) {
-                tela_desenhar_triângulo_suave(tela, proj[0], proj[1], proj[2], cor_base, dir_luz);
-            } else {
-                float intensidade = matemática_máximo(0.0f, vetor3_produto_escalar(tri.normal_face, dir_luz));
-                float fator_luz = 0.25f + (0.75f * intensidade);
-                tela_desenhar_triângulo(tela, proj[0].ecrã, proj[1].ecrã, proj[2].ecrã, cor_base, fator_luz);
-            }
-
-            Cor_RGBA cor_aresta = face_selecionada
-                ? (Cor_RGBA){ .r = 255, .g = 210, .b = 120, .a = 255 }
-                : (Cor_RGBA){ .r = 25, .g = 28, .b = 32, .a = 255 };
-
-            float z0_aresta = matemática_máximo(0.0f, proj[0].ecrã.z - desvio_z);
-            float z1_aresta = matemática_máximo(0.0f, proj[1].ecrã.z - desvio_z);
-            float z2_aresta = matemática_máximo(0.0f, proj[2].ecrã.z - desvio_z);
-
-            tela_desenhar_linha_z(tela, (int32_t)proj[0].ecrã.x, (int32_t)proj[0].ecrã.y, z0_aresta, (int32_t)proj[1].ecrã.x, (int32_t)proj[1].ecrã.y, z1_aresta, cor_aresta);
-            tela_desenhar_linha_z(tela, (int32_t)proj[1].ecrã.x, (int32_t)proj[1].ecrã.y, z1_aresta, (int32_t)proj[2].ecrã.x, (int32_t)proj[2].ecrã.y, z2_aresta, cor_aresta);
-            if (t + 2 == total_vértices) {
-                tela_desenhar_linha_z(tela, (int32_t)proj[2].ecrã.x, (int32_t)proj[2].ecrã.y, z2_aresta, (int32_t)proj[0].ecrã.x, (int32_t)proj[0].ecrã.y, z0_aresta, cor_aresta);
-            }
+static void renderizar_malha_faces(Tela *tela, const Modelador *modelador, Matriz4 vp) {
+    const Malha *malha = &modelador->malha_ativa;
+    for (size_t i = 0; i < malha->contagem_triângulos; ++i) {
+        renderizar_triângulo_malha(tela, modelador, vp, malha->triângulos[i], false);
+        if (modelador->espelho.ativo) {
+            renderizar_triângulo_malha(tela, modelador, vp, malha->triângulos[i], true);
         }
     }
 }
@@ -3346,11 +3476,11 @@ void modelador_processar_interação(Modelador *modelador) {
             } else if (modelador->ferramenta == FERRAMENTA_ESCALAR) {
                 float fator = 1.0f + (delta_t / gizmo->comprimento);
                 fator = matemática_limitar(fator, 0.05f, 5.0f);
-                malha_escalar_seleção(malha, gizmo->origem, gizmo->eixo_ativo, fator);
+                malha_escalar_seleção(malha, gizmo->origem, gizmo->eixo_ativo, fator, modelador->espelho);
                 gizmo->parâmetro_anterior = t_atual;
             } else {
                 Vetor3 deslocamento = vetor3_escalar(dir, delta_t);
-                malha_mover_seleção(malha, deslocamento);
+                malha_mover_seleção(malha, deslocamento, modelador->espelho);
                 gizmo->origem = vetor3_somar(gizmo->origem, deslocamento);
             }
         }
@@ -3455,6 +3585,21 @@ static void janela_atualizar_título(const Aplicação *app) {
     últimos_vértices = v;
     últimos_triângulos = t;
 
+    static bool último_espelho_ativo = false;
+    static Eixo_Gizmo último_eixo_espelho = EIXO_NENHUM;
+
+    if (mod->modo == último_modo &&
+        mod->ferramenta == última_ferramenta &&
+        v == últimos_vértices &&
+        t == últimos_triângulos &&
+        mod->espelho.ativo == último_espelho_ativo &&
+        mod->espelho.eixo == último_eixo_espelho) {
+        return;
+    }
+
+    último_espelho_ativo = mod->espelho.ativo;
+    último_eixo_espelho = mod->espelho.eixo;
+
     const char *nome_modo = "Desconhecido";
     if (mod->modo == MODO_FACE) nome_modo = "Face";
     else if (mod->modo == MODO_VÉRTICE) nome_modo = "Vértice";
@@ -3477,6 +3622,12 @@ static void janela_atualizar_título(const Aplicação *app) {
     pos = texto_anexar_inteiro(título, pos, sizeof(título), v);
     pos = texto_anexar(título, pos, sizeof(título), "  |  Triângulos: ");
     pos = texto_anexar_inteiro(título, pos, sizeof(título), t);
+
+    if (mod->espelho.ativo) {
+        pos = texto_anexar(título, pos, sizeof(título), "  |  Espelho: ");
+        const char *nome_eixo = (mod->espelho.eixo == EIXO_X) ? "X" : ((mod->espelho.eixo == EIXO_Y) ? "Y" : "Z");
+        pos = texto_anexar(título, pos, sizeof(título), nome_eixo);
+    }
 
     SDL_SetWindowTitle(app->janela, título);
 }
@@ -3518,7 +3669,13 @@ static bool aplicação_inicializar(Aplicação *app, uint32_t largura, uint32_t
     app->modelador = (Modelador){
         .modo = MODO_FACE,
         .ferramenta = FERRAMENTA_SELECIONAR,
-        .em_execução = true
+        .em_execução = true,
+        .espelho = {
+            .ativo = false,
+            .eixo = EIXO_X,
+            .recorte_central = true,
+            .tolerância_fusão = 0.02f
+        }
     };
 
     if (!tela_inicializar(&app->modelador.tela, largura, altura)) {
@@ -3609,6 +3766,22 @@ static void aplicação_processar_teclado(Aplicação *app, SDL_KeyboardEvent te
             malha_criar_esfera_uv(&mod->malha_ativa, 1.0f, 16, 12);
             histórico_registar(&app->histórico, &mod->malha_ativa);
             break;
+        case SDLK_F5:
+            mod->espelho.ativo = !mod->espelho.ativo;
+            break;
+        case SDLK_F6:
+            if (mod->espelho.ativo) {
+                if (mod->espelho.eixo == EIXO_X) mod->espelho.eixo = EIXO_Y;
+                else if (mod->espelho.eixo == EIXO_Y) mod->espelho.eixo = EIXO_Z;
+                else mod->espelho.eixo = EIXO_X;
+            }
+            break;
+        case SDLK_F7:
+            if (mod->espelho.ativo && malha_aplicar_espelho(&mod->malha_ativa, mod->espelho)) {
+                mod->espelho.ativo = false;
+                histórico_registar(&app->histórico, &mod->malha_ativa);
+            }
+            break;
         case SDLK_O:
             if (malha_importar_obj(&mod->malha_ativa, "modelo_exportado.obj")) {
                 histórico_registar(&app->histórico, &mod->malha_ativa);
@@ -3684,27 +3857,27 @@ static void aplicação_processar_teclado(Aplicação *app, SDL_KeyboardEvent te
             }
             break;
         case SDLK_LEFT:
-            malha_mover_seleção(&mod->malha_ativa, (Vetor3){ -passo_movimento, 0.0f, 0.0f });
+            malha_mover_seleção(&mod->malha_ativa, (Vetor3){ -passo_movimento, 0.0f, 0.0f }, mod->espelho);
             histórico_registar(&app->histórico, &mod->malha_ativa);
             break;
         case SDLK_RIGHT:
-            malha_mover_seleção(&mod->malha_ativa, (Vetor3){  passo_movimento, 0.0f, 0.0f });
+            malha_mover_seleção(&mod->malha_ativa, (Vetor3){  passo_movimento, 0.0f, 0.0f }, mod->espelho);
             histórico_registar(&app->histórico, &mod->malha_ativa);
             break;
         case SDLK_UP:
-            malha_mover_seleção(&mod->malha_ativa, (Vetor3){ 0.0f, 0.0f, -passo_movimento });
+            malha_mover_seleção(&mod->malha_ativa, (Vetor3){ 0.0f, 0.0f, -passo_movimento }, mod->espelho);
             histórico_registar(&app->histórico, &mod->malha_ativa);
             break;
         case SDLK_DOWN:
-            malha_mover_seleção(&mod->malha_ativa, (Vetor3){ 0.0f, 0.0f,  passo_movimento });
+            malha_mover_seleção(&mod->malha_ativa, (Vetor3){ 0.0f, 0.0f,  passo_movimento }, mod->espelho);
             histórico_registar(&app->histórico, &mod->malha_ativa);
             break;
         case SDLK_PAGEUP:
-            malha_mover_seleção(&mod->malha_ativa, (Vetor3){ 0.0f,  passo_movimento, 0.0f });
+            malha_mover_seleção(&mod->malha_ativa, (Vetor3){ 0.0f,  passo_movimento, 0.0f }, mod->espelho);
             histórico_registar(&app->histórico, &mod->malha_ativa);
             break;
         case SDLK_PAGEDOWN:
-            malha_mover_seleção(&mod->malha_ativa, (Vetor3){ 0.0f, -passo_movimento, 0.0f });
+            malha_mover_seleção(&mod->malha_ativa, (Vetor3){ 0.0f, -passo_movimento, 0.0f }, mod->espelho);
             histórico_registar(&app->histórico, &mod->malha_ativa);
             break;
         default:
@@ -3844,7 +4017,7 @@ int main(int argc, char *argv[]) {
  * ============================================================================
  *
  * COMPILAÇÃO (GCC / Clang com C23 e sanitizadores):
- *   gcc modelador.c -o modelador -std=c23 -O3 -Wall -Wextra -Wpedantic -fsanitize=address,leak -g -lSDL3
+ *   gcc -fsanitize=address,leak -g -lSDL3 -O3 -std=c23 -Wall -Wextra -Wpedantic modelador.c -o modelador
  *
  * CONTROLOS DA CÂMARA (Rato):
  *   - Botão Direito (arrastar) : Orbitar em torno do alvo
@@ -3873,6 +4046,11 @@ int main(int argc, char *argv[]) {
  *   - [F2]       : Criar Plano
  *   - [F3]       : Criar Cilindro
  *   - [F4]       : Criar Esfera UV
+ *
+ * ESPELHAMENTO E SIMETRIA EM TEMPO REAL:
+ *   - [F5] : Ativar / Desativar espelho não-destrutivo (com recorte central)
+ *   - [F6] : Alternar eixo de simetria (X / Y / Z)
+ *   - [F7] : Aplicar espelho definitivamente e fundir a costura central
  *
  * OPERAÇÕES DE MODELAÇÃO E FICHEIROS:
  *   - [E]           : Extrudir faces selecionadas (no Modo Face)
