@@ -2093,37 +2093,59 @@ bool malha_aplicar_espelho(Malha *malha, Configuração_Espelho espelho) {
     size_t n_vértices_orig = malha->contagem_vértices;
     size_t n_triângulos_orig = malha->contagem_triângulos;
 
+    uint32_t *mapa_espelho = malloc(n_vértices_orig * sizeof(uint32_t));
+    if (!mapa_espelho) {
+        return false;
+    }
+
+    float limiar_plano = espelho.recorte_central ? espelho.tolerância_fusão : ÉPSILON;
+
     for (size_t i = 0; i < n_vértices_orig; ++i) {
         Vértice v = malha->vértices[i];
-        if (espelho.recorte_central &&
-            matemática_absoluto(vetor3_obter_eixo(v.posição, espelho.eixo)) <= espelho.tolerância_fusão) {
-            malha->vértices[i].posição = vetor3_definir_eixo(v.posição, espelho.eixo, 0.0f);
-            v.posição = malha->vértices[i].posição;
+        float coord_eixo = vetor3_obter_eixo(v.posição, espelho.eixo);
+
+        if (matemática_absoluto(coord_eixo) <= limiar_plano) {
+            if (espelho.recorte_central) {
+                malha->vértices[i].posição = vetor3_definir_eixo(v.posição, espelho.eixo, 0.0f);
+            }
+            mapa_espelho[i] = (uint32_t)i;
+            continue;
         }
+
         v.posição = vetor3_espelhar(v.posição, espelho.eixo);
         v.normal = vetor3_espelhar(v.normal, espelho.eixo);
         v.selecionado = false;
-        if (!malha_adicionar_vértice(malha, v, nullptr)) {
+
+        uint32_t novo_índice = 0;
+        if (!malha_adicionar_vértice(malha, v, &novo_índice)) {
+            free(mapa_espelho);
             return false;
         }
+        mapa_espelho[i] = novo_índice;
     }
 
-    uint32_t deslocamento_v = (uint32_t)n_vértices_orig;
     for (size_t i = 0; i < n_triângulos_orig; ++i) {
         Triângulo orig = malha->triângulos[i];
+        uint32_t i0 = mapa_espelho[orig.índices[0]];
+        uint32_t i1 = mapa_espelho[orig.índices[2]];
+        uint32_t i2 = mapa_espelho[orig.índices[1]];
+
+        if (i0 == i1 || i1 == i2 || i2 == i0) {
+            continue;
+        }
+
         Triângulo esp = {
-            .índices = {
-                orig.índices[0] + deslocamento_v,
-                orig.índices[2] + deslocamento_v,
-                orig.índices[1] + deslocamento_v
-            },
+            .índices = { i0, i1, i2 },
             .cor = orig.cor,
             .selecionado = false
         };
         if (!malha_adicionar_triângulo(malha, esp)) {
+            free(mapa_espelho);
             return false;
         }
     }
+
+    free(mapa_espelho);
 
     if (espelho.recorte_central) {
         malha_fundir_vértices_próximos(malha, espelho.tolerância_fusão, false);
@@ -3569,24 +3591,11 @@ static void janela_atualizar_título(const Aplicação *app) {
     static Ferramenta última_ferramenta = (Ferramenta)-1;
     static size_t últimos_vértices = (size_t)-1;
     static size_t últimos_triângulos = (size_t)-1;
+    static bool último_espelho_ativo = false;
+    static Eixo_Gizmo último_eixo_espelho = EIXO_NENHUM;
 
     size_t v = mod->malha_ativa.contagem_vértices;
     size_t t = mod->malha_ativa.contagem_triângulos;
-
-    if (mod->modo == último_modo &&
-        mod->ferramenta == última_ferramenta &&
-        v == últimos_vértices &&
-        t == últimos_triângulos) {
-        return;
-    }
-
-    último_modo = mod->modo;
-    última_ferramenta = mod->ferramenta;
-    últimos_vértices = v;
-    últimos_triângulos = t;
-
-    static bool último_espelho_ativo = false;
-    static Eixo_Gizmo último_eixo_espelho = EIXO_NENHUM;
 
     if (mod->modo == último_modo &&
         mod->ferramenta == última_ferramenta &&
@@ -3597,6 +3606,10 @@ static void janela_atualizar_título(const Aplicação *app) {
         return;
     }
 
+    último_modo = mod->modo;
+    última_ferramenta = mod->ferramenta;
+    últimos_vértices = v;
+    últimos_triângulos = t;
     último_espelho_ativo = mod->espelho.ativo;
     último_eixo_espelho = mod->espelho.eixo;
 
@@ -3605,7 +3618,7 @@ static void janela_atualizar_título(const Aplicação *app) {
     else if (mod->modo == MODO_VÉRTICE) nome_modo = "Vértice";
     else if (mod->modo == MODO_ARESTA) nome_modo = "Aresta";
 
-    const char *nome_ferramenta = "Nenhuma";
+    const char *nome_ferramenta = "Selecionar";
     if (mod->ferramenta == FERRAMENTA_MOVER) nome_ferramenta = "Mover";
     else if (mod->ferramenta == FERRAMENTA_RODAR) nome_ferramenta = "Rodar";
     else if (mod->ferramenta == FERRAMENTA_ESCALAR) nome_ferramenta = "Escalar";
