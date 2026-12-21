@@ -100,6 +100,24 @@ typedef struct {
     float distância;     // Distância orbital ao jogador
 } Câmara;
 
+typedef enum {
+    TEXTURA_NENHUMA = 0,
+    TEXTURA_XADREZ,
+    TEXTURA_ALVO,
+    TEXTURA_FISSURAS,
+    TEXTURA_GELO
+} TipoTextura;
+
+typedef struct {
+    Vetor4 posição;
+    PontoPlano2D uv;
+} VérticeProjeção;
+
+typedef struct {
+    float x, y, z, inv_w;
+    float u_sobre_w, v_sobre_w;
+} VérticeEcrã;
+
 typedef struct {
     uint32_t* píxeis;       // Buffer de cor RGBA8888
     float* profundidade;    // Z-Buffer
@@ -203,6 +221,8 @@ float valor_absoluto(float valor);
 float mínimo(float a, float b);
 float máximo(float a, float b);
 float limitar(float valor, float mín, float máx);
+static float parte_fracionária(float x);
+static float módulo_positivo(float x, float divisor);
 
 static inline uint32_t próximo_aleatório_u32(uint32_t* semente);
 static inline float aleatório_simétrico(uint32_t* semente);
@@ -237,11 +257,24 @@ Matriz4 matriz4_projeção_perspetiva(float fov_rad, float aspeto, float próxim
 void tela_limpar(Tela* tela, uint32_t cor_fundo);
 void tela_desenhar_píxel(Tela* tela, int x, int y, float z, uint32_t cor);
 
-// Rasterização de triângulos com interpolação baricêntrica e teste de profundidade
-void rasterizar_triângulo(Tela* tela, Vetor4 v0, Vetor4 v1, Vetor4 v2, uint32_t cor);
+void rasterizar_triângulo(
+    Tela* tela,
+    VérticeProjeção v0,
+    VérticeProjeção v1,
+    VérticeProjeção v2,
+    uint32_t cor,
+    TipoTextura textura,
+    float tempo
+);
 
-// Desenha um paralelepípedo (cubo/plataforma) composto por 12 triângulos
-void desenhar_caixa(Tela* tela, Entidade caixa, Matriz4 vista_projeção, Vetor3 direção_luz);
+void desenhar_caixa(
+    Tela* tela,
+    Entidade caixa,
+    Matriz4 vista_projeção,
+    Vetor3 direção_luz,
+    TipoTextura textura,
+    float tempo
+);
 
 static size_t recortar_polígono_contra_aresta(
     const PontoPlano2D* entrada,
@@ -671,128 +704,173 @@ static inline uint32_t misturar_cores_rgba(uint32_t cor_origem, uint32_t cor_nev
     return (r << 24) | (g << 16) | (b << 8) | a1;
 }
 
-void rasterizar_triângulo(Tela* tela, Vetor4 v0, Vetor4 v1, Vetor4 v2, uint32_t cor) {
-    // 1. Rejeição rápida se algum vértice estiver atrás ou no plano da câmara
-    if (v0.w <= 0.001f || v1.w <= 0.001f || v2.w <= 0.001f) {
-        return;
+static inline float parte_fracionária(float x) {
+    int inteiro = (int)x;
+    float frac = x - (float)inteiro;
+    return frac < 0.0f ? frac + 1.0f : frac;
+}
+
+static inline float módulo_positivo(float x, float divisor) {
+    float q = x / divisor;
+    return x - (float)((int)q - (q < 0.0f ? 1 : 0)) * divisor;
+}
+
+static uint32_t aplicar_textura_procedural(
+    uint32_t cor_base,
+    TipoTextura tipo,
+    float u,
+    float v,
+    float tempo
+) {
+    if (tipo == TEXTURA_NENHUMA) {
+        return cor_base;
     }
 
-    // 2. Divisão perspetiva: Espaço de Recorte -> NDC [-1, 1]
-    float inv_w0 = 1.0f / v0.w;
-    float inv_w1 = 1.0f / v1.w;
-    float inv_w2 = 1.0f / v2.w;
+    float fator = 1.0f;
 
-    float ndc0_x = v0.x * inv_w0, ndc0_y = v0.y * inv_w0, z0 = v0.z * inv_w0;
-    float ndc1_x = v1.x * inv_w1, ndc1_y = v1.y * inv_w1, z1 = v1.z * inv_w1;
-    float ndc2_x = v2.x * inv_w2, ndc2_y = v2.y * inv_w2, z2 = v2.z * inv_w2;
+    if (tipo == TEXTURA_XADREZ) {
+        int gx = (int)(u * 2.0f);
+        int gy = (int)(v * 2.0f);
+        bool par = ((gx + gy) & 1) == 0;
+        fator = par ? 1.08f : 0.88f;
+    } else if (tipo == TEXTURA_ALVO) {
+        float dx = parte_fracionária(u) - 0.5f;
+        float dy = parte_fracionária(v) - 0.5f;
+        float dist = raiz_quadrada(dx * dx + dy * dy);
+        float anel = parte_fracionária(dist * 4.0f - tempo * 1.5f);
+        fator = (anel < 0.35f) ? 1.25f : 0.85f;
+    } else if (tipo == TEXTURA_FISSURAS) {
+        float d1 = módulo_positivo(u + v, 0.8f);
+        float d2 = módulo_positivo(u - v, 0.8f);
+        bool fenda = (d1 < 0.05f) || (d2 < 0.05f);
+        fator = fenda ? 0.55f : 1.04f;
+    } else if (tipo == TEXTURA_GELO) {
+        float faixa = módulo_positivo(u * 0.7f + v * 0.7f, 1.2f);
+        fator = (faixa < 0.14f) ? 1.30f : 0.94f;
+    }
 
-    // 3. Transformação Viewport: NDC -> Coordenadas de Ecrã
-    float meia_largura = (float)tela->largura * 0.5f;
-    float meia_altura  = (float)tela->altura * 0.5f;
+    uint32_t r = (uint32_t)limitar((float)((cor_base >> 24) & 0xFFu) * fator, 0.0f, 255.0f);
+    uint32_t g = (uint32_t)limitar((float)((cor_base >> 16) & 0xFFu) * fator, 0.0f, 255.0f);
+    uint32_t b = (uint32_t)limitar((float)((cor_base >>  8) & 0xFFu) * fator, 0.0f, 255.0f);
+    uint32_t a = cor_base & 0xFFu;
 
-    float x0 = (ndc0_x + 1.0f) * meia_largura;
-    float y0 = (1.0f - ndc0_y) * meia_altura;
+    return (r << 24) | (g << 16) | (b << 8) | a;
+}
 
-    float x1 = (ndc1_x + 1.0f) * meia_largura;
-    float y1 = (1.0f - ndc1_y) * meia_altura;
-
-    float x2 = (ndc2_x + 1.0f) * meia_largura;
-    float y2 = (1.0f - ndc2_y) * meia_altura;
-
-    // 4. Incrementos das 3 funções de aresta (derivadas parciais em X e Y)
-    // Aresta 0: v1 -> v2 (corresponde ao peso w0)
-    float passo_x_w0 = y1 - y2;
-    float passo_y_w0 = x2 - x1;
-
-    // Aresta 1: v2 -> v0 (corresponde ao peso w1)
-    float passo_x_w1 = y2 - y0;
-    float passo_y_w1 = x0 - x2;
-
-    // Aresta 2: v0 -> v1 (corresponde ao peso w2)
-    float passo_x_w2 = y0 - y1;
-    float passo_y_w2 = x1 - x0;
-
-    // 5. Backface Culling e área total (2x área com sinal)
-    float área_total = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0);
+static void preencher_varrimento_triângulo(
+    Tela* tela,
+    VérticeEcrã v0,
+    VérticeEcrã v1,
+    VérticeEcrã v2,
+    uint32_t cor,
+    TipoTextura textura,
+    float tempo
+) {
+    float área_total = (v1.x - v0.x) * (v2.y - v0.y) - (v1.y - v0.y) * (v2.x - v0.x);
     if (área_total <= 0.0f) {
         return;
     }
     float inv_área = 1.0f / área_total;
 
-    // 6. Caixa delimitadora recortada aos limites da tela
-    int min_x = (int)máximo(0.0f, mínimo(x0, mínimo(x1, x2)));
-    int max_x = (int)mínimo((float)(tela->largura - 1), máximo(x0, máximo(x1, x2)));
-    int min_y = (int)máximo(0.0f, mínimo(y0, mínimo(y1, y2)));
-    int max_y = (int)mínimo((float)(tela->altura - 1), máximo(y0, máximo(y1, y2)));
+    int min_x = (int)máximo(0.0f, mínimo(v0.x, mínimo(v1.x, v2.x)));
+    int max_x = (int)mínimo((float)(tela->largura - 1), máximo(v0.x, máximo(v1.x, v2.x)));
+    int min_y = (int)máximo(0.0f, mínimo(v0.y, mínimo(v1.y, v2.y)));
+    int max_y = (int)mínimo((float)(tela->altura - 1), máximo(v0.y, máximo(v1.y, v2.y)));
 
     if (min_x > max_x || min_y > max_y) {
         return;
     }
 
-    // 7. Gradientes incrementais de profundidade (Z) por píxel
-    float dz10 = z1 - z0;
-    float dz20 = z2 - z0;
-    float dz_dx = (dz10 * passo_x_w1 + dz20 * passo_x_w2) * inv_área;
-    float dz_dy = (dz10 * passo_y_w1 + dz20 * passo_y_w2) * inv_área;
+    float passo_x_w0 = v1.y - v2.y, passo_y_w0 = v2.x - v1.x;
+    float passo_x_w1 = v2.y - v0.y, passo_y_w1 = v0.x - v2.x;
+    float passo_x_w2 = v0.y - v1.y, passo_y_w2 = v1.x - v0.x;
 
-    // 8. Avaliação inicial exata no centro do primeiro píxel (min_x + 0.5, min_y + 0.5)
     float início_px = (float)min_x + 0.5f;
     float início_py = (float)min_y + 0.5f;
 
-    float linha_w0 = (x2 - x1) * (início_py - y1) - (y2 - y1) * (início_px - x1);
-    float linha_w1 = (x0 - x2) * (início_py - y2) - (y0 - y2) * (início_px - x2);
-    float linha_w2 = (x1 - x0) * (início_py - y0) - (y1 - y0) * (início_px - x0);
+    float linha_w0 = (v2.x - v1.x) * (início_py - v1.y) - (v2.y - v1.y) * (início_px - v1.x);
+    float linha_w1 = (v0.x - v2.x) * (início_py - v2.y) - (v0.y - v2.y) * (início_px - v2.x);
+    float linha_w2 = (v1.x - v0.x) * (início_py - v0.y) - (v1.y - v0.y) * (início_px - v0.x);
 
-    float linha_z = z0 + ((início_px - x0) * dz_dx) + ((início_py - y0) * dz_dy);
+    constexpr uint32_t COR_NEVOEIRO  = 0x8ECAE6FF;
+    constexpr float DISTÂNCIA_INÍCIO = 22.0f;
+    constexpr float DISTÂNCIA_FIM    = 55.0f;
 
-    // 9. Varrimento incremental por linhas e colunas
     size_t deslocamento_linha = (size_t)min_y * (size_t)tela->largura;
 
     for (int y = min_y; y <= max_y; y++) {
-        float w0 = linha_w0;
-        float w1 = linha_w1;
-        float w2 = linha_w2;
-        float z  = linha_z;
-
-        uint32_t* píxeis_linha   = tela->píxeis + deslocamento_linha;
+        float w0 = linha_w0, w1 = linha_w1, w2 = linha_w2;
+        uint32_t* píxeis_linha    = tela->píxeis + deslocamento_linha;
         float* profundidade_linha = tela->profundidade + deslocamento_linha;
 
         for (int x = min_x; x <= max_x; x++) {
-            // Verifica se o píxel está dentro das 3 arestas (sem divisões!)
             if (w0 >= 0.0f && w1 >= 0.0f && w2 >= 0.0f) {
+                float b0 = w0 * inv_área;
+                float b1 = w1 * inv_área;
+                float b2 = w2 * inv_área;
+
+                float z = b0 * v0.z + b1 * v1.z + b2 * v2.z;
                 if (z >= 0.0f && z <= 1.0f && z < profundidade_linha[x]) {
                     profundidade_linha[x] = z;
 
-                    // Em rasterizar_triângulo, logo após a verificação v0.w <= 0.001f:
-                    constexpr uint32_t COR_NEVOEIRO      = 0x8ECAE6FF;
-                    constexpr float DISTÂNCIA_INÍCIO     = 22.0f; // Começa a 22 metros da câmara
-                    constexpr float DISTÂNCIA_FIM        = 55.0f; // 100% nevoeiro a 55 metros
+                    float inv_w = b0 * v0.inv_w + b1 * v1.inv_w + b2 * v2.inv_w;
+                    float w_real = (inv_w > 0.0001f) ? (1.0f / inv_w) : 1.0f;
 
-                    uint32_t cor_final = cor;
-                    float distância_média = (v0.w + v1.w + v2.w) * (1.0f / 3.0f);
-                    if (distância_média > DISTÂNCIA_INÍCIO) {
-                        float fator_nevoeiro = (distância_média - DISTÂNCIA_INÍCIO) / (DISTÂNCIA_FIM - DISTÂNCIA_INÍCIO);
-                        cor_final = misturar_cores_rgba(cor, COR_NEVOEIRO, fator_nevoeiro);
+                    float u = (b0 * v0.u_sobre_w + b1 * v1.u_sobre_w + b2 * v2.u_sobre_w) * w_real;
+                    float v = (b0 * v0.v_sobre_w + b1 * v1.v_sobre_w + b2 * v2.v_sobre_w) * w_real;
+
+                    uint32_t cor_final = aplicar_textura_procedural(cor, textura, u, v, tempo);
+                    if (w_real > DISTÂNCIA_INÍCIO) {
+                        float fator_nevoeiro = (w_real - DISTÂNCIA_INÍCIO) / (DISTÂNCIA_FIM - DISTÂNCIA_INÍCIO);
+                        cor_final = misturar_cores_rgba(cor_final, COR_NEVOEIRO, fator_nevoeiro);
                     }
 
                     píxeis_linha[x] = cor_final;
                 }
             }
-
-            // Avança 1 píxel para a direita apenas com somas
             w0 += passo_x_w0;
             w1 += passo_x_w1;
             w2 += passo_x_w2;
-            z  += dz_dx;
         }
-
-        // Avança 1 linha para baixo apenas com somas
         linha_w0 += passo_y_w0;
         linha_w1 += passo_y_w1;
         linha_w2 += passo_y_w2;
-        linha_z  += dz_dy;
         deslocamento_linha += (size_t)tela->largura;
     }
+}
+
+void rasterizar_triângulo(
+    Tela* tela,
+    VérticeProjeção v0,
+    VérticeProjeção v1,
+    VérticeProjeção v2,
+    uint32_t cor,
+    TipoTextura textura,
+    float tempo
+) {
+    if (v0.posição.w <= 0.001f || v1.posição.w <= 0.001f || v2.posição.w <= 0.001f) {
+        return;
+    }
+
+    float meia_largura = (float)tela->largura * 0.5f;
+    float meia_altura  = (float)tela->altura * 0.5f;
+
+    VérticeProjeção pts[3] = { v0, v1, v2 };
+    VérticeEcrã ve[3];
+
+    for (int i = 0; i < 3; i++) {
+        float inv_w = 1.0f / pts[i].posição.w;
+        ve[i] = (VérticeEcrã){
+            .x         = (pts[i].posição.x * inv_w + 1.0f) * meia_largura,
+            .y         = (1.0f - pts[i].posição.y * inv_w) * meia_altura,
+            .z         = pts[i].posição.z * inv_w,
+            .inv_w     = inv_w,
+            .u_sobre_w = pts[i].uv.x * inv_w,
+            .v_sobre_w = pts[i].uv.z * inv_w
+        };
+    }
+
+    preencher_varrimento_triângulo(tela, ve[0], ve[1], ve[2], cor, textura, tempo);
 }
 
 // Função auxiliar estática para modular os canais RGB de uma cor RGBA8888 pela intensidade da luz
@@ -808,31 +886,38 @@ static inline uint32_t aplicar_iluminação_rgba(uint32_t cor, float intensidade
     return (r << 24) | (g << 16) | (b << 8) | a;
 }
 
-void desenhar_caixa(Tela* tela, Entidade caixa, Matriz4 vista_projeção, Vetor3 direção_luz) {
-    // 1. Constrói a matriz de rotação combinada (Z * X * Y)
-    Matriz4 rot_x   = matriz4_rotação_x(caixa.rotação.x);
-    Matriz4 rot_y   = matriz4_rotação_y(caixa.rotação.y);
-    Matriz4 rot_z   = matriz4_rotação_z(caixa.rotação.z);
-    Matriz4 rotação = matriz4_multiplicar(matriz4_multiplicar(rot_z, rot_x), rot_y);
+static void obter_escala_uv_face(int face, Vetor3 tamanho, float* escala_u, float* escala_v) {
+    if (face == 0 || face == 1) {
+        *escala_u = tamanho.x;
+        *escala_v = tamanho.y;
+    } else if (face == 2 || face == 3) {
+        *escala_u = tamanho.z;
+        *escala_v = tamanho.y;
+    } else {
+        *escala_u = tamanho.x;
+        *escala_v = tamanho.z;
+    }
+}
 
-    // 2. Matriz de modelo completa: Escala * Rotação * Translação (row-major)
+void desenhar_caixa(
+    Tela* tela,
+    Entidade caixa,
+    Matriz4 vista_projeção,
+    Vetor3 direção_luz,
+    TipoTextura textura,
+    float tempo
+) {
+    Matriz4 rotação    = obter_matriz_rotação(caixa.rotação);
     Matriz4 escala     = matriz4_escala(caixa.tamanho);
     Matriz4 translação = matriz4_translação(caixa.posição);
     Matriz4 modelo     = matriz4_multiplicar(matriz4_multiplicar(escala, rotação), translação);
+    Matriz4 mvp        = matriz4_multiplicar(modelo, vista_projeção);
 
-    // Combina Modelo * Vista * Projeção numa única matriz
-    Matriz4 mvp = matriz4_multiplicar(modelo, vista_projeção);
-
-    // 3. Cubo unitário centrado na origem [-1, 1]
     static constexpr Vetor4 vértices_locais[8] = {
-        { -1.0f, -1.0f, -1.0f, 1.0f }, // 0: Frente-Inferior-Esquerda
-        {  1.0f, -1.0f, -1.0f, 1.0f }, // 1: Frente-Inferior-Direita
-        {  1.0f,  1.0f, -1.0f, 1.0f }, // 2: Frente-Superior-Direita
-        { -1.0f,  1.0f, -1.0f, 1.0f }, // 3: Frente-Superior-Esquerda
-        { -1.0f, -1.0f,  1.0f, 1.0f }, // 4: Trás-Inferior-Esquerda
-        {  1.0f, -1.0f,  1.0f, 1.0f }, // 5: Trás-Inferior-Direita
-        {  1.0f,  1.0f,  1.0f, 1.0f }, // 6: Trás-Superior-Direita
-        { -1.0f,  1.0f,  1.0f, 1.0f }  // 7: Trás-Superior-Esquerda
+        { -1.0f, -1.0f, -1.0f, 1.0f }, {  1.0f, -1.0f, -1.0f, 1.0f },
+        {  1.0f,  1.0f, -1.0f, 1.0f }, { -1.0f,  1.0f, -1.0f, 1.0f },
+        { -1.0f, -1.0f,  1.0f, 1.0f }, {  1.0f, -1.0f,  1.0f, 1.0f },
+        {  1.0f,  1.0f,  1.0f, 1.0f }, { -1.0f,  1.0f,  1.0f, 1.0f }
     };
 
     Vetor4 v[8];
@@ -846,17 +931,16 @@ void desenhar_caixa(Tela* tela, Entidade caixa, Matriz4 vista_projeção, Vetor3
     } FaceCaixa;
 
     static constexpr FaceCaixa faces[6] = {
-        { { 0, 3, 2, 1 }, {  0.0f,  0.0f, -1.0f } }, // Frente (-Z)
-        { { 5, 6, 7, 4 }, {  0.0f,  0.0f,  1.0f } }, // Trás (+Z)
-        { { 4, 7, 3, 0 }, { -1.0f,  0.0f,  0.0f } }, // Esquerda (-X)
-        { { 1, 2, 6, 5 }, {  1.0f,  0.0f,  0.0f } }, // Direita (+X)
-        { { 3, 7, 6, 2 }, {  0.0f,  1.0f,  0.0f } }, // Topo (+Y)
-        { { 4, 0, 1, 5 }, {  0.0f, -1.0f,  0.0f } }  // Base (-Y)
+        { { 0, 3, 2, 1 }, {  0.0f,  0.0f, -1.0f } },
+        { { 5, 6, 7, 4 }, {  0.0f,  0.0f,  1.0f } },
+        { { 4, 7, 3, 0 }, { -1.0f,  0.0f,  0.0f } },
+        { { 1, 2, 6, 5 }, {  1.0f,  0.0f,  0.0f } },
+        { { 3, 7, 6, 2 }, {  0.0f,  1.0f,  0.0f } },
+        { { 4, 0, 1, 5 }, {  0.0f, -1.0f,  0.0f } }
     };
 
     Vetor3 luz_norm = vetor3_normalizar(direção_luz);
 
-    // 4. Roda a normal de cada face para calcular a iluminação dinâmica
     for (int i = 0; i < 6; i++) {
         Vetor4 n_local  = { faces[i].normal.x, faces[i].normal.y, faces[i].normal.z, 0.0f };
         Vetor4 n_rodada = matriz4_transformar_vetor4(n_local, rotação);
@@ -865,13 +949,19 @@ void desenhar_caixa(Tela* tela, Entidade caixa, Matriz4 vista_projeção, Vetor3
         float intensidade = vetor3_produto_interno(normal_mundo, luz_norm);
         uint32_t cor_face = aplicar_iluminação_rgba(caixa.cor, intensidade);
 
-        int i0 = faces[i].índices[0];
-        int i1 = faces[i].índices[1];
-        int i2 = faces[i].índices[2];
-        int i3 = faces[i].índices[3];
+        float eu, ev;
+        obter_escala_uv_face(i, caixa.tamanho, &eu, &ev);
 
-        rasterizar_triângulo(tela, v[i0], v[i1], v[i2], cor_face);
-        rasterizar_triângulo(tela, v[i0], v[i2], v[i3], cor_face);
+        VérticeProjeção p0 = { v[faces[i].índices[0]], { 0.0f, ev   } };
+        VérticeProjeção p1 = { v[faces[i].índices[1]], { 0.0f, 0.0f } };
+        VérticeProjeção p2 = { v[faces[i].índices[2]], { eu,   0.0f } };
+        VérticeProjeção p3 = { v[faces[i].índices[3]], { eu,   ev   } };
+
+        TipoTextura tex_face = (i == 4 || textura == TEXTURA_XADREZ || textura == TEXTURA_GELO)
+            ? textura : TEXTURA_NENHUMA;
+
+        rasterizar_triângulo(tela, p0, p1, p2, cor_face, tex_face, tempo);
+        rasterizar_triângulo(tela, p0, p2, p3, cor_face, tex_face, tempo);
     }
 }
 
@@ -1070,8 +1160,12 @@ void desenhar_sombra_projetada(
     uint32_t cor_sombra = aplicar_iluminação_rgba(alvo->cor, escurecimento);
 
     for (size_t i = 1; i + 1 < total_vértices; i++) {
-        rasterizar_triângulo(tela, v_clip[0], v_clip[i], v_clip[i + 1], cor_sombra);
+        VérticeProjeção p0 = { v_clip[0],     { 0.0f, 0.0f } };
+        VérticeProjeção p1 = { v_clip[i],     { 0.0f, 0.0f } };
+        VérticeProjeção p2 = { v_clip[i + 1], { 0.0f, 0.0f } };
+        rasterizar_triângulo(tela, p0, p1, p2, cor_sombra, TEXTURA_NENHUMA, 0.0f);
     }
+
 }
 
 bool verificar_colisão_aabb(Entidade a, Entidade b) {
@@ -1413,7 +1507,7 @@ static void renderizar_partículas(
             .cor     = partículas[i].cor
         };
 
-        desenhar_caixa(tela, cubo_partícula, vista_projeção, direção_luz);
+        desenhar_caixa(tela, cubo_partícula, vista_projeção, direção_luz, TEXTURA_NENHUMA, 0.0f);
     }
 }
 
@@ -1488,7 +1582,7 @@ static float gerar_amostra_música(SistemaÁudio* áudio, float passo_tempo) {
     if (áudio->fase_baixo >= 1.0f) áudio->fase_baixo -= 1.0f;
     float onda_baixo = matemática_seno(áudio->fase_baixo * DOIS_PI);
 
-    return (onda_melodia * env_melodia * 0.045f) + (onda_baixo * env_baixo * 0.065f);
+    return (onda_melodia * env_melodia * 0.095f) + (onda_baixo * env_baixo * 0.105f);
 }
 
 void libertar_áudio(SistemaÁudio* áudio) {
@@ -1532,7 +1626,7 @@ void tocar_som(SistemaÁudio* áudio, TipoSom tipo) {
         case SOM_QUEDA:
             novo.onda = ONDA_SENO;
             novo.freq_inicial = 380.0f; novo.freq_final = 75.0f;
-            novo.volume = 0.40f; novo.duração = 0.45f;
+            novo.volume = 0.50f; novo.duração = 0.45f;
             break;
         case SOM_OBJETIVO:
             novo.onda = ONDA_TRIANGULAR;
@@ -1820,7 +1914,7 @@ static void renderizar_colecionáveis(
         };
 
         desenhar_sombra_projetada(tela, cubo, jogo->plataformas, jogo->total_plataformas, vista_projeção);
-        desenhar_caixa(tela, cubo, vista_projeção, direção_luz);
+        desenhar_caixa(tela, cubo, vista_projeção, direção_luz, TEXTURA_NENHUMA, 0.0f);
     }
 }
 
@@ -2080,6 +2174,15 @@ void atualizar_jogo(
     }
 }
 
+static TipoTextura obter_textura_plataforma(TipoPlataforma tipo) {
+    switch (tipo) {
+        case PLATAFORMA_ELÁSTICA: return TEXTURA_ALVO;
+        case PLATAFORMA_FRÁGIL:   return TEXTURA_FISSURAS;
+        case PLATAFORMA_GELO:     return TEXTURA_GELO;
+        default:                  return TEXTURA_XADREZ;
+    }
+}
+
 void renderizar_jogo(Tela* tela, const EstadoJogo* jogo) {
     constexpr Vetor3 DIREÇÃO_LUZ = { 0.4f, 0.8f, -0.5f };
 
@@ -2090,16 +2193,20 @@ void renderizar_jogo(Tela* tela, const EstadoJogo* jogo) {
 
     for (size_t i = 0; i < jogo->total_plataformas; i++) {
         if (!jogo->plataformas[i].destruída) {
-            desenhar_caixa(tela, jogo->plataformas[i], vista_projeção, DIREÇÃO_LUZ);
+            TipoTextura tex_plat = obter_textura_plataforma(jogo->plataformas[i].tipo);
+            desenhar_caixa(
+                tela, jogo->plataformas[i], vista_projeção,
+                DIREÇÃO_LUZ, tex_plat, jogo->tempo_decorrido
+            );
         }
     }
 
     desenhar_sombra_projetada(tela, jogo->jogador, jogo->plataformas, jogo->total_plataformas, vista_projeção);
     desenhar_sombra_projetada(tela, jogo->objetivo, jogo->plataformas, jogo->total_plataformas, vista_projeção);
 
-    desenhar_caixa(tela, jogo->objetivo, vista_projeção, DIREÇÃO_LUZ);
+    desenhar_caixa(tela, jogo->objetivo, vista_projeção, DIREÇÃO_LUZ, TEXTURA_NENHUMA, 0.0f);
     renderizar_colecionáveis(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
-    desenhar_caixa(tela, jogo->jogador, vista_projeção, DIREÇÃO_LUZ);
+    desenhar_caixa(tela, jogo->jogador, vista_projeção, DIREÇÃO_LUZ, TEXTURA_NENHUMA, 0.0f);
 
     renderizar_partículas(tela, jogo->partículas, MÁX_PARTÍCULAS, vista_projeção, DIREÇÃO_LUZ);
     renderizar_hud(tela, jogo);
