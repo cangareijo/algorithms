@@ -47,6 +47,17 @@ typedef struct {
     Vetor3 normal;
 } VérticeProjetado;
 
+typedef struct {
+    float passo_x0, passo_y0;
+    float passo_x1, passo_y1;
+    float passo_x2, passo_y2;
+    float linha_w0, linha_w1, linha_w2;
+
+    float passo_zx, passo_zy, linha_z;
+    float passo_inv_wx, passo_inv_wy, linha_inv_w;
+    Vetor3 passo_nx, passo_ny, linha_n;
+} Interpolador_Suave;
+
 typedef struct Aresta {
     uint32_t v0;
     uint32_t v1;
@@ -2938,6 +2949,59 @@ void tela_desenhar_retângulo_tracejado(Tela *tela, int32_t x0, int32_t y0, int3
     }
 }
 
+static Interpolador_Suave preparar_interpolador_suave(
+    VérticeProjetado v0,
+    VérticeProjetado v1,
+    VérticeProjetado v2,
+    float inv_área,
+    float px_inicial,
+    float py_inicial
+) {
+    Interpolador_Suave it = {
+        .passo_x0 = v2.ecrã.y - v1.ecrã.y,
+        .passo_y0 = v1.ecrã.x - v2.ecrã.x,
+        .passo_x1 = v0.ecrã.y - v2.ecrã.y,
+        .passo_y1 = v2.ecrã.x - v0.ecrã.x,
+        .passo_x2 = v1.ecrã.y - v0.ecrã.y,
+        .passo_y2 = v0.ecrã.x - v1.ecrã.x,
+        .linha_w0 = função_aresta(v1.ecrã.x, v1.ecrã.y, v2.ecrã.x, v2.ecrã.y, px_inicial, py_inicial),
+        .linha_w1 = função_aresta(v2.ecrã.x, v2.ecrã.y, v0.ecrã.x, v0.ecrã.y, px_inicial, py_inicial),
+        .linha_w2 = função_aresta(v0.ecrã.x, v0.ecrã.y, v1.ecrã.x, v1.ecrã.y, px_inicial, py_inicial)
+    };
+
+    float z0 = v0.ecrã.z * inv_área, z1 = v1.ecrã.z * inv_área, z2 = v2.ecrã.z * inv_área;
+    it.passo_zx = it.passo_x0 * z0 + it.passo_x1 * z1 + it.passo_x2 * z2;
+    it.passo_zy = it.passo_y0 * z0 + it.passo_y1 * z1 + it.passo_y2 * z2;
+    it.linha_z  = it.linha_w0 * z0 + it.linha_w1 * z1 + it.linha_w2 * z2;
+
+    float iw0 = v0.inv_w * inv_área, iw1 = v1.inv_w * inv_área, iw2 = v2.inv_w * inv_área;
+    it.passo_inv_wx = it.passo_x0 * iw0 + it.passo_x1 * iw1 + it.passo_x2 * iw2;
+    it.passo_inv_wy = it.passo_y0 * iw0 + it.passo_y1 * iw1 + it.passo_y2 * iw2;
+    it.linha_inv_w  = it.linha_w0 * iw0 + it.linha_w1 * iw1 + it.linha_w2 * iw2;
+
+    Vetor3 n0 = vetor3_escalar(v0.normal, iw0);
+    Vetor3 n1 = vetor3_escalar(v1.normal, iw1);
+    Vetor3 n2 = vetor3_escalar(v2.normal, iw2);
+
+    it.passo_nx = (Vetor3){
+        it.passo_x0 * n0.x + it.passo_x1 * n1.x + it.passo_x2 * n2.x,
+        it.passo_x0 * n0.y + it.passo_x1 * n1.y + it.passo_x2 * n2.y,
+        it.passo_x0 * n0.z + it.passo_x1 * n1.z + it.passo_x2 * n2.z
+    };
+    it.passo_ny = (Vetor3){
+        it.passo_y0 * n0.x + it.passo_y1 * n1.x + it.passo_y2 * n2.x,
+        it.passo_y0 * n0.y + it.passo_y1 * n1.y + it.passo_y2 * n2.y,
+        it.passo_y0 * n0.z + it.passo_y1 * n1.z + it.passo_y2 * n2.z
+    };
+    it.linha_n = (Vetor3){
+        it.linha_w0 * n0.x + it.linha_w1 * n1.x + it.linha_w2 * n2.x,
+        it.linha_w0 * n0.y + it.linha_w1 * n1.y + it.linha_w2 * n2.y,
+        it.linha_w0 * n0.z + it.linha_w1 * n1.z + it.linha_w2 * n2.z
+    };
+
+    return it;
+}
+
 void tela_desenhar_triângulo_suave(
     Tela *tela,
     VérticeProjetado v0,
@@ -2950,8 +3014,6 @@ void tela_desenhar_triângulo_suave(
     if (área <= ÉPSILON) {
         return;
     }
-
-    float inv_área = 1.0f / área;
 
     int32_t mín_x = matemática_chão(matemática_mínimo(v0.ecrã.x, matemática_mínimo(v1.ecrã.x, v2.ecrã.x)));
     int32_t mín_y = matemática_chão(matemática_mínimo(v0.ecrã.y, matemática_mínimo(v1.ecrã.y, v2.ecrã.y)));
@@ -2967,53 +3029,65 @@ void tela_desenhar_triângulo_suave(
         return;
     }
 
-    Vetor3 n0_w = vetor3_escalar(v0.normal, v0.inv_w);
-    Vetor3 n1_w = vetor3_escalar(v1.normal, v1.inv_w);
-    Vetor3 n2_w = vetor3_escalar(v2.normal, v2.inv_w);
+    Interpolador_Suave it = preparar_interpolador_suave(
+        v0, v1, v2, 1.0f / área, (float)mín_x + 0.5f, (float)mín_y + 0.5f
+    );
+
+    float r_base = (float)cor_base.r;
+    float g_base = (float)cor_base.g;
+    float b_base = (float)cor_base.b;
 
     for (int32_t y = mín_y; y <= máx_y; ++y) {
+        float w0 = it.linha_w0, w1 = it.linha_w1, w2 = it.linha_w2;
+        float z = it.linha_z;
+        Vetor3 n = it.linha_n;
         size_t deslocamento_linha = (size_t)y * (size_t)tela->largura;
-        float py = (float)y + 0.5f;
 
         for (int32_t x = mín_x; x <= máx_x; ++x) {
-            float px = (float)x + 0.5f;
+            if (w0 >= 0.0f && w1 >= 0.0f && w2 >= 0.0f && z >= 0.0f && z <= 1.0f) {
+                size_t índice = deslocamento_linha + (size_t)x;
+                if (z < tela->profundidade[índice]) {
+                    float comp_sq = n.x * n.x + n.y * n.y + n.z * n.z;
+                    float difusa = 0.0f;
 
-            float w0 = função_aresta(v1.ecrã.x, v1.ecrã.y, v2.ecrã.x, v2.ecrã.y, px, py) * inv_área;
-            float w1 = função_aresta(v2.ecrã.x, v2.ecrã.y, v0.ecrã.x, v0.ecrã.y, px, py) * inv_área;
-            float w2 = função_aresta(v0.ecrã.x, v0.ecrã.y, v1.ecrã.x, v1.ecrã.y, px, py) * inv_área;
-
-            if (w0 >= 0.0f && w1 >= 0.0f && w2 >= 0.0f) {
-                float z = w0 * v0.ecrã.z + w1 * v1.ecrã.z + w2 * v2.ecrã.z;
-
-                if (z >= 0.0f && z <= 1.0f) {
-                    size_t índice = deslocamento_linha + (size_t)x;
-                    if (z < tela->profundidade[índice]) {
-                        float inv_w = w0 * v0.inv_w + w1 * v1.inv_w + w2 * v2.inv_w;
-                        float w = (inv_w > ÉPSILON) ? (1.0f / inv_w) : 1.0f;
-
-                        Vetor3 normal_interp = {
-                            (w0 * n0_w.x + w1 * n1_w.x + w2 * n2_w.x) * w,
-                            (w0 * n0_w.y + w1 * n1_w.y + w2 * n2_w.y) * w,
-                            (w0 * n0_w.z + w1 * n1_w.z + w2 * n2_w.z) * w
-                        };
-                        normal_interp = vetor3_normalizar(normal_interp);
-
-                        float difusa = matemática_máximo(0.0f, vetor3_produto_escalar(normal_interp, dir_luz));
-                        float luz = matemática_limitar(0.25f + 0.75f * difusa, 0.15f, 1.0f);
-
-                        Cor_RGBA cor_final = {
-                            .r = (uint8_t)((float)cor_base.r * luz),
-                            .g = (uint8_t)((float)cor_base.g * luz),
-                            .b = (uint8_t)((float)cor_base.b * luz),
-                            .a = cor_base.a
-                        };
-
-                        tela->profundidade[índice] = z;
-                        tela->píxeis[índice] = cor_final.valor;
+                    if (comp_sq > ÉPSILON * ÉPSILON) {
+                        float prod = n.x * dir_luz.x + n.y * dir_luz.y + n.z * dir_luz.z;
+                        if (prod > 0.0f) {
+                            difusa = prod * matemática_inverso_raiz_quadrada(comp_sq);
+                        }
                     }
+
+                    float luz = 0.25f + 0.75f * difusa;
+                    if (luz > 1.0f) luz = 1.0f;
+
+                    Cor_RGBA cor_final = {
+                        .r = (uint8_t)(r_base * luz),
+                        .g = (uint8_t)(g_base * luz),
+                        .b = (uint8_t)(b_base * luz),
+                        .a = cor_base.a
+                    };
+
+                    tela->profundidade[índice] = z;
+                    tela->píxeis[índice] = cor_final.valor;
                 }
             }
+
+            w0 += it.passo_x0;
+            w1 += it.passo_x1;
+            w2 += it.passo_x2;
+            z += it.passo_zx;
+            n.x += it.passo_nx.x;
+            n.y += it.passo_nx.y;
+            n.z += it.passo_nx.z;
         }
+
+        it.linha_w0 += it.passo_y0;
+        it.linha_w1 += it.passo_y1;
+        it.linha_w2 += it.passo_y2;
+        it.linha_z += it.passo_zy;
+        it.linha_n.x += it.passo_ny.x;
+        it.linha_n.y += it.passo_ny.y;
+        it.linha_n.z += it.passo_ny.z;
     }
 }
 
