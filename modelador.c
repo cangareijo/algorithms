@@ -54,6 +54,12 @@ typedef struct Aresta {
 } Aresta;
 
 typedef struct {
+    uint32_t origem;
+    uint32_t destino;
+    bool usada;
+} Aresta_Fronteira;
+
+typedef struct {
     uint32_t v0;
     uint32_t v1;
     uint32_t índice_médio;
@@ -289,6 +295,7 @@ void malha_criar_esfera_uv(Malha *malha, float raio, uint32_t fatias, uint32_t a
 bool malha_importar_obj(Malha *malha, const char *caminho);
 bool malha_exportar_obj(const Malha *malha, const char *caminho_ficheiro);
 bool malha_aplicar_espelho(Malha *malha, Configuração_Espelho espelho);
+bool malha_preencher_buracos(Malha *malha, bool apenas_selecionados);
 
 void histórico_registar(Histórico_Ações *histórico, const Malha *malha);
 bool histórico_desfazer(Histórico_Ações *histórico, Malha *malha);
@@ -4101,6 +4108,200 @@ static void aplicação_executar_fusão_teclado(Aplicação *app) {
     histórico_registar(&app->histórico, malha);
 }
 
+static bool aresta_fronteira_está_selecionada(const Malha *malha, uint32_t v0, uint32_t v1) {
+    if (malha->vértices[v0].selecionado && malha->vértices[v1].selecionado) {
+        return true;
+    }
+
+    uint32_t menor = v0 < v1 ? v0 : v1;
+    uint32_t maior = v0 < v1 ? v1 : v0;
+
+    for (size_t i = 0; i < malha->contagem_arestas; ++i) {
+        if (malha->arestas[i].selecionada &&
+            malha->arestas[i].v0 == menor &&
+            malha->arestas[i].v1 == maior) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+static size_t recolher_arestas_fronteira(
+    const Malha *malha,
+    bool apenas_selecionados,
+    Aresta_Fronteira *fronteiras
+) {
+    size_t contagem = 0;
+
+    for (size_t i = 0; i < malha->contagem_triângulos; ++i) {
+        const uint32_t *idx = malha->triângulos[i].índices;
+
+        for (int k = 0; k < 3; ++k) {
+            uint32_t a = idx[k];
+            uint32_t b = idx[(k + 1) % 3];
+
+            if (apenas_selecionados && !aresta_fronteira_está_selecionada(malha, a, b)) {
+                continue;
+            }
+
+            bool tem_oposta = false;
+            for (size_t j = 0; j < malha->contagem_triângulos; ++j) {
+                if (i == j) continue;
+                const uint32_t *u = malha->triângulos[j].índices;
+                if ((u[0] == b && u[1] == a) ||
+                    (u[1] == b && u[2] == a) ||
+                    (u[2] == b && u[0] == a)) {
+                    tem_oposta = true;
+                    break;
+                }
+            }
+
+            if (!tem_oposta) {
+                /* A face existente usa (a -> b); o buraco deve percorrer (b -> a) */
+                fronteiras[contagem++] = (Aresta_Fronteira){
+                    .origem = b,
+                    .destino = a,
+                    .usada = false
+                };
+            }
+        }
+    }
+
+    return contagem;
+}
+
+static bool triangular_ciclo_buraco(
+    Malha *malha,
+    const uint32_t *ciclo,
+    size_t tamanho_ciclo,
+    Cor_RGBA cor
+) {
+    if (tamanho_ciclo < 3) {
+        return false;
+    }
+
+    if (tamanho_ciclo == 3) {
+        return malha_adicionar_triângulo(malha, (Triângulo){
+            .índices = { ciclo[0], ciclo[1], ciclo[2] },
+            .cor = cor,
+            .selecionado = true
+        });
+    }
+
+    Vetor3 soma = { 0.0f, 0.0f, 0.0f };
+    for (size_t i = 0; i < tamanho_ciclo; ++i) {
+        soma = vetor3_somar(soma, malha->vértices[ciclo[i]].posição);
+    }
+
+    Vértice vértice_centro = {
+        .posição = vetor3_escalar(soma, 1.0f / (float)tamanho_ciclo),
+        .selecionado = true
+    };
+
+    uint32_t índice_centro = 0;
+    if (!malha_adicionar_vértice(malha, vértice_centro, &índice_centro)) {
+        return false;
+    }
+
+    for (size_t i = 0; i < tamanho_ciclo; ++i) {
+        uint32_t v_atual = ciclo[i];
+        uint32_t v_seguinte = ciclo[(i + 1) % tamanho_ciclo];
+
+        Triângulo novo_tri = {
+            .índices = { índice_centro, v_atual, v_seguinte },
+            .cor = cor,
+            .selecionado = true
+        };
+
+        if (!malha_adicionar_triângulo(malha, novo_tri)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool malha_preencher_buracos(Malha *malha, bool apenas_selecionados) {
+    if (!malha || malha->contagem_triângulos == 0) {
+        return false;
+    }
+
+    size_t máximo_arestas = malha->contagem_triângulos * 3;
+    Aresta_Fronteira *fronteiras = malloc(máximo_arestas * sizeof(Aresta_Fronteira));
+    uint32_t *ciclo = malloc(máximo_arestas * sizeof(uint32_t));
+
+    if (!fronteiras || !ciclo) {
+        free(fronteiras);
+        free(ciclo);
+        return false;
+    }
+
+    size_t total_fronteiras = recolher_arestas_fronteira(malha, apenas_selecionados, fronteiras);
+    if (total_fronteiras < 3) {
+        free(fronteiras);
+        free(ciclo);
+        return false;
+    }
+
+    Cor_RGBA cor_padrão = malha->triângulos[0].cor;
+    bool preencheu_algum = false;
+
+    for (size_t i = 0; i < total_fronteiras; ++i) {
+        if (fronteiras[i].usada) {
+            continue;
+        }
+
+        fronteiras[i].usada = true;
+        size_t tamanho_ciclo = 0;
+        ciclo[tamanho_ciclo++] = fronteiras[i].origem;
+
+        uint32_t vértice_atual = fronteiras[i].destino;
+        bool ciclo_fechado = false;
+
+        while (tamanho_ciclo < máximo_arestas) {
+            ciclo[tamanho_ciclo++] = vértice_atual;
+
+            if (vértice_atual == ciclo[0]) {
+                ciclo_fechado = true;
+                tamanho_ciclo--; /* Remover repetição do vértice inicial */
+                break;
+            }
+
+            size_t próxima = SIZE_MAX;
+            for (size_t j = 0; j < total_fronteiras; ++j) {
+                if (!fronteiras[j].usada && fronteiras[j].origem == vértice_atual) {
+                    próxima = j;
+                    break;
+                }
+            }
+
+            if (próxima == SIZE_MAX) {
+                break;
+            }
+
+            fronteiras[próxima].usada = true;
+            vértice_atual = fronteiras[próxima].destino;
+        }
+
+        if (ciclo_fechado && tamanho_ciclo >= 3) {
+            if (triangular_ciclo_buraco(malha, ciclo, tamanho_ciclo, cor_padrão)) {
+                preencheu_algum = true;
+            }
+        }
+    }
+
+    free(fronteiras);
+    free(ciclo);
+
+    if (preencheu_algum) {
+        malha_recalcular_normais(malha);
+        malha_reconstruir_arestas(malha);
+    }
+
+    return preencheu_algum;
+}
+
 static void aplicação_processar_teclado(Aplicação *app, SDL_KeyboardEvent tecla) {
     Modelador *mod = &app->modelador;
     const float passo_movimento = 0.2f;
@@ -4156,6 +4357,19 @@ static void aplicação_processar_teclado(Aplicação *app, SDL_KeyboardEvent te
                 histórico_registar(&app->histórico, &mod->malha_ativa);
             }
             break;
+        case SDLK_F: {
+            bool tem_seleção = false;
+            for (size_t i = 0; i < mod->malha_ativa.contagem_vértices && !tem_seleção; ++i) {
+                if (mod->malha_ativa.vértices[i].selecionado) tem_seleção = true;
+            }
+            for (size_t i = 0; i < mod->malha_ativa.contagem_arestas && !tem_seleção; ++i) {
+                if (mod->malha_ativa.arestas[i].selecionada) tem_seleção = true;
+            }
+            if (malha_preencher_buracos(&mod->malha_ativa, tem_seleção)) {
+                histórico_registar(&app->histórico, &mod->malha_ativa);
+            }
+            break;
+        }
         case SDLK_O:
             if (malha_importar_obj(&mod->malha_ativa, "modelo_exportado.obj")) {
                 histórico_registar(&app->histórico, &mod->malha_ativa);
@@ -4211,10 +4425,9 @@ static void aplicação_processar_teclado(Aplicação *app, SDL_KeyboardEvent te
                 SDL_Log("Malha exportada com sucesso para modelo_exportado.obj");
             }
             break;
-        case SDLK_M: {
+        case SDLK_M:
             aplicação_executar_fusão_teclado(app);
             break;
-        }
         case SDLK_G:
             mod->ferramenta = FERRAMENTA_MOVER;
             break;
@@ -4444,6 +4657,7 @@ int main(int argc, char *argv[]) {
  *   - [M]           : Fundir vértices próximos (selecionados ou duplicados)
  *   - [I]           : Inserir face (Inset) nas faces selecionadas (no Modo Face)
  *   - [Delete]      : Apagar elementos selecionados (faces, arestas ou vértices)
+ *   - [F]           : Preencher buracos (contorno selecionado ou todos)
  *   - [A]           : Limpar seleção atual
  *   - [S]           : Exportar malha atual para "modelo_exportado.obj"
  *   - [O]           : Importar malha a partir de "modelo_exportado.obj"
