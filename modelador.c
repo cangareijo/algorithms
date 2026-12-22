@@ -59,6 +59,22 @@ typedef struct {
     uint32_t índice_médio;
 } Aresta_Dividida;
 
+typedef struct {
+    uint32_t v0;
+    uint32_t v1;
+    uint32_t oposto_a;
+    uint32_t oposto_b;
+    uint32_t índice_médio;
+    uint8_t contagem_faces;
+} Aresta_Suave;
+
+typedef struct {
+    Vetor3 soma_vizinhos;
+    Vetor3 soma_fronteira;
+    uint32_t valência;
+    uint32_t valência_fronteira;
+} Acumulador_Vértice_Suave;
+
 typedef struct Malha {
     Vértice *vértices;
     size_t contagem_vértices;
@@ -250,6 +266,7 @@ void malha_mover_seleção(Malha *malha, Vetor3 deslocamento, Configuração_Esp
 void malha_rodar_seleção(Malha *malha, Vetor3 pivô, Eixo_Gizmo eixo, float ângulo_rad);
 void malha_extrudir_faces_selecionadas(Malha *malha, float distância);
 bool malha_subdividir(Malha *malha, bool apenas_selecionados);
+bool malha_subdividir_suave(Malha *malha);
 void malha_escalar_seleção(Malha *malha, Vetor3 pivô, Eixo_Gizmo eixo, float fator, Configuração_Espelho espelho);
 bool malha_apagar_seleção(Malha *malha, Modo_Edição modo);
 void malha_limpar_seleção(Malha *malha);
@@ -2279,6 +2296,225 @@ bool malha_subdividir(Malha *malha, bool apenas_selecionados) {
     return true;
 }
 
+static uint32_t registar_aresta_suave(
+    Aresta_Suave *arestas,
+    size_t *contagem_arestas,
+    uint32_t v0,
+    uint32_t v1,
+    uint32_t oposto
+) {
+    uint32_t mín_v = v0 < v1 ? v0 : v1;
+    uint32_t máx_v = v0 > v1 ? v0 : v1;
+
+    for (size_t i = 0; i < *contagem_arestas; ++i) {
+        if (arestas[i].v0 == mín_v && arestas[i].v1 == máx_v) {
+            if (arestas[i].contagem_faces == 1) {
+                arestas[i].oposto_b = oposto;
+            }
+            arestas[i].contagem_faces++;
+            return (uint32_t)i;
+        }
+    }
+
+    uint32_t índice = (uint32_t)(*contagem_arestas);
+    arestas[índice] = (Aresta_Suave){
+        .v0 = mín_v,
+        .v1 = máx_v,
+        .oposto_a = oposto,
+        .oposto_b = UINT32_MAX,
+        .índice_médio = UINT32_MAX,
+        .contagem_faces = 1
+    };
+    (*contagem_arestas)++;
+    return índice;
+}
+
+static void acumular_topologia_suave(
+    const Malha *malha,
+    const Aresta_Suave *arestas,
+    size_t contagem_arestas,
+    Acumulador_Vértice_Suave *acumuladores
+) {
+    for (size_t i = 0; i < contagem_arestas; ++i) {
+        uint32_t v0 = arestas[i].v0;
+        uint32_t v1 = arestas[i].v1;
+        Vetor3 p0 = malha->vértices[v0].posição;
+        Vetor3 p1 = malha->vértices[v1].posição;
+
+        acumuladores[v0].soma_vizinhos = vetor3_somar(acumuladores[v0].soma_vizinhos, p1);
+        acumuladores[v0].valência++;
+
+        acumuladores[v1].soma_vizinhos = vetor3_somar(acumuladores[v1].soma_vizinhos, p0);
+        acumuladores[v1].valência++;
+
+        if (arestas[i].contagem_faces == 1) {
+            acumuladores[v0].soma_fronteira = vetor3_somar(acumuladores[v0].soma_fronteira, p1);
+            acumuladores[v0].valência_fronteira++;
+
+            acumuladores[v1].soma_fronteira = vetor3_somar(acumuladores[v1].soma_fronteira, p0);
+            acumuladores[v1].valência_fronteira++;
+        }
+    }
+}
+
+static bool criar_vértices_arestas_suaves(
+    Malha *malha,
+    const Vértice *vértices_originais,
+    Aresta_Suave *arestas,
+    size_t contagem_arestas
+) {
+    for (size_t i = 0; i < contagem_arestas; ++i) {
+        uint32_t v0 = arestas[i].v0;
+        uint32_t v1 = arestas[i].v1;
+        Vetor3 p0 = vértices_originais[v0].posição;
+        Vetor3 p1 = vértices_originais[v1].posição;
+        Vetor3 pos_média;
+
+        if (arestas[i].contagem_faces == 2 && arestas[i].oposto_b != UINT32_MAX) {
+            Vetor3 pa = vértices_originais[arestas[i].oposto_a].posição;
+            Vetor3 pb = vértices_originais[arestas[i].oposto_b].posição;
+            Vetor3 soma_extremos = vetor3_escalar(vetor3_somar(p0, p1), 0.375f);
+            Vetor3 soma_opostos = vetor3_escalar(vetor3_somar(pa, pb), 0.125f);
+            pos_média = vetor3_somar(soma_extremos, soma_opostos);
+        } else {
+            pos_média = vetor3_escalar(vetor3_somar(p0, p1), 0.5f);
+        }
+
+        Vértice novo_v = {
+            .posição = pos_média,
+            .selecionado = vértices_originais[v0].selecionado && vértices_originais[v1].selecionado
+        };
+
+        if (!malha_adicionar_vértice(malha, novo_v, &arestas[i].índice_médio)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static void suavizar_vértices_originais(
+    Malha *malha,
+    const Vértice *vértices_originais,
+    size_t contagem_originais,
+    const Acumulador_Vértice_Suave *acumuladores
+) {
+    for (size_t i = 0; i < contagem_originais; ++i) {
+        Vetor3 pos_antiga = vértices_originais[i].posição;
+        Acumulador_Vértice_Suave ac = acumuladores[i];
+
+        if (ac.valência == 0) {
+            continue;
+        }
+
+        if (ac.valência_fronteira >= 2) {
+            Vetor3 centro = vetor3_escalar(pos_antiga, 0.75f);
+            Vetor3 borda = vetor3_escalar(ac.soma_fronteira, 0.125f);
+            malha->vértices[i].posição = vetor3_somar(centro, borda);
+            continue;
+        }
+
+        float n = (float)ac.valência;
+        float beta = (ac.valência == 3) ? (3.0f / 16.0f) : (3.0f / (8.0f * n));
+        float peso_próprio = 1.0f - (n * beta);
+
+        Vetor3 termo_próprio = vetor3_escalar(pos_antiga, peso_próprio);
+        Vetor3 termo_vizinhos = vetor3_escalar(ac.soma_vizinhos, beta);
+        malha->vértices[i].posição = vetor3_somar(termo_próprio, termo_vizinhos);
+    }
+}
+
+static void reconstruir_triângulos_suaves(
+    Malha *malha,
+    const Triângulo *triângulos_originais,
+    size_t contagem_triângulos,
+    const uint32_t (*arestas_por_triângulo)[3],
+    const Aresta_Suave *arestas
+) {
+    malha->contagem_triângulos = 0;
+
+    for (size_t i = 0; i < contagem_triângulos; ++i) {
+        Triângulo t = triângulos_originais[i];
+        uint32_t v0 = t.índices[0];
+        uint32_t v1 = t.índices[1];
+        uint32_t v2 = t.índices[2];
+
+        uint32_t m01 = arestas[arestas_por_triângulo[i][0]].índice_médio;
+        uint32_t m12 = arestas[arestas_por_triângulo[i][1]].índice_médio;
+        uint32_t m20 = arestas[arestas_por_triângulo[i][2]].índice_médio;
+
+        uint32_t sub_índices[4][3] = {
+            { v0,  m01, m20 },
+            { m01, v1,  m12 },
+            { m20, m12, v2  },
+            { m01, m12, m20 }
+        };
+
+        for (int k = 0; k < 4; ++k) {
+            Triângulo sub = {
+                .índices = { sub_índices[k][0], sub_índices[k][1], sub_índices[k][2] },
+                .cor = t.cor,
+                .selecionado = t.selecionado
+            };
+            malha_adicionar_triângulo(malha, sub);
+        }
+    }
+}
+
+bool malha_subdividir_suave(Malha *malha) {
+    if (!malha || malha->contagem_triângulos == 0 || malha->contagem_vértices == 0) {
+        return false;
+    }
+
+    size_t n_vértices = malha->contagem_vértices;
+    size_t n_triângulos = malha->contagem_triângulos;
+
+    Vértice *vértices_orig = malloc(n_vértices * sizeof(Vértice));
+    Triângulo *triângulos_orig = malloc(n_triângulos * sizeof(Triângulo));
+    Aresta_Suave *arestas = malloc(n_triângulos * 3 * sizeof(Aresta_Suave));
+    uint32_t (*arestas_tri)[3] = malloc(n_triângulos * sizeof(*arestas_tri));
+    Acumulador_Vértice_Suave *acumuladores = calloc(n_vértices, sizeof(Acumulador_Vértice_Suave));
+
+    if (!vértices_orig || !triângulos_orig || !arestas || !arestas_tri || !acumuladores) {
+        free(vértices_orig);
+        free(triângulos_orig);
+        free(arestas);
+        free(arestas_tri);
+        free(acumuladores);
+        return false;
+    }
+
+    memória_copiar(vértices_orig, malha->vértices, n_vértices * sizeof(Vértice));
+    memória_copiar(triângulos_orig, malha->triângulos, n_triângulos * sizeof(Triângulo));
+
+    size_t contagem_arestas = 0;
+    for (size_t i = 0; i < n_triângulos; ++i) {
+        uint32_t v0 = triângulos_orig[i].índices[0];
+        uint32_t v1 = triângulos_orig[i].índices[1];
+        uint32_t v2 = triângulos_orig[i].índices[2];
+
+        arestas_tri[i][0] = registar_aresta_suave(arestas, &contagem_arestas, v0, v1, v2);
+        arestas_tri[i][1] = registar_aresta_suave(arestas, &contagem_arestas, v1, v2, v0);
+        arestas_tri[i][2] = registar_aresta_suave(arestas, &contagem_arestas, v2, v0, v1);
+    }
+
+    acumular_topologia_suave(malha, arestas, contagem_arestas, acumuladores);
+
+    bool sucesso = criar_vértices_arestas_suaves(malha, vértices_orig, arestas, contagem_arestas);
+    if (sucesso) {
+        suavizar_vértices_originais(malha, vértices_orig, n_vértices, acumuladores);
+        reconstruir_triângulos_suaves(malha, triângulos_orig, n_triângulos, arestas_tri, arestas);
+        malha_recalcular_normais(malha);
+        malha_reconstruir_arestas(malha);
+    }
+
+    free(vértices_orig);
+    free(triângulos_orig);
+    free(arestas);
+    free(arestas_tri);
+    free(acumuladores);
+    return sucesso;
+}
+
 static void estado_malha_libertar(Estado_Malha *estado) {
     free(estado->vértices);
     free(estado->triângulos);
@@ -3820,6 +4056,12 @@ static void aplicação_processar_teclado(Aplicação *app, SDL_KeyboardEvent te
             }
             break;
         case SDLK_D: {
+            if (shift) {
+                if (malha_subdividir_suave(&mod->malha_ativa)) {
+                    histórico_registar(&app->histórico, &mod->malha_ativa);
+                }
+                break;
+            }
             bool tem_seleção = false;
             for (size_t i = 0; i < mod->malha_ativa.contagem_triângulos; ++i) {
                 if (mod->malha_ativa.triângulos[i].selecionado) {
@@ -4068,6 +4310,7 @@ int main(int argc, char *argv[]) {
  * OPERAÇÕES DE MODELAÇÃO E FICHEIROS:
  *   - [E]           : Extrudir faces selecionadas (no Modo Face)
  *   - [D]           : Subdividir faces selecionadas (ou toda a malha se nada estiver selecionado)
+ *   - [Shift + D]   : Subdivisão suave (Loop Subdivision) em toda a malha
  *   - [M]           : Fundir vértices próximos (selecionados ou duplicados)
  *   - [I]           : Inserir face (Inset) nas faces selecionadas (no Modo Face)
  *   - [Delete]      : Apagar elementos selecionados (faces, arestas ou vértices)
