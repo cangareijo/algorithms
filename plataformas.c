@@ -807,12 +807,12 @@ static void preencher_varrimento_triângulo(
     }
     float inv_área = 1.0f / área_total;
 
-    int min_x = (int)máximo(0.0f, mínimo(v0.x, mínimo(v1.x, v2.x)));
-    int max_x = (int)mínimo((float)(tela->largura - 1), máximo(v0.x, máximo(v1.x, v2.x)));
-    int min_y = (int)máximo(0.0f, mínimo(v0.y, mínimo(v1.y, v2.y)));
-    int max_y = (int)mínimo((float)(tela->altura - 1), máximo(v0.y, máximo(v1.y, v2.y)));
+    int mín_x = (int)máximo(0.0f, mínimo(v0.x, mínimo(v1.x, v2.x)));
+    int máx_x = (int)mínimo((float)(tela->largura - 1), máximo(v0.x, máximo(v1.x, v2.x)));
+    int mín_y = (int)máximo(0.0f, mínimo(v0.y, mínimo(v1.y, v2.y)));
+    int máx_y = (int)mínimo((float)(tela->altura - 1), máximo(v0.y, máximo(v1.y, v2.y)));
 
-    if (min_x > max_x || min_y > max_y) {
+    if (mín_x > máx_x || mín_y > máx_y) {
         return;
     }
 
@@ -820,8 +820,8 @@ static void preencher_varrimento_triângulo(
     float passo_x_w1 = v2.y - v0.y, passo_y_w1 = v0.x - v2.x;
     float passo_x_w2 = v0.y - v1.y, passo_y_w2 = v1.x - v0.x;
 
-    float início_px = (float)min_x + 0.5f;
-    float início_py = (float)min_y + 0.5f;
+    float início_px = (float)mín_x + 0.5f;
+    float início_py = (float)mín_y + 0.5f;
 
     float linha_w0 = (v2.x - v1.x) * (início_py - v1.y) - (v2.y - v1.y) * (início_px - v1.x);
     float linha_w1 = (v0.x - v2.x) * (início_py - v2.y) - (v0.y - v2.y) * (início_px - v2.x);
@@ -831,14 +831,14 @@ static void preencher_varrimento_triângulo(
     constexpr float DISTÂNCIA_INÍCIO = 22.0f;
     constexpr float DISTÂNCIA_FIM    = 55.0f;
 
-    size_t deslocamento_linha = (size_t)min_y * (size_t)tela->largura;
+    size_t deslocamento_linha = (size_t)mín_y * (size_t)tela->largura;
 
-    for (int y = min_y; y <= max_y; y++) {
+    for (int y = mín_y; y <= máx_y; y++) {
         float w0 = linha_w0, w1 = linha_w1, w2 = linha_w2;
         uint32_t* píxeis_linha    = tela->píxeis + deslocamento_linha;
         float* profundidade_linha = tela->profundidade + deslocamento_linha;
 
-        for (int x = min_x; x <= max_x; x++) {
+        for (int x = mín_x; x <= máx_x; x++) {
             if (w0 >= 0.0f && w1 >= 0.0f && w2 >= 0.0f) {
                 float b0 = w0 * inv_área;
                 float b1 = w1 * inv_área;
