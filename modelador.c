@@ -110,6 +110,16 @@ typedef struct Malha {
     size_t capacidade_máscara;
 } Malha;
 
+typedef struct {
+    char nome[64];
+    Malha malha;
+    Vetor3 posição;
+    Vetor3 rotação_rad;
+    Vetor3 escala;
+    bool selecionado;
+    bool visível;
+} Objeto_3D;
+
 #define MÁXIMO_HISTÓRICO 32
 
 typedef struct {
@@ -209,7 +219,11 @@ typedef struct {
 } Estado_Gizmo;
 
 typedef struct {
-    Malha malha_ativa;
+    Objeto_3D *objetos;
+    size_t contagem_objetos;
+    size_t capacidade_objetos;
+    size_t índice_ativo;
+
     Câmara câmara;
     Tela tela;
     Estado_Rato rato;
@@ -329,7 +343,7 @@ void tela_desenhar_triângulo_transparente(Tela *tela, Vetor4 v0, Vetor4 v1, Vet
 void câmara_atualizar_órbita(Câmara *câmara, Estado_Rato rato);
 void câmara_inicializar(Câmara *câmara, Vetor3 alvo, float distância_órbita);
 
-static void renderizar_malha_faces(Tela *tela, const Modelador *modelador, Matriz4 vp);
+static void renderizar_cena_objetos(Tela *tela, const Modelador *modelador, Matriz4 vp);
 void modelador_renderizar_cena(Modelador *modelador);
 void modelador_aplicar_seleção_caixa(Modelador *modelador);
 void modelador_processar_interação(Modelador *modelador);
@@ -2619,6 +2633,34 @@ static bool estado_malha_aplicar(const Estado_Malha *origem, Malha *destino) {
     return true;
 }
 
+static Matriz4 objeto_matriz_modelo(const Objeto_3D *obj) {
+    Matriz4 s = matriz4_escala(obj->escala);
+    Matriz4 rx = matriz4_rotação_x(obj->rotação_rad.x);
+    Matriz4 ry = matriz4_rotação_y(obj->rotação_rad.y);
+    Matriz4 rz = matriz4_rotação_z(obj->rotação_rad.z);
+    Matriz4 t = matriz4_translação(obj->posição);
+
+    Matriz4 rot = matriz4_multiplicar(matriz4_multiplicar(rx, ry), rz);
+    return matriz4_multiplicar(matriz4_multiplicar(s, rot), t);
+}
+
+static Matriz4 objeto_matriz_rotação(const Objeto_3D *obj) {
+    Matriz4 rx = matriz4_rotação_x(obj->rotação_rad.x);
+    Matriz4 ry = matriz4_rotação_y(obj->rotação_rad.y);
+    Matriz4 rz = matriz4_rotação_z(obj->rotação_rad.z);
+    return matriz4_multiplicar(matriz4_multiplicar(rx, ry), rz);
+}
+
+static Vetor3 transformar_ponto(Matriz4 m, Vetor3 p) {
+    Vetor4 r = matriz4_multiplicar_vetor4(m, (Vetor4){ p.x, p.y, p.z, 1.0f });
+    return (Vetor3){ r.x, r.y, r.z };
+}
+
+static Vetor3 transformar_direção(Matriz4 m, Vetor3 d) {
+    Vetor4 r = matriz4_multiplicar_vetor4(m, (Vetor4){ d.x, d.y, d.z, 0.0f });
+    return vetor3_normalizar((Vetor3){ r.x, r.y, r.z });
+}
+
 void histórico_registar(Histórico_Ações *histórico, const Malha *malha) {
     /* Se fizemos Undo e agora editamos, descartar os estados futuros (ramo Redo) */
     if (histórico->contagem > 0 && histórico->atual + 1 < histórico->contagem) {
@@ -3299,20 +3341,32 @@ void tela_desenhar_triângulo_transparente(
     }
 }
 
+static const Objeto_3D *modelador_objeto_ativo_const(const Modelador *mod) {
+    if (!mod || mod->contagem_objetos == 0 || mod->índice_ativo >= mod->contagem_objetos) {
+        return nullptr;
+    }
+    return &mod->objetos[mod->índice_ativo];
+}
+
 static void renderizar_normais_malha(Tela *tela, const Modelador *modelador, Matriz4 vp) {
-    const Malha *malha = &modelador->malha_ativa;
+    const Objeto_3D *obj = modelador_objeto_ativo_const(modelador);
+    if (!obj) return;
+
+    const Malha *malha = &obj->malha;
+    Matriz4 mat_modelo = objeto_matriz_modelo(obj);
+    Matriz4 mat_rot = objeto_matriz_rotação(obj);
     const float plano_próximo = modelador->câmara.plano_próximo;
     const Cor_RGBA cor_normal = { .r = 80, .g = 220, .b = 255, .a = 255 };
-    const float comprimento = 0.25f;
 
     for (size_t i = 0; i < malha->contagem_triângulos; ++i) {
         Triângulo tri = malha->triângulos[i];
-        Vetor3 v0 = malha->vértices[tri.índices[0]].posição;
-        Vetor3 v1 = malha->vértices[tri.índices[1]].posição;
-        Vetor3 v2 = malha->vértices[tri.índices[2]].posição;
+        Vetor3 v0 = transformar_ponto(mat_modelo, malha->vértices[tri.índices[0]].posição);
+        Vetor3 v1 = transformar_ponto(mat_modelo, malha->vértices[tri.índices[1]].posição);
+        Vetor3 v2 = transformar_ponto(mat_modelo, malha->vértices[tri.índices[2]].posição);
+        Vetor3 normal = transformar_direção(mat_rot, tri.normal_face);
 
         Vetor3 centro = vetor3_escalar(vetor3_somar(vetor3_somar(v0, v1), v2), 1.0f / 3.0f);
-        Vetor3 ponta = vetor3_somar(centro, vetor3_escalar(tri.normal_face, comprimento));
+        Vetor3 ponta = vetor3_somar(centro, vetor3_escalar(normal, 0.25f));
         tela_desenhar_segmento_3d(tela, vp, plano_próximo, centro, ponta, cor_normal);
     }
 }
@@ -3333,20 +3387,20 @@ static void renderizar_grelha(Tela *tela, Matriz4 vp, float plano_próximo) {
     }
 }
 
-static void renderizar_triângulo_malha(
+static void renderizar_triângulo_objeto(
     Tela *tela,
     const Modelador *modelador,
-    Matriz4 vp,
+    const Objeto_3D *obj,
+    Matriz4 mvp,
+    Matriz4 mat_modelo,
+    Matriz4 mat_rot,
     Triângulo tri,
     bool espelhar
 ) {
-    const Malha *malha = &modelador->malha_ativa;
+    const Malha *malha = &obj->malha;
     const Câmara *câmara = &modelador->câmara;
     const Modo_Visualização vista = modelador->modo_visualização;
-    const float meia_largura = (float)tela->largura * 0.5f;
-    const float meia_altura = (float)tela->altura * 0.5f;
     const Vetor3 dir_luz = vetor3_normalizar((Vetor3){ 0.4f, 0.8f, 0.5f });
-    const float desvio_z = 0.0005f;
 
     uint32_t idx0 = tri.índices[0];
     uint32_t idx1 = tri.índices[espelhar ? 2 : 1];
@@ -3355,7 +3409,7 @@ static void renderizar_triângulo_malha(
     Vértice v0 = malha->vértices[idx0];
     Vértice v1 = malha->vértices[idx1];
     Vértice v2 = malha->vértices[idx2];
-    Vetor3 normal_face = tri.normal_face;
+    Vetor3 normal_local = tri.normal_face;
 
     if (espelhar) {
         Eixo_Gizmo eixo = modelador->espelho.eixo;
@@ -3365,23 +3419,24 @@ static void renderizar_triângulo_malha(
         v0.normal = vetor3_espelhar(v0.normal, eixo);
         v1.normal = vetor3_espelhar(v1.normal, eixo);
         v2.normal = vetor3_espelhar(v2.normal, eixo);
-        normal_face = vetor3_espelhar(normal_face, eixo);
+        normal_local = vetor3_espelhar(normal_local, eixo);
     }
 
-    Vetor3 para_câmara = vetor3_subtrair(câmara->posição, v0.posição);
-    if (vista != VISTA_ARAME && vetor3_produto_escalar(normal_face, para_câmara) <= 0.0f) {
+    Vetor3 pos0_mundo = transformar_ponto(mat_modelo, v0.posição);
+    Vetor3 normal_mundo = transformar_direção(mat_rot, normal_local);
+
+    if (vista != VISTA_ARAME && vetor3_produto_escalar(normal_mundo, vetor3_subtrair(câmara->posição, pos0_mundo)) <= 0.0f) {
         return;
     }
 
-    bool face_selecionada = !espelhar && (modelador->modo == MODO_FACE) && tri.selecionado;
-    Cor_RGBA cor_base = face_selecionada
-        ? (Cor_RGBA){ .r = 255, .g = 150, .b = 50, .a = 255 }
-        : tri.cor;
+    bool é_ativo = (obj == modelador_objeto_ativo_const(modelador));
+    bool face_sel = !espelhar && é_ativo && (modelador->modo == MODO_FACE) && tri.selecionado;
+    Cor_RGBA cor_base = face_sel ? (Cor_RGBA){ .r = 255, .g = 150, .b = 50, .a = 255 } : tri.cor;
 
     VérticeClip entrada[3] = {
-        { matriz4_multiplicar_vetor4(vp, (Vetor4){ v0.posição.x, v0.posição.y, v0.posição.z, 1.0f }), v0.normal },
-        { matriz4_multiplicar_vetor4(vp, (Vetor4){ v1.posição.x, v1.posição.y, v1.posição.z, 1.0f }), v1.normal },
-        { matriz4_multiplicar_vetor4(vp, (Vetor4){ v2.posição.x, v2.posição.y, v2.posição.z, 1.0f }), v2.normal }
+        { matriz4_multiplicar_vetor4(mvp, (Vetor4){ v0.posição.x, v0.posição.y, v0.posição.z, 1.0f }), transformar_direção(mat_rot, v0.normal) },
+        { matriz4_multiplicar_vetor4(mvp, (Vetor4){ v1.posição.x, v1.posição.y, v1.posição.z, 1.0f }), transformar_direção(mat_rot, v1.normal) },
+        { matriz4_multiplicar_vetor4(mvp, (Vetor4){ v2.posição.x, v2.posição.y, v2.posição.z, 1.0f }), transformar_direção(mat_rot, v2.normal) }
     };
 
     VérticeClip recortados[4];
@@ -3394,8 +3449,8 @@ static void renderizar_triângulo_malha(
 
         for (size_t k = 0; k < 3; ++k) {
             float inv_w = 1.0f / c[k].pos.w;
-            proj[k].ecrã.x = ((c[k].pos.x * inv_w) + 1.0f) * meia_largura;
-            proj[k].ecrã.y = (1.0f - (c[k].pos.y * inv_w)) * meia_altura;
+            proj[k].ecrã.x = ((c[k].pos.x * inv_w) + 1.0f) * ((float)tela->largura * 0.5f);
+            proj[k].ecrã.y = (1.0f - (c[k].pos.y * inv_w)) * ((float)tela->altura * 0.5f);
             proj[k].ecrã.z = c[k].pos.z * inv_w;
             proj[k].ecrã.w = c[k].pos.w;
             proj[k].inv_w  = inv_w;
@@ -3403,9 +3458,7 @@ static void renderizar_triângulo_malha(
         }
 
         if (vista != VISTA_ARAME) {
-            float intensidade = matemática_máximo(0.0f, vetor3_produto_escalar(normal_face, dir_luz));
-            float fator_luz = 0.25f + (0.75f * intensidade);
-
+            float fator_luz = 0.25f + 0.75f * matemática_máximo(0.0f, vetor3_produto_escalar(normal_mundo, dir_luz));
             if (vista == VISTA_RAIO_X) {
                 tela_desenhar_triângulo_transparente(tela, proj[0].ecrã, proj[1].ecrã, proj[2].ecrã, cor_base, fator_luz, 85);
             } else if (modelador->sombreamento_suave) {
@@ -3416,71 +3469,73 @@ static void renderizar_triângulo_malha(
         }
 
         if (vista != VISTA_SÓLIDO) {
-            Cor_RGBA cor_aresta = face_selecionada
-                ? (Cor_RGBA){ .r = 255, .g = 210, .b = 120, .a = 255 }
-                : (espelhar ? (Cor_RGBA){ .r = 65, .g = 110, .b = 150, .a = 255 }
-                            : (vista == VISTA_ARAME
-                                ? (Cor_RGBA){ .r = 175, .g = 185, .b = 200, .a = 255 }
-                                : (Cor_RGBA){ .r = 25, .g = 28, .b = 32, .a = 255 }));
+            Cor_RGBA cor_aresta = (modelador->modo == MODO_OBJETO && obj->selecionado)
+                ? (é_ativo ? (Cor_RGBA){ .r = 255, .g = 170, .b = 40, .a = 255 } : (Cor_RGBA){ .r = 220, .g = 100, .b = 30, .a = 255 })
+                : (face_sel ? (Cor_RGBA){ .r = 255, .g = 210, .b = 120, .a = 255 } : (Cor_RGBA){ .r = 25, .g = 28, .b = 32, .a = 255 });
 
             int32_t x0 = (int32_t)proj[0].ecrã.x, y0 = (int32_t)proj[0].ecrã.y;
             int32_t x1 = (int32_t)proj[1].ecrã.x, y1 = (int32_t)proj[1].ecrã.y;
             int32_t x2 = (int32_t)proj[2].ecrã.x, y2 = (int32_t)proj[2].ecrã.y;
+            float z0_a = matemática_máximo(0.0f, proj[0].ecrã.z - 0.0005f);
+            float z1_a = matemática_máximo(0.0f, proj[1].ecrã.z - 0.0005f);
+            float z2_a = matemática_máximo(0.0f, proj[2].ecrã.z - 0.0005f);
 
-            if (vista == VISTA_ARAME || vista == VISTA_RAIO_X) {
-                tela_desenhar_linha(tela, x0, y0, x1, y1, cor_aresta);
-                tela_desenhar_linha(tela, x1, y1, x2, y2, cor_aresta);
-                if (t + 2 == total_vértices) {
-                    tela_desenhar_linha(tela, x2, y2, x0, y0, cor_aresta);
-                }
-            } else {
-                float z0_a = matemática_máximo(0.0f, proj[0].ecrã.z - desvio_z);
-                float z1_a = matemática_máximo(0.0f, proj[1].ecrã.z - desvio_z);
-                float z2_a = matemática_máximo(0.0f, proj[2].ecrã.z - desvio_z);
-
-                tela_desenhar_linha_z(tela, x0, y0, z0_a, x1, y1, z1_a, cor_aresta);
-                tela_desenhar_linha_z(tela, x1, y1, z1_a, x2, y2, z2_a, cor_aresta);
-                if (t + 2 == total_vértices) {
-                    tela_desenhar_linha_z(tela, x2, y2, z2_a, x0, y0, z0_a, cor_aresta);
-                }
+            tela_desenhar_linha_z(tela, x0, y0, z0_a, x1, y1, z1_a, cor_aresta);
+            tela_desenhar_linha_z(tela, x1, y1, z1_a, x2, y2, z2_a, cor_aresta);
+            if (t + 2 == total_vértices) {
+                tela_desenhar_linha_z(tela, x2, y2, z2_a, x0, y0, z0_a, cor_aresta);
             }
         }
     }
 }
 
-static void renderizar_malha_faces(Tela *tela, const Modelador *modelador, Matriz4 vp) {
-    const Malha *malha = &modelador->malha_ativa;
-    for (size_t i = 0; i < malha->contagem_triângulos; ++i) {
-        renderizar_triângulo_malha(tela, modelador, vp, malha->triângulos[i], false);
-        if (modelador->espelho.ativo) {
-            renderizar_triângulo_malha(tela, modelador, vp, malha->triângulos[i], true);
+static void renderizar_cena_objetos(Tela *tela, const Modelador *modelador, Matriz4 vp) {
+    const Objeto_3D *ativo = modelador_objeto_ativo_const(modelador);
+
+    for (size_t o = 0; o < modelador->contagem_objetos; ++o) {
+        const Objeto_3D *obj = &modelador->objetos[o];
+        if (!obj->visível) {
+            continue;
+        }
+
+        Matriz4 mat_modelo = objeto_matriz_modelo(obj);
+        Matriz4 mat_rot = objeto_matriz_rotação(obj);
+        Matriz4 mvp = matriz4_multiplicar(mat_modelo, vp);
+        bool aplicar_espelho = (obj == ativo) && modelador->espelho.ativo;
+
+        for (size_t i = 0; i < obj->malha.contagem_triângulos; ++i) {
+            renderizar_triângulo_objeto(tela, modelador, obj, mvp, mat_modelo, mat_rot, obj->malha.triângulos[i], false);
+            if (aplicar_espelho) {
+                renderizar_triângulo_objeto(tela, modelador, obj, mvp, mat_modelo, mat_rot, obj->malha.triângulos[i], true);
+            }
         }
     }
 }
 
 static void renderizar_sobreposição_edição(Tela *tela, const Modelador *modelador, Matriz4 vp) {
-    const Malha *malha = &modelador->malha_ativa;
+    const Objeto_3D *obj = modelador_objeto_ativo_const(modelador);
+    if (!obj || modelador->modo == MODO_OBJETO) {
+        return;
+    }
+
+    const Malha *malha = &obj->malha;
+    Matriz4 mvp = matriz4_multiplicar(objeto_matriz_modelo(obj), vp);
     const float plano_próximo = modelador->câmara.plano_próximo;
     const float meia_largura = (float)tela->largura * 0.5f;
     const float meia_altura = (float)tela->altura * 0.5f;
-    const float desvio_z = 0.0008f;
-    const bool raio_x = (modelador->modo_visualização == VISTA_ARAME) ||
-                        (modelador->modo_visualização == VISTA_RAIO_X);
+    const bool raio_x = (modelador->modo_visualização == VISTA_ARAME) || (modelador->modo_visualização == VISTA_RAIO_X);
 
     if (modelador->modo == MODO_VÉRTICE) {
         for (size_t i = 0; i < malha->contagem_vértices; ++i) {
             Vértice v = malha->vértices[i];
-            Vetor4 clip = matriz4_multiplicar_vetor4(vp, (Vetor4){ v.posição.x, v.posição.y, v.posição.z, 1.0f });
+            Vetor4 clip = matriz4_multiplicar_vetor4(mvp, (Vetor4){ v.posição.x, v.posição.y, v.posição.z, 1.0f });
             if (clip.w <= plano_próximo) continue;
 
             float inv_w = 1.0f / clip.w;
             int32_t vx = (int32_t)(((clip.x * inv_w) + 1.0f) * meia_largura);
             int32_t vy = (int32_t)((1.0f - (clip.y * inv_w)) * meia_altura);
-            float vz = raio_x ? 0.0f : matemática_máximo(0.0f, (clip.z * inv_w) - desvio_z);
-
-            Cor_RGBA cor_v = v.selecionado
-                ? (Cor_RGBA){ .r = 255, .g = 140, .b = 0, .a = 255 }
-                : (Cor_RGBA){ .r = 90, .g = 180, .b = 255, .a = 255 };
+            float vz = raio_x ? 0.0f : matemática_máximo(0.0f, (clip.z * inv_w) - 0.0008f);
+            Cor_RGBA cor_v = v.selecionado ? (Cor_RGBA){ .r = 255, .g = 140, .b = 0, .a = 255 } : (Cor_RGBA){ .r = 90, .g = 180, .b = 255, .a = 255 };
 
             for (int32_t dy = -2; dy <= 2; ++dy) {
                 for (int32_t dx = -2; dx <= 2; ++dx) {
@@ -3493,33 +3548,19 @@ static void renderizar_sobreposição_edição(Tela *tela, const Modelador *mode
             Aresta a = malha->arestas[i];
             Vetor3 p0 = malha->vértices[a.v0].posição;
             Vetor3 p1 = malha->vértices[a.v1].posição;
+            Vetor4 c0 = matriz4_multiplicar_vetor4(mvp, (Vetor4){ p0.x, p0.y, p0.z, 1.0f });
+            Vetor4 c1 = matriz4_multiplicar_vetor4(mvp, (Vetor4){ p1.x, p1.y, p1.z, 1.0f });
+            if (c0.w <= plano_próximo || c1.w <= plano_próximo) continue;
 
-            Vetor4 clip0 = matriz4_multiplicar_vetor4(vp, (Vetor4){ p0.x, p0.y, p0.z, 1.0f });
-            Vetor4 clip1 = matriz4_multiplicar_vetor4(vp, (Vetor4){ p1.x, p1.y, p1.z, 1.0f });
-            if (clip0.w <= plano_próximo || clip1.w <= plano_próximo) continue;
+            int32_t x0 = (int32_t)(((c0.x / c0.w) + 1.0f) * meia_largura);
+            int32_t y0 = (int32_t)((1.0f - (c0.y / c0.w)) * meia_altura);
+            float z0 = raio_x ? 0.0f : matemática_máximo(0.0f, (c0.z / c0.w) - 0.0008f);
+            int32_t x1 = (int32_t)(((c1.x / c1.w) + 1.0f) * meia_largura);
+            int32_t y1 = (int32_t)((1.0f - (c1.y / c1.w)) * meia_altura);
+            float z1 = raio_x ? 0.0f : matemática_máximo(0.0f, (c1.z / c1.w) - 0.0008f);
 
-            float inv_w0 = 1.0f / clip0.w;
-            float inv_w1 = 1.0f / clip1.w;
-
-            int32_t x0 = (int32_t)(((clip0.x * inv_w0) + 1.0f) * meia_largura);
-            int32_t y0 = (int32_t)((1.0f - (clip0.y * inv_w0)) * meia_altura);
-            float z0 = raio_x ? 0.0f : matemática_máximo(0.0f, (clip0.z * inv_w0) - desvio_z);
-
-            int32_t x1 = (int32_t)(((clip1.x * inv_w1) + 1.0f) * meia_largura);
-            int32_t y1 = (int32_t)((1.0f - (clip1.y * inv_w1)) * meia_altura);
-            float z1 = raio_x ? 0.0f : matemática_máximo(0.0f, (clip1.z * inv_w1) - desvio_z);
-
-            if (a.selecionada) {
-                Cor_RGBA cor_sel = { .r = 255, .g = 140, .b = 0, .a = 255 };
-                for (int32_t dy = -1; dy <= 1; ++dy) {
-                    for (int32_t dx = -1; dx <= 1; ++dx) {
-                        tela_desenhar_linha_z(tela, x0 + dx, y0 + dy, z0, x1 + dx, y1 + dy, z1, cor_sel);
-                    }
-                }
-            } else {
-                Cor_RGBA cor_normal = { .r = 90, .g = 180, .b = 255, .a = 255 };
-                tela_desenhar_linha_z(tela, x0, y0, z0, x1, y1, z1, cor_normal);
-            }
+            Cor_RGBA cor = a.selecionada ? (Cor_RGBA){ .r = 255, .g = 140, .b = 0, .a = 255 } : (Cor_RGBA){ .r = 90, .g = 180, .b = 255, .a = 255 };
+            tela_desenhar_linha_z(tela, x0, y0, z0, x1, y1, z1, cor);
         }
     }
 }
@@ -3576,20 +3617,215 @@ static void renderizar_gizmo(Tela *tela, const Modelador *modelador, Matriz4 vp)
     }
 }
 
+static Objeto_3D *modelador_objeto_ativo(Modelador *mod) {
+    if (!mod || mod->contagem_objetos == 0 || mod->índice_ativo >= mod->contagem_objetos) {
+        return nullptr;
+    }
+    return &mod->objetos[mod->índice_ativo];
+}
+
+static void modelador_limpar_seleção_objetos(Modelador *mod) {
+    for (size_t i = 0; i < mod->contagem_objetos; ++i) {
+        mod->objetos[i].selecionado = false;
+    }
+}
+
+static size_t texto_anexar(char *destino, size_t pos, size_t máximo, const char *origem) {
+    if (!origem || máximo == 0) return pos;
+    for (size_t i = 0; origem[i] != '\0' && pos + 1 < máximo; ++i) {
+        destino[pos++] = origem[i];
+    }
+    destino[pos] = '\0';
+    return pos;
+}
+
+static size_t texto_anexar_inteiro(char *destino, size_t pos, size_t máximo, size_t valor) {
+    if (máximo == 0) return pos;
+
+    char dígito_inverso[32];
+    size_t contagem = 0;
+
+    if (valor == 0) {
+        dígito_inverso[contagem++] = '0';
+    } else {
+        while (valor > 0 && contagem < sizeof(dígito_inverso)) {
+            dígito_inverso[contagem++] = (char)('0' + (valor % 10));
+            valor /= 10;
+        }
+    }
+
+    while (contagem > 0 && pos + 1 < máximo) {
+        destino[pos++] = dígito_inverso[--contagem];
+    }
+    destino[pos] = '\0';
+    return pos;
+}
+
+static Objeto_3D *modelador_adicionar_objeto(Modelador *mod, const char *nome_base) {
+    if (mod->contagem_objetos >= mod->capacidade_objetos) {
+        size_t nova_cap = mod->capacidade_objetos == 0 ? 8 : mod->capacidade_objetos * 2;
+        size_t bytes = 0;
+        if (ckd_mul(&bytes, nova_cap, sizeof(Objeto_3D))) {
+            return nullptr;
+        }
+        Objeto_3D *novo_bloco = realloc(mod->objetos, bytes);
+        if (!novo_bloco) {
+            return nullptr;
+        }
+        mod->objetos = novo_bloco;
+        mod->capacidade_objetos = nova_cap;
+    }
+
+    size_t idx = mod->contagem_objetos++;
+    Objeto_3D *obj = &mod->objetos[idx];
+    *obj = (Objeto_3D){
+        .posição = { 0.0f, 0.0f, 0.0f },
+        .rotação_rad = { 0.0f, 0.0f, 0.0f },
+        .escala = { 1.0f, 1.0f, 1.0f },
+        .selecionado = true,
+        .visível = true
+    };
+    malha_inicializar(&obj->malha);
+
+    size_t pos = texto_anexar(obj->nome, 0, sizeof(obj->nome), nome_base);
+    pos = texto_anexar(obj->nome, pos, sizeof(obj->nome), "_");
+    texto_anexar_inteiro(obj->nome, pos, sizeof(obj->nome), idx + 1);
+
+    modelador_limpar_seleção_objetos(mod);
+    obj->selecionado = true;
+    mod->índice_ativo = idx;
+    return obj;
+}
+
+static void modelador_libertar_objetos(Modelador *mod) {
+    for (size_t i = 0; i < mod->contagem_objetos; ++i) {
+        malha_libertar(&mod->objetos[i].malha);
+    }
+    free(mod->objetos);
+    mod->objetos = nullptr;
+    mod->contagem_objetos = 0;
+    mod->capacidade_objetos = 0;
+    mod->índice_ativo = 0;
+}
+
+static bool modelador_apagar_objetos_selecionados(Modelador *mod) {
+    if (mod->contagem_objetos == 0) {
+        return false;
+    }
+
+    size_t nova_contagem = 0;
+    bool apagou = false;
+
+    for (size_t i = 0; i < mod->contagem_objetos; ++i) {
+        if (mod->objetos[i].selecionado) {
+            malha_libertar(&mod->objetos[i].malha);
+            apagou = true;
+        } else {
+            mod->objetos[nova_contagem++] = mod->objetos[i];
+        }
+    }
+
+    if (!apagou) {
+        return false;
+    }
+
+    mod->contagem_objetos = nova_contagem;
+    if (nova_contagem > 0) {
+        mod->índice_ativo = nova_contagem - 1;
+        mod->objetos[mod->índice_ativo].selecionado = true;
+    } else {
+        mod->índice_ativo = 0;
+    }
+    return true;
+}
+
+static bool objeto_aplicar_transformação(Objeto_3D *obj) {
+    if (!obj) {
+        return false;
+    }
+
+    Matriz4 modelo = objeto_matriz_modelo(obj);
+    for (size_t i = 0; i < obj->malha.contagem_vértices; ++i) {
+        obj->malha.vértices[i].posição = transformar_ponto(modelo, obj->malha.vértices[i].posição);
+    }
+
+    obj->posição = (Vetor3){ 0.0f, 0.0f, 0.0f };
+    obj->rotação_rad = (Vetor3){ 0.0f, 0.0f, 0.0f };
+    obj->escala = (Vetor3){ 1.0f, 1.0f, 1.0f };
+
+    malha_recalcular_normais(&obj->malha);
+    return true;
+}
+
+static bool modelador_juntar_objetos_selecionados(Modelador *mod) {
+    Objeto_3D *destino = modelador_objeto_ativo(mod);
+    if (!destino || mod->contagem_objetos < 2) {
+        return false;
+    }
+
+    size_t selecionados = 0;
+    for (size_t i = 0; i < mod->contagem_objetos; ++i) {
+        if (mod->objetos[i].selecionado) {
+            selecionados++;
+        }
+    }
+    if (selecionados < 2) {
+        return false;
+    }
+
+    destino->selecionado = true;
+    objeto_aplicar_transformação(destino);
+
+    for (size_t i = 0; i < mod->contagem_objetos; ++i) {
+        if (i == mod->índice_ativo || !mod->objetos[i].selecionado) {
+            continue;
+        }
+
+        Objeto_3D *origem = &mod->objetos[i];
+        Matriz4 mat_origem = objeto_matriz_modelo(origem);
+        uint32_t deslocamento_v = (uint32_t)destino->malha.contagem_vértices;
+
+        for (size_t v = 0; v < origem->malha.contagem_vértices; ++v) {
+            Vértice novo_v = origem->malha.vértices[v];
+            novo_v.posição = transformar_ponto(mat_origem, novo_v.posição);
+            novo_v.selecionado = false;
+            malha_adicionar_vértice(&destino->malha, novo_v, nullptr);
+        }
+
+        for (size_t t = 0; t < origem->malha.contagem_triângulos; ++t) {
+            Triângulo novo_t = origem->malha.triângulos[t];
+            novo_t.índices[0] += deslocamento_v;
+            novo_t.índices[1] += deslocamento_v;
+            novo_t.índices[2] += deslocamento_v;
+            novo_t.selecionado = false;
+            malha_adicionar_triângulo(&destino->malha, novo_t);
+        }
+    }
+
+    destino->selecionado = false;
+    modelador_apagar_objetos_selecionados(mod);
+    destino = modelador_objeto_ativo(mod);
+    if (destino) {
+        destino->selecionado = true;
+        malha_recalcular_normais(&destino->malha);
+        malha_reconstruir_arestas(&destino->malha);
+    }
+    return true;
+}
+
 void modelador_renderizar_cena(Modelador *modelador) {
     Tela *tela = &modelador->tela;
-    Cor_RGBA cor_fundo = { .r = 32, .g = 35, .b = 40, .a = 255 };
-    tela_limpar(tela, cor_fundo);
+    tela_limpar(tela, (Cor_RGBA){ .r = 32, .g = 35, .b = 40, .a = 255 });
 
     const Câmara *câmara = &modelador->câmara;
     float aspeto = (float)tela->largura / (float)tela->altura;
-
     Matriz4 vista = matriz4_olhar_para(câmara->posição, câmara->alvo, câmara->cima);
     Matriz4 projeção = matriz4_perspetiva(câmara->fov_radianos, aspeto, câmara->plano_próximo, câmara->plano_distante);
     Matriz4 vp = matriz4_multiplicar(vista, projeção);
 
     renderizar_grelha(tela, vp, câmara->plano_próximo);
-    renderizar_malha_faces(tela, modelador, vp);
+    renderizar_cena_objetos(tela, modelador, vp);
+
     if (modelador->modo_visualização == VISTA_NORMAIS) {
         renderizar_normais_malha(tela, modelador, vp);
     }
@@ -3597,19 +3833,104 @@ void modelador_renderizar_cena(Modelador *modelador) {
     renderizar_gizmo(tela, modelador, vp);
 
     if (modelador->caixa_seleção.ativa) {
-        Cor_RGBA cor_caixa = { .r = 255, .g = 200, .b = 60, .a = 255 };
         tela_desenhar_retângulo_tracejado(
-            &modelador->tela,
+            tela,
             modelador->caixa_seleção.início_x,
             modelador->caixa_seleção.início_y,
             modelador->caixa_seleção.atual_x,
             modelador->caixa_seleção.atual_y,
-            cor_caixa
+            (Cor_RGBA){ .r = 255, .g = 200, .b = 60, .a = 255 }
         );
     }
 }
 
-/* Seleciona vértices, arestas ou faces cujos pontos projetados caem dentro da caixa */
+static bool malha_calcular_centro_seleção(Malha *malha, Vetor3 *centro_saída) {
+    bool *marcados = malha_obter_máscara_vértices_selecionados(malha);
+    if (!marcados) {
+        return false;
+    }
+
+    Vetor3 soma = { 0.0f, 0.0f, 0.0f };
+    size_t contagem = 0;
+
+    for (size_t i = 0; i < malha->contagem_vértices; ++i) {
+        if (marcados[i]) {
+            soma = vetor3_somar(soma, malha->vértices[i].posição);
+            contagem++;
+        }
+    }
+
+    if (contagem == 0) {
+        return false;
+    }
+
+    *centro_saída = vetor3_escalar(soma, 1.0f / (float)contagem);
+    return true;
+}
+
+static bool modelador_calcular_centro_gizmo(Modelador *mod, Vetor3 *centro_saída) {
+    if (mod->modo == MODO_OBJETO) {
+        Vetor3 soma = { 0.0f, 0.0f, 0.0f };
+        size_t contagem = 0;
+        for (size_t i = 0; i < mod->contagem_objetos; ++i) {
+            if (mod->objetos[i].selecionado && mod->objetos[i].visível) {
+                soma = vetor3_somar(soma, mod->objetos[i].posição);
+                contagem++;
+            }
+        }
+        if (contagem == 0) return false;
+        *centro_saída = vetor3_escalar(soma, 1.0f / (float)contagem);
+        return true;
+    }
+
+    Objeto_3D *ativo = modelador_objeto_ativo(mod);
+    if (!ativo) return false;
+
+    Vetor3 centro_local = { 0.0f, 0.0f, 0.0f };
+    if (!malha_calcular_centro_seleção(&ativo->malha, &centro_local)) {
+        return false;
+    }
+    *centro_saída = transformar_ponto(objeto_matriz_modelo(ativo), centro_local);
+    return true;
+}
+
+static bool modelador_selecionar_objeto_raio(Modelador *mod, Raio raio, bool manter_seleção) {
+    if (!manter_seleção) {
+        modelador_limpar_seleção_objetos(mod);
+    }
+
+    size_t mais_próximo = SIZE_MAX;
+    float menor_dist = 1e30f;
+
+    for (size_t o = 0; o < mod->contagem_objetos; ++o) {
+        Objeto_3D *obj = &mod->objetos[o];
+        if (!obj->visível) continue;
+
+        Matriz4 mat = objeto_matriz_modelo(obj);
+        for (size_t t = 0; t < obj->malha.contagem_triângulos; ++t) {
+            Triângulo tri = obj->malha.triângulos[t];
+            Vetor3 v0 = transformar_ponto(mat, obj->malha.vértices[tri.índices[0]].posição);
+            Vetor3 v1 = transformar_ponto(mat, obj->malha.vértices[tri.índices[1]].posição);
+            Vetor3 v2 = transformar_ponto(mat, obj->malha.vértices[tri.índices[2]].posição);
+
+            float dist = 0.0f;
+            if (raio_interseta_triângulo(raio, v0, v1, v2, &dist) && dist < menor_dist) {
+                menor_dist = dist;
+                mais_próximo = o;
+            }
+        }
+    }
+
+    if (mais_próximo != SIZE_MAX) {
+        mod->objetos[mais_próximo].selecionado = manter_seleção ? !mod->objetos[mais_próximo].selecionado : true;
+        if (mod->objetos[mais_próximo].selecionado) {
+            mod->índice_ativo = mais_próximo;
+        }
+        return true;
+    }
+    return false;
+}
+
 void modelador_aplicar_seleção_caixa(Modelador *modelador) {
     Caixa_Seleção *caixa = &modelador->caixa_seleção;
     int32_t mín_x = caixa->início_x < caixa->atual_x ? caixa->início_x : caixa->atual_x;
@@ -3617,43 +3938,54 @@ void modelador_aplicar_seleção_caixa(Modelador *modelador) {
     int32_t mín_y = caixa->início_y < caixa->atual_y ? caixa->início_y : caixa->atual_y;
     int32_t máx_y = caixa->início_y > caixa->atual_y ? caixa->início_y : caixa->atual_y;
 
-    /* Ignora cliques sem arrasto significativo */
-    if ((máx_x - mín_x) < 4 && (máx_y - mín_y) < 4) {
-        return;
-    }
-
-    Malha *malha = &modelador->malha_ativa;
-    if (!modelador->rato.shift_pressionado) {
-        malha_limpar_seleção(malha);
-    }
+    if ((máx_x - mín_x) < 4 && (máx_y - mín_y) < 4) return;
 
     float aspeto = (float)modelador->tela.largura / (float)modelador->tela.altura;
     Matriz4 vista = matriz4_olhar_para(modelador->câmara.posição, modelador->câmara.alvo, modelador->câmara.cima);
     Matriz4 proj = matriz4_perspetiva(modelador->câmara.fov_radianos, aspeto, modelador->câmara.plano_próximo, modelador->câmara.plano_distante);
     Matriz4 vp = matriz4_multiplicar(vista, proj);
 
-    if (modelador->modo == MODO_VÉRTICE || modelador->modo == MODO_OBJETO) {
-        bool algum_dentro = false;
-        for (size_t i = 0; i < malha->contagem_vértices; ++i) {
-            int32_t sx, sy;
-            if (ponto_3d_para_ecrã(vp, malha->vértices[i].posição, modelador->tela.largura, modelador->tela.altura, &sx, &sy)) {
-                if (ponto_dentro_caixa(sx, sy, mín_x, mín_y, máx_x, máx_y)) {
-                    if (modelador->modo == MODO_VÉRTICE) malha->vértices[i].selecionado = true;
-                    algum_dentro = true;
+    if (modelador->modo == MODO_OBJETO) {
+        if (!modelador->rato.shift_pressionado) modelador_limpar_seleção_objetos(modelador);
+        for (size_t o = 0; o < modelador->contagem_objetos; ++o) {
+            Objeto_3D *obj = &modelador->objetos[o];
+            if (!obj->visível) continue;
+            Matriz4 mvp = matriz4_multiplicar(objeto_matriz_modelo(obj), vp);
+            for (size_t v = 0; v < obj->malha.contagem_vértices; ++v) {
+                int32_t sx, sy;
+                if (ponto_3d_para_ecrã(mvp, obj->malha.vértices[v].posição, modelador->tela.largura, modelador->tela.altura, &sx, &sy) &&
+                    ponto_dentro_caixa(sx, sy, mín_x, mín_y, máx_x, máx_y)) {
+                    obj->selecionado = true;
+                    modelador->índice_ativo = o;
+                    break;
                 }
             }
         }
-        if (modelador->modo == MODO_OBJETO && algum_dentro) {
-            for (size_t i = 0; i < malha->contagem_triângulos; ++i) malha->triângulos[i].selecionado = true;
+        return;
+    }
+
+    Objeto_3D *ativo = modelador_objeto_ativo(modelador);
+    if (!ativo) return;
+
+    Malha *malha = &ativo->malha;
+    Matriz4 mvp = matriz4_multiplicar(objeto_matriz_modelo(ativo), vp);
+    if (!modelador->rato.shift_pressionado) malha_limpar_seleção(malha);
+
+    if (modelador->modo == MODO_VÉRTICE) {
+        for (size_t i = 0; i < malha->contagem_vértices; ++i) {
+            int32_t sx, sy;
+            if (ponto_3d_para_ecrã(mvp, malha->vértices[i].posição, modelador->tela.largura, modelador->tela.altura, &sx, &sy) &&
+                ponto_dentro_caixa(sx, sy, mín_x, mín_y, máx_x, máx_y)) {
+                malha->vértices[i].selecionado = true;
+            }
         }
     } else if (modelador->modo == MODO_ARESTA) {
         for (size_t i = 0; i < malha->contagem_arestas; ++i) {
             Vetor3 meio = vetor3_escalar(vetor3_somar(malha->vértices[malha->arestas[i].v0].posição, malha->vértices[malha->arestas[i].v1].posição), 0.5f);
             int32_t sx, sy;
-            if (ponto_3d_para_ecrã(vp, meio, modelador->tela.largura, modelador->tela.altura, &sx, &sy)) {
-                if (ponto_dentro_caixa(sx, sy, mín_x, mín_y, máx_x, máx_y)) {
-                    malha->arestas[i].selecionada = true;
-                }
+            if (ponto_3d_para_ecrã(mvp, meio, modelador->tela.largura, modelador->tela.altura, &sx, &sy) &&
+                ponto_dentro_caixa(sx, sy, mín_x, mín_y, máx_x, máx_y)) {
+                malha->arestas[i].selecionada = true;
             }
         }
     } else if (modelador->modo == MODO_FACE) {
@@ -3663,12 +3995,41 @@ void modelador_aplicar_seleção_caixa(Modelador *modelador) {
             Vetor3 v2 = malha->vértices[malha->triângulos[i].índices[2]].posição;
             Vetor3 centro = vetor3_escalar(vetor3_somar(vetor3_somar(v0, v1), v2), 1.0f / 3.0f);
             int32_t sx, sy;
-            if (ponto_3d_para_ecrã(vp, centro, modelador->tela.largura, modelador->tela.altura, &sx, &sy)) {
-                if (ponto_dentro_caixa(sx, sy, mín_x, mín_y, máx_x, máx_y)) {
-                    malha->triângulos[i].selecionado = true;
-                }
+            if (ponto_3d_para_ecrã(mvp, centro, modelador->tela.largura, modelador->tela.altura, &sx, &sy) &&
+                ponto_dentro_caixa(sx, sy, mín_x, mín_y, máx_x, máx_y)) {
+                malha->triângulos[i].selecionado = true;
             }
         }
+    }
+}
+
+static void modelador_aplicar_gizmo_objetos(Modelador *mod, float delta_t, float t_atual) {
+    Estado_Gizmo *gizmo = &mod->gizmo;
+    Vetor3 dir = gizmo_direção_eixo(gizmo->eixo_ativo);
+
+    for (size_t i = 0; i < mod->contagem_objetos; ++i) {
+        Objeto_3D *obj = &mod->objetos[i];
+        if (!obj->selecionado) continue;
+
+        if (mod->ferramenta == FERRAMENTA_RODAR) {
+            float ângulo = delta_t * 2.5f;
+            if (gizmo->eixo_ativo == EIXO_X) obj->rotação_rad.x += ângulo;
+            else if (gizmo->eixo_ativo == EIXO_Y) obj->rotação_rad.y += ângulo;
+            else if (gizmo->eixo_ativo == EIXO_Z) obj->rotação_rad.z += ângulo;
+        } else if (mod->ferramenta == FERRAMENTA_ESCALAR) {
+            float fator = matemática_limitar(1.0f + (delta_t / gizmo->comprimento), 0.05f, 5.0f);
+            if (gizmo->eixo_ativo == EIXO_X) obj->escala.x *= fator;
+            else if (gizmo->eixo_ativo == EIXO_Y) obj->escala.y *= fator;
+            else if (gizmo->eixo_ativo == EIXO_Z) obj->escala.z *= fator;
+        } else {
+            obj->posição = vetor3_somar(obj->posição, vetor3_escalar(dir, delta_t));
+        }
+    }
+
+    if (mod->ferramenta == FERRAMENTA_RODAR || mod->ferramenta == FERRAMENTA_ESCALAR) {
+        gizmo->parâmetro_anterior = t_atual;
+    } else {
+        gizmo->origem = vetor3_somar(gizmo->origem, vetor3_escalar(dir, delta_t));
     }
 }
 
@@ -3768,104 +4129,71 @@ void malha_limpar_seleção(Malha *malha) {
     }
 }
 
-static bool malha_calcular_centro_seleção(Malha *malha, Vetor3 *centro_saída) {
-    bool *marcados = malha_obter_máscara_vértices_selecionados(malha);
-    if (!marcados) {
-        return false;
-    }
-
-    Vetor3 soma = { 0.0f, 0.0f, 0.0f };
-    size_t contagem = 0;
-
-    for (size_t i = 0; i < malha->contagem_vértices; ++i) {
-        if (marcados[i]) {
-            soma = vetor3_somar(soma, malha->vértices[i].posição);
-            contagem++;
-        }
-    }
-
-    if (contagem == 0) {
-        return false;
-    }
-
-    *centro_saída = vetor3_escalar(soma, 1.0f / (float)contagem);
-    return true;
-}
-
-/* Devolve true se acertou num elemento; caso contrário false (para iniciar a caixa) */
 static bool modelador_selecionar_elemento(Modelador *modelador, Raio raio, bool manter_seleção) {
-    Malha *malha = &modelador->malha_ativa;
+    if (modelador->modo == MODO_OBJETO) {
+        return modelador_selecionar_objeto_raio(modelador, raio, manter_seleção);
+    }
+
+    Objeto_3D *ativo = modelador_objeto_ativo(modelador);
+    if (!ativo) return false;
+
+    Malha *malha = &ativo->malha;
+    Matriz4 mat = objeto_matriz_modelo(ativo);
 
     if (!manter_seleção) {
         malha_limpar_seleção(malha);
     }
 
     if (modelador->modo == MODO_VÉRTICE) {
-        size_t mais_próximo = SIZE_MAX;
-        float menor_distância = 1e30f;
-        const float raio_seleção_vértice = 0.12f;
-
+        size_t melhor = SIZE_MAX;
+        float menor_dist = 1e30f;
         for (size_t i = 0; i < malha->contagem_vértices; ++i) {
+            Vetor3 p = transformar_ponto(mat, malha->vértices[i].posição);
             float dist = 0.0f;
-            if (raio_interseta_esfera(raio, malha->vértices[i].posição, raio_seleção_vértice, &dist)) {
-                if (dist < menor_distância) {
-                    menor_distância = dist;
-                    mais_próximo = i;
-                }
+            if (raio_interseta_esfera(raio, p, 0.12f, &dist) && dist < menor_dist) {
+                menor_dist = dist;
+                melhor = i;
             }
         }
-
-        if (mais_próximo != SIZE_MAX) {
-            malha->vértices[mais_próximo].selecionado = manter_seleção ? !malha->vértices[mais_próximo].selecionado : true;
+        if (melhor != SIZE_MAX) {
+            malha->vértices[melhor].selecionado = manter_seleção ? !malha->vértices[melhor].selecionado : true;
             return true;
         }
     } else if (modelador->modo == MODO_ARESTA) {
-        size_t mais_próxima = SIZE_MAX;
-        float menor_distância = 1e30f;
-        const float raio_seleção_aresta = 0.08f;
-
+        size_t melhor = SIZE_MAX;
+        float menor_dist = 1e30f;
         for (size_t i = 0; i < malha->contagem_arestas; ++i) {
-            Vetor3 p0 = malha->vértices[malha->arestas[i].v0].posição;
-            Vetor3 p1 = malha->vértices[malha->arestas[i].v1].posição;
+            Vetor3 p0 = transformar_ponto(mat, malha->vértices[malha->arestas[i].v0].posição);
+            Vetor3 p1 = transformar_ponto(mat, malha->vértices[malha->arestas[i].v1].posição);
             float dist = 0.0f;
-
-            if (raio_interseta_segmento(raio, p0, p1, raio_seleção_aresta, &dist)) {
-                if (dist < menor_distância) {
-                    menor_distância = dist;
-                    mais_próxima = i;
-                }
+            if (raio_interseta_segmento(raio, p0, p1, 0.08f, &dist) && dist < menor_dist) {
+                menor_dist = dist;
+                melhor = i;
             }
         }
-
-        if (mais_próxima != SIZE_MAX) {
-            malha->arestas[mais_próxima].selecionada = manter_seleção ? !malha->arestas[mais_próxima].selecionada : true;
+        if (melhor != SIZE_MAX) {
+            malha->arestas[melhor].selecionada = manter_seleção ? !malha->arestas[melhor].selecionada : true;
             return true;
         }
     } else if (modelador->modo == MODO_FACE) {
-        size_t mais_próximo = SIZE_MAX;
-        float menor_distância = 1e30f;
-
+        size_t melhor = SIZE_MAX;
+        float menor_dist = 1e30f;
         for (size_t i = 0; i < malha->contagem_triângulos; ++i) {
             Triângulo *tri = &malha->triângulos[i];
-            Vetor3 v0 = malha->vértices[tri->índices[0]].posição;
-            Vetor3 v1 = malha->vértices[tri->índices[1]].posição;
-            Vetor3 v2 = malha->vértices[tri->índices[2]].posição;
-
+            Vetor3 v0 = transformar_ponto(mat, malha->vértices[tri->índices[0]].posição);
+            Vetor3 v1 = transformar_ponto(mat, malha->vértices[tri->índices[1]].posição);
+            Vetor3 v2 = transformar_ponto(mat, malha->vértices[tri->índices[2]].posição);
             float dist = 0.0f;
-            if (raio_interseta_triângulo(raio, v0, v1, v2, &dist)) {
-                if (dist < menor_distância) {
-                    menor_distância = dist;
-                    mais_próximo = i;
-                }
+            if (raio_interseta_triângulo(raio, v0, v1, v2, &dist) && dist < menor_dist) {
+                menor_dist = dist;
+                melhor = i;
             }
         }
-
-        if (mais_próximo != SIZE_MAX) {
-            malha->triângulos[mais_próximo].selecionado = manter_seleção ? !malha->triângulos[mais_próximo].selecionado : true;
+        if (melhor != SIZE_MAX) {
+            malha->triângulos[melhor].selecionado = manter_seleção ? !malha->triângulos[melhor].selecionado : true;
             return true;
         }
     }
-
     return false;
 }
 
@@ -3875,14 +4203,10 @@ void modelador_processar_interação(Modelador *modelador) {
     bool soltou_botão = !modelador->rato.botão_esquerdo && botão_esquerdo_anterior;
     botão_esquerdo_anterior = modelador->rato.botão_esquerdo;
 
-    /* 1. Atualizar a órbita e o zoom da câmara */
     câmara_atualizar_órbita(&modelador->câmara, modelador->rato);
-
-    Malha *malha = &modelador->malha_ativa;
     Estado_Gizmo *gizmo = &modelador->gizmo;
 
-    /* 2. Atualizar posição e escala aparente do Gizmo */
-    gizmo->visível = malha_calcular_centro_seleção(malha, &gizmo->origem);
+    gizmo->visível = modelador_calcular_centro_gizmo(modelador, &gizmo->origem);
     if (gizmo->visível) {
         float dist_câmara = vetor3_comprimento(vetor3_subtrair(modelador->câmara.posição, gizmo->origem));
         gizmo->comprimento = matemática_máximo(0.25f, dist_câmara * 0.18f);
@@ -3891,11 +4215,8 @@ void modelador_processar_interação(Modelador *modelador) {
         gizmo->eixo_sob_rato = EIXO_NENHUM;
     }
 
-    if (soltou_botão) {
-        gizmo->eixo_ativo = EIXO_NENHUM;
-    }
+    if (soltou_botão) gizmo->eixo_ativo = EIXO_NENHUM;
 
-    /* 3. Gerir Seleção por Caixa ativa */
     if (modelador->caixa_seleção.ativa) {
         if (modelador->rato.botão_esquerdo) {
             modelador->caixa_seleção.atual_x = modelador->rato.x;
@@ -3907,181 +4228,95 @@ void modelador_processar_interação(Modelador *modelador) {
         return;
     }
 
-    Raio raio = câmara_gerar_raio(
-        &modelador->câmara,
-        (float)modelador->rato.x,
-        (float)modelador->rato.y,
-        modelador->tela.largura,
-        modelador->tela.altura
-    );
+    Raio raio = câmara_gerar_raio(&modelador->câmara, (float)modelador->rato.x, (float)modelador->rato.y, modelador->tela.largura, modelador->tela.altura);
 
-    /* 4. Processar arrasto ativo de um eixo do Gizmo */
     if (gizmo->visível && gizmo->eixo_ativo != EIXO_NENHUM && modelador->rato.botão_esquerdo) {
         Vetor3 dir = gizmo_direção_eixo(gizmo->eixo_ativo);
         float t_atual = reta_ponto_mais_próximo_do_raio(gizmo->origem, dir, raio, nullptr);
         float delta_t = t_atual - gizmo->parâmetro_anterior;
 
         if (matemática_absoluto(delta_t) > ÉPSILON) {
-            if (modelador->ferramenta == FERRAMENTA_RODAR) {
-                float ângulo = delta_t * 2.5f;
-                malha_rodar_seleção(malha, gizmo->origem, gizmo->eixo_ativo, ângulo);
-                gizmo->parâmetro_anterior = t_atual;
-            } else if (modelador->ferramenta == FERRAMENTA_ESCALAR) {
-                float fator = 1.0f + (delta_t / gizmo->comprimento);
-                fator = matemática_limitar(fator, 0.05f, 5.0f);
-                malha_escalar_seleção(malha, gizmo->origem, gizmo->eixo_ativo, fator, modelador->espelho);
-                gizmo->parâmetro_anterior = t_atual;
+            if (modelador->modo == MODO_OBJETO) {
+                modelador_aplicar_gizmo_objetos(modelador, delta_t, t_atual);
             } else {
-                Vetor3 deslocamento = vetor3_escalar(dir, delta_t);
-                malha_mover_seleção(malha, deslocamento, modelador->espelho);
-                gizmo->origem = vetor3_somar(gizmo->origem, deslocamento);
+                Objeto_3D *ativo = modelador_objeto_ativo(modelador);
+                if (ativo && modelador->ferramenta == FERRAMENTA_RODAR) {
+                    malha_rodar_seleção(&ativo->malha, gizmo->origem, gizmo->eixo_ativo, delta_t * 2.5f);
+                    gizmo->parâmetro_anterior = t_atual;
+                } else if (ativo && modelador->ferramenta == FERRAMENTA_ESCALAR) {
+                    float fator = matemática_limitar(1.0f + (delta_t / gizmo->comprimento), 0.05f, 5.0f);
+                    malha_escalar_seleção(&ativo->malha, gizmo->origem, gizmo->eixo_ativo, fator, modelador->espelho);
+                    gizmo->parâmetro_anterior = t_atual;
+                } else if (ativo) {
+                    Vetor3 deslocamento = vetor3_escalar(dir, delta_t);
+                    malha_mover_seleção(&ativo->malha, deslocamento, modelador->espelho);
+                    gizmo->origem = vetor3_somar(gizmo->origem, deslocamento);
+                }
             }
         }
         return;
     }
 
-    /* 5. Detetar se o cursor está sobre algum eixo do Gizmo (Hover / Picking) */
     gizmo->eixo_sob_rato = EIXO_NENHUM;
     if (gizmo->visível) {
-        float raio_tolerância = gizmo->comprimento * 0.12f;
-        float menor_dist = raio_tolerância;
+        float menor_dist = gizmo->comprimento * 0.12f;
         const Eixo_Gizmo eixos[3] = { EIXO_X, EIXO_Y, EIXO_Z };
-
         for (int i = 0; i < 3; ++i) {
-            Vetor3 dir = gizmo_direção_eixo(eixos[i]);
             float dist_reta = 0.0f;
-            float t = reta_ponto_mais_próximo_do_raio(gizmo->origem, dir, raio, &dist_reta);
-
+            float t = reta_ponto_mais_próximo_do_raio(gizmo->origem, gizmo_direção_eixo(eixos[i]), raio, &dist_reta);
             if (t >= 0.0f && t <= gizmo->comprimento && dist_reta < menor_dist) {
                 menor_dist = dist_reta;
                 gizmo->eixo_sob_rato = eixos[i];
             }
         }
-
         if (clique_novo && gizmo->eixo_sob_rato != EIXO_NENHUM) {
             gizmo->eixo_ativo = gizmo->eixo_sob_rato;
-            Vetor3 dir = gizmo_direção_eixo(gizmo->eixo_ativo);
-            gizmo->parâmetro_anterior = reta_ponto_mais_próximo_do_raio(gizmo->origem, dir, raio, nullptr);
+            gizmo->parâmetro_anterior = reta_ponto_mais_próximo_do_raio(gizmo->origem, gizmo_direção_eixo(gizmo->eixo_ativo), raio, nullptr);
             return;
         }
     }
 
-    /* 6. Clique no elemento ou início de Seleção por Caixa no vazio */
     if (clique_novo) {
-        bool shift_pressionado = (SDL_GetModState() & SDL_KMOD_SHIFT) != 0;
-        modelador->rato.shift_pressionado = shift_pressionado;
-
-        bool acertou = modelador_selecionar_elemento(modelador, raio, shift_pressionado);
-        if (!acertou) {
-            modelador->caixa_seleção = (Caixa_Seleção){
-                .ativa = true,
-                .início_x = modelador->rato.x,
-                .início_y = modelador->rato.y,
-                .atual_x = modelador->rato.x,
-                .atual_y = modelador->rato.y
-            };
+        bool shift = (SDL_GetModState() & SDL_KMOD_SHIFT) != 0;
+        modelador->rato.shift_pressionado = shift;
+        if (!modelador_selecionar_elemento(modelador, raio, shift)) {
+            modelador->caixa_seleção = (Caixa_Seleção){ .ativa = true, .início_x = modelador->rato.x, .início_y = modelador->rato.y, .atual_x = modelador->rato.x, .atual_y = modelador->rato.y };
         }
     }
-}
-
-static size_t texto_anexar(char *destino, size_t pos, size_t máximo, const char *origem) {
-    if (!origem || máximo == 0) return pos;
-    for (size_t i = 0; origem[i] != '\0' && pos + 1 < máximo; ++i) {
-        destino[pos++] = origem[i];
-    }
-    destino[pos] = '\0';
-    return pos;
-}
-
-static size_t texto_anexar_inteiro(char *destino, size_t pos, size_t máximo, size_t valor) {
-    if (máximo == 0) return pos;
-
-    char dígito_inverso[32];
-    size_t contagem = 0;
-
-    if (valor == 0) {
-        dígito_inverso[contagem++] = '0';
-    } else {
-        while (valor > 0 && contagem < sizeof(dígito_inverso)) {
-            dígito_inverso[contagem++] = (char)('0' + (valor % 10));
-            valor /= 10;
-        }
-    }
-
-    while (contagem > 0 && pos + 1 < máximo) {
-        destino[pos++] = dígito_inverso[--contagem];
-    }
-    destino[pos] = '\0';
-    return pos;
 }
 
 static void janela_atualizar_título(const Aplicação *app) {
     const Modelador *mod = &app->modelador;
+    const Objeto_3D *ativo = modelador_objeto_ativo_const(mod);
 
-    static Modo_Edição último_modo = (Modo_Edição)-1;
-    static Modo_Visualização última_vista = (Modo_Visualização)-1;
-    static Ferramenta última_ferramenta = (Ferramenta)-1;
-    static size_t últimos_vértices = (size_t)-1;
-    static size_t últimos_triângulos = (size_t)-1;
-    static bool último_espelho_ativo = false;
-    static Eixo_Gizmo último_eixo_espelho = EIXO_NENHUM;
-
-    size_t v = mod->malha_ativa.contagem_vértices;
-    size_t t = mod->malha_ativa.contagem_triângulos;
-
-    if (mod->modo == último_modo &&
-        mod->modo_visualização == última_vista &&
-        mod->ferramenta == última_ferramenta &&
-        v == últimos_vértices &&
-        t == últimos_triângulos &&
-        mod->espelho.ativo == último_espelho_ativo &&
-        mod->espelho.eixo == último_eixo_espelho) {
-        return;
-    }
-
-    último_modo = mod->modo;
-    última_vista = mod->modo_visualização;
-    última_ferramenta = mod->ferramenta;
-    últimos_vértices = v;
-    últimos_triângulos = t;
-    último_espelho_ativo = mod->espelho.ativo;
-    último_eixo_espelho = mod->espelho.eixo;
-
-    const char *nome_modo = "Desconhecido";
+    const char *nome_modo = "Objeto";
     if (mod->modo == MODO_FACE) nome_modo = "Face";
     else if (mod->modo == MODO_VÉRTICE) nome_modo = "Vértice";
     else if (mod->modo == MODO_ARESTA) nome_modo = "Aresta";
-
-    const char *nome_vista = "Sólido+Arame";
-    if (mod->modo_visualização == VISTA_SÓLIDO) nome_vista = "Sólido";
-    else if (mod->modo_visualização == VISTA_ARAME) nome_vista = "Arame";
-    else if (mod->modo_visualização == VISTA_RAIO_X) nome_vista = "Raio-X";
-    else if (mod->modo_visualização == VISTA_NORMAIS) nome_vista = "Normais";
 
     const char *nome_ferramenta = "Selecionar";
     if (mod->ferramenta == FERRAMENTA_MOVER) nome_ferramenta = "Mover";
     else if (mod->ferramenta == FERRAMENTA_RODAR) nome_ferramenta = "Rodar";
     else if (mod->ferramenta == FERRAMENTA_ESCALAR) nome_ferramenta = "Escalar";
 
-    char título[192];
+    char título[256];
     size_t pos = 0;
     título[0] = '\0';
 
-    pos = texto_anexar(título, pos, sizeof(título), "Modelador 3D  |  Modo: ");
+    pos = texto_anexar(título, pos, sizeof(título), "Modelador 3D  |  Objetos: ");
+    pos = texto_anexar_inteiro(título, pos, sizeof(título), mod->contagem_objetos);
+    pos = texto_anexar(título, pos, sizeof(título), "  |  Ativo: ");
+    pos = texto_anexar(título, pos, sizeof(título), ativo ? ativo->nome : "Nenhum");
+    pos = texto_anexar(título, pos, sizeof(título), "  |  Modo: ");
     pos = texto_anexar(título, pos, sizeof(título), nome_modo);
-    pos = texto_anexar(título, pos, sizeof(título), "  |  Vista: ");
-    pos = texto_anexar(título, pos, sizeof(título), nome_vista);
     pos = texto_anexar(título, pos, sizeof(título), "  |  Ferramenta: ");
     pos = texto_anexar(título, pos, sizeof(título), nome_ferramenta);
-    pos = texto_anexar(título, pos, sizeof(título), "  |  Vértices: ");
-    pos = texto_anexar_inteiro(título, pos, sizeof(título), v);
-    pos = texto_anexar(título, pos, sizeof(título), "  |  Triângulos: ");
-    pos = texto_anexar_inteiro(título, pos, sizeof(título), t);
 
-    if (mod->espelho.ativo) {
-        pos = texto_anexar(título, pos, sizeof(título), "  |  Espelho: ");
-        const char *nome_eixo = (mod->espelho.eixo == EIXO_X) ? "X" : ((mod->espelho.eixo == EIXO_Y) ? "Y" : "Z");
-        pos = texto_anexar(título, pos, sizeof(título), nome_eixo);
+    if (ativo) {
+        pos = texto_anexar(título, pos, sizeof(título), "  |  V: ");
+        pos = texto_anexar_inteiro(título, pos, sizeof(título), ativo->malha.contagem_vértices);
+        pos = texto_anexar(título, pos, sizeof(título), "  T: ");
+        pos = texto_anexar_inteiro(título, pos, sizeof(título), ativo->malha.contagem_triângulos);
     }
 
     SDL_SetWindowTitle(app->janela, título);
@@ -4091,71 +4326,50 @@ static bool aplicação_inicializar(Aplicação *app, uint32_t largura, uint32_t
     *app = (Aplicação){ 0 };
 
     if (!SDL_Init(SDL_INIT_VIDEO)) {
-        SDL_Log("Erro ao inicializar SDL3: %s", SDL_GetError());
         return false;
     }
 
-    app->janela = SDL_CreateWindow(
-        "Modelador 3D Minimalista (C23)",
-        (int)largura,
-        (int)altura,
-        SDL_WINDOW_RESIZABLE
-    );
-    if (!app->janela) {
-        return false;
-    }
+    app->janela = SDL_CreateWindow("Modelador 3D Minimalista (C23)", (int)largura, (int)altura, SDL_WINDOW_RESIZABLE);
+    if (!app->janela) return false;
 
     app->renderizador_sdl = SDL_CreateRenderer(app->janela, nullptr);
-    if (!app->renderizador_sdl) {
-        return false;
-    }
+    if (!app->renderizador_sdl) return false;
 
-    app->textura_ecrã = SDL_CreateTexture(
-        app->renderizador_sdl,
-        SDL_PIXELFORMAT_RGBA32,
-        SDL_TEXTUREACCESS_STREAMING,
-        (int)largura,
-        (int)altura
-    );
-    if (!app->textura_ecrã) {
-        return false;
-    }
+    app->textura_ecrã = SDL_CreateTexture(app->renderizador_sdl, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STREAMING, (int)largura, (int)altura);
+    if (!app->textura_ecrã) return false;
 
     app->modelador = (Modelador){
-        .modo = MODO_FACE,
-        .ferramenta = FERRAMENTA_SELECIONAR,
+        .modo = MODO_OBJETO,
+        .ferramenta = FERRAMENTA_MOVER,
         .em_execução = true,
-        .espelho = {
-            .ativo = false,
-            .eixo = EIXO_X,
-            .recorte_central = true,
-            .tolerância_fusão = 0.02f
-        }
+        .espelho = { .ativo = false, .eixo = EIXO_X, .recorte_central = true, .tolerância_fusão = 0.02f }
     };
 
     if (!tela_inicializar(&app->modelador.tela, largura, altura)) {
         return false;
     }
 
-    câmara_inicializar(&app->modelador.câmara, (Vetor3){ 0.0f, 0.0f, 0.0f }, 4.5f);
-    malha_inicializar(&app->modelador.malha_ativa);
-    malha_criar_cubo(&app->modelador.malha_ativa, 1.5f);
-    histórico_registar(&app->histórico, &app->modelador.malha_ativa);
+    câmara_inicializar(&app->modelador.câmara, (Vetor3){ 0.0f, 0.0f, 0.0f }, 5.5f);
+    Objeto_3D *cubo = modelador_adicionar_objeto(&app->modelador, "Cubo");
+    if (cubo) {
+        malha_criar_cubo(&cubo->malha, 1.5f);
+        histórico_registar(&app->histórico, &cubo->malha);
+    }
 
     return true;
 }
 
 static void aplicação_executar_fusão_teclado(Aplicação *app) {
     Modelador *mod = &app->modelador;
-    Malha *malha = &mod->malha_ativa;
+    Objeto_3D *ativo = modelador_objeto_ativo(mod);
+    if (!ativo || mod->modo == MODO_OBJETO) return;
+
+    Malha *malha = &ativo->malha;
     bool tem_seleção = false;
 
     if (mod->modo == MODO_VÉRTICE) {
         for (size_t i = 0; i < malha->contagem_vértices; ++i) {
-            if (malha->vértices[i].selecionado) {
-                tem_seleção = true;
-                break;
-            }
+            if (malha->vértices[i].selecionado) { tem_seleção = true; break; }
         }
     } else if (mod->modo == MODO_ARESTA) {
         for (size_t i = 0; i < malha->contagem_arestas; ++i) {
@@ -4168,10 +4382,7 @@ static void aplicação_executar_fusão_teclado(Aplicação *app) {
     } else if (mod->modo == MODO_FACE) {
         for (size_t i = 0; i < malha->contagem_triângulos; ++i) {
             if (malha->triângulos[i].selecionado) {
-                for (size_t k = 0; k < 3; ++k) {
-                    uint32_t idx = malha->triângulos[i].índices[k];
-                    malha->vértices[idx].selecionado = true;
-                }
+                for (size_t k = 0; k < 3; ++k) malha->vértices[malha->triângulos[i].índices[k]].selecionado = true;
                 tem_seleção = true;
             }
         }
@@ -4180,6 +4391,30 @@ static void aplicação_executar_fusão_teclado(Aplicação *app) {
     float raio_fusão = tem_seleção ? 0.15f : 0.001f;
     malha_fundir_vértices_próximos(malha, raio_fusão, tem_seleção);
     histórico_registar(&app->histórico, malha);
+}
+
+static void aplicação_adicionar_primitiva(Aplicação *app, SDL_Keycode tecla) {
+    Modelador *mod = &app->modelador;
+    Objeto_3D *novo = nullptr;
+
+    if (tecla == SDLK_F1 || tecla == SDLK_R) {
+        novo = modelador_adicionar_objeto(mod, "Cubo");
+        if (novo) malha_criar_cubo(&novo->malha, 1.5f);
+    } else if (tecla == SDLK_F2) {
+        novo = modelador_adicionar_objeto(mod, "Plano");
+        if (novo) malha_criar_plano(&novo->malha, 2.5f);
+    } else if (tecla == SDLK_F3) {
+        novo = modelador_adicionar_objeto(mod, "Cilindro");
+        if (novo) malha_criar_cilindro(&novo->malha, 0.8f, 1.8f, 16);
+    } else if (tecla == SDLK_F4) {
+        novo = modelador_adicionar_objeto(mod, "Esfera");
+        if (novo) malha_criar_esfera_uv(&novo->malha, 1.0f, 16, 12);
+    }
+
+    if (novo) {
+        histórico_libertar(&app->histórico);
+        histórico_registar(&app->histórico, &novo->malha);
+    }
 }
 
 static bool aresta_fronteira_está_selecionada(const Malha *malha, uint32_t v0, uint32_t v1) {
@@ -4378,178 +4613,107 @@ bool malha_preencher_buracos(Malha *malha, bool apenas_selecionados) {
 
 static void aplicação_processar_teclado(Aplicação *app, SDL_KeyboardEvent tecla) {
     Modelador *mod = &app->modelador;
-    const float passo_movimento = 0.2f;
+    Objeto_3D *ativo = modelador_objeto_ativo(mod);
     bool ctrl = (tecla.mod & SDL_KMOD_CTRL) != 0;
     bool shift = (tecla.mod & SDL_KMOD_SHIFT) != 0;
 
-    if (ctrl && tecla.key == SDLK_Z) {
-        if (shift) histórico_refazer(&app->histórico, &mod->malha_ativa);
-        else       histórico_desfazer(&app->histórico, &mod->malha_ativa);
-        malha_reconstruir_arestas(&mod->malha_ativa);
+    if (ctrl && tecla.key == SDLK_Z && ativo) {
+        if (shift) histórico_refazer(&app->histórico, &ativo->malha);
+        else       histórico_desfazer(&app->histórico, &ativo->malha);
+        malha_reconstruir_arestas(&ativo->malha);
         return;
     }
 
-    if (ctrl && tecla.key == SDLK_Y) {
-        histórico_refazer(&app->histórico, &mod->malha_ativa);
-        malha_reconstruir_arestas(&mod->malha_ativa);
+    if (ctrl && tecla.key == SDLK_J && mod->modo == MODO_OBJETO) {
+        if (modelador_juntar_objetos_selecionados(mod) && (ativo = modelador_objeto_ativo(mod))) {
+            histórico_libertar(&app->histórico);
+            histórico_registar(&app->histórico, &ativo->malha);
+        }
+        return;
+    }
+
+    if (ctrl && tecla.key == SDLK_A && mod->modo == MODO_OBJETO && ativo) {
+        if (objeto_aplicar_transformação(ativo)) {
+            histórico_registar(&app->histórico, &ativo->malha);
+        }
         return;
     }
 
     switch (tecla.key) {
-        case SDLK_ESCAPE:
-            mod->em_execução = false;
+        case SDLK_ESCAPE: mod->em_execução = false; break;
+        case SDLK_F1: case SDLK_F2: case SDLK_F3: case SDLK_F4: case SDLK_R:
+            aplicação_adicionar_primitiva(app, tecla.key);
             break;
-        case SDLK_F1:
-            malha_criar_cubo(&mod->malha_ativa, 1.5f);
-            histórico_registar(&app->histórico, &mod->malha_ativa);
+        case SDLK_TAB:
+            mod->modo = (mod->modo == MODO_OBJETO) ? MODO_FACE : MODO_OBJETO;
             break;
-        case SDLK_F2:
-            malha_criar_plano(&mod->malha_ativa, 2.5f);
-            histórico_registar(&app->histórico, &mod->malha_ativa);
-            break;
-        case SDLK_F3:
-            malha_criar_cilindro(&mod->malha_ativa, 0.8f, 1.8f, 16);
-            histórico_registar(&app->histórico, &mod->malha_ativa);
-            break;
-        case SDLK_F4:
-            malha_criar_esfera_uv(&mod->malha_ativa, 1.0f, 16, 12);
-            histórico_registar(&app->histórico, &mod->malha_ativa);
-            break;
-        case SDLK_F5:
-            mod->espelho.ativo = !mod->espelho.ativo;
-            break;
+        case SDLK_1: mod->modo = MODO_FACE; break;
+        case SDLK_2: mod->modo = MODO_VÉRTICE; break;
+        case SDLK_3: mod->modo = MODO_ARESTA; break;
+        case SDLK_4: mod->modo = MODO_OBJETO; break;
+        case SDLK_V: mod->modo_visualização = (Modo_Visualização)((mod->modo_visualização + 1) % VISTA_CONTAGEM); break;
+        case SDLK_G: mod->ferramenta = FERRAMENTA_MOVER; break;
+        case SDLK_T: mod->ferramenta = FERRAMENTA_RODAR; break;
+        case SDLK_X: mod->ferramenta = FERRAMENTA_ESCALAR; break;
+        case SDLK_N: mod->sombreamento_suave = !mod->sombreamento_suave; break;
+        case SDLK_F5: mod->espelho.ativo = !mod->espelho.ativo; break;
         case SDLK_F6:
             if (mod->espelho.ativo) {
-                if (mod->espelho.eixo == EIXO_X) mod->espelho.eixo = EIXO_Y;
-                else if (mod->espelho.eixo == EIXO_Y) mod->espelho.eixo = EIXO_Z;
-                else mod->espelho.eixo = EIXO_X;
+                mod->espelho.eixo = (mod->espelho.eixo == EIXO_X) ? EIXO_Y : ((mod->espelho.eixo == EIXO_Y) ? EIXO_Z : EIXO_X);
             }
             break;
         case SDLK_F7:
-            if (mod->espelho.ativo && malha_aplicar_espelho(&mod->malha_ativa, mod->espelho)) {
+            if (ativo && mod->espelho.ativo && malha_aplicar_espelho(&ativo->malha, mod->espelho)) {
                 mod->espelho.ativo = false;
-                histórico_registar(&app->histórico, &mod->malha_ativa);
+                histórico_registar(&app->histórico, &ativo->malha);
             }
-            break;
-        case SDLK_F: {
-            bool tem_seleção = false;
-            for (size_t i = 0; i < mod->malha_ativa.contagem_vértices && !tem_seleção; ++i) {
-                if (mod->malha_ativa.vértices[i].selecionado) tem_seleção = true;
-            }
-            for (size_t i = 0; i < mod->malha_ativa.contagem_arestas && !tem_seleção; ++i) {
-                if (mod->malha_ativa.arestas[i].selecionada) tem_seleção = true;
-            }
-            if (malha_preencher_buracos(&mod->malha_ativa, tem_seleção)) {
-                histórico_registar(&app->histórico, &mod->malha_ativa);
-            }
-            break;
-        }
-        case SDLK_O:
-            if (malha_importar_obj(&mod->malha_ativa, "modelo_exportado.obj")) {
-                histórico_registar(&app->histórico, &mod->malha_ativa);
-                SDL_Log("Malha importada com sucesso de modelo_exportado.obj");
-            }
-            break;
-        case SDLK_1:
-            mod->modo = MODO_FACE;
-            break;
-        case SDLK_2:
-            mod->modo = MODO_VÉRTICE;
-            break;
-        case SDLK_3:
-            mod->modo = MODO_ARESTA;
-            break;
-        case SDLK_V:
-            mod->modo_visualização = (Modo_Visualização)((mod->modo_visualização + 1) % VISTA_CONTAGEM);
             break;
         case SDLK_A:
-            malha_limpar_seleção(&mod->malha_ativa);
+            if (mod->modo == MODO_OBJETO) modelador_limpar_seleção_objetos(mod);
+            else if (ativo) malha_limpar_seleção(&ativo->malha);
+            break;
+        case SDLK_DELETE:
+            if (mod->modo == MODO_OBJETO) {
+                modelador_apagar_objetos_selecionados(mod);
+            } else if (ativo && malha_apagar_seleção(&ativo->malha, mod->modo)) {
+                histórico_registar(&app->histórico, &ativo->malha);
+            }
             break;
         case SDLK_E:
-            if (mod->modo == MODO_FACE) {
-                malha_extrudir_faces_selecionadas(&mod->malha_ativa, 0.5f);
-                histórico_registar(&app->histórico, &mod->malha_ativa);
+            if (ativo && mod->modo == MODO_FACE) {
+                malha_extrudir_faces_selecionadas(&ativo->malha, 0.5f);
+                histórico_registar(&app->histórico, &ativo->malha);
             }
             break;
-        case SDLK_D: {
-            if (shift) {
-                if (malha_subdividir_suave(&mod->malha_ativa)) {
-                    histórico_registar(&app->histórico, &mod->malha_ativa);
-                }
-                break;
-            }
-            bool tem_seleção = false;
-            for (size_t i = 0; i < mod->malha_ativa.contagem_triângulos; ++i) {
-                if (mod->malha_ativa.triângulos[i].selecionado) {
-                    tem_seleção = true;
-                    break;
-                }
-            }
-            if (malha_subdividir(&mod->malha_ativa, tem_seleção)) {
-                histórico_registar(&app->histórico, &mod->malha_ativa);
+        case SDLK_I:
+            if (ativo && mod->modo == MODO_FACE && malha_inserir_faces_selecionadas(&ativo->malha, 0.25f)) {
+                histórico_registar(&app->histórico, &ativo->malha);
             }
             break;
-        }
-        case SDLK_R:
-            malha_criar_cubo(&mod->malha_ativa, 1.5f);
-            histórico_registar(&app->histórico, &mod->malha_ativa);
-            break;
-        case SDLK_S:
-            if (malha_exportar_obj(&mod->malha_ativa, "modelo_exportado.obj")) {
-                SDL_Log("Malha exportada com sucesso para modelo_exportado.obj");
+        case SDLK_D:
+            if (!ativo) break;
+            if (shift && malha_subdividir_suave(&ativo->malha)) {
+                histórico_registar(&app->histórico, &ativo->malha);
+            } else if (!shift && malha_subdividir(&ativo->malha, false)) {
+                histórico_registar(&app->histórico, &ativo->malha);
             }
             break;
         case SDLK_M:
             aplicação_executar_fusão_teclado(app);
             break;
-        case SDLK_G:
-            mod->ferramenta = FERRAMENTA_MOVER;
+        case SDLK_S:
+            if (ativo) malha_exportar_obj(&ativo->malha, "modelo_exportado.obj");
             break;
-        case SDLK_T:
-            mod->ferramenta = FERRAMENTA_RODAR;
-            break;
-        case SDLK_X:
-            mod->ferramenta = FERRAMENTA_ESCALAR;
-            break;
-        case SDLK_I:
-            if (mod->modo == MODO_FACE) {
-                if (malha_inserir_faces_selecionadas(&mod->malha_ativa, 0.25f)) {
-                    histórico_registar(&app->histórico, &mod->malha_ativa);
-                }
+        case SDLK_O: {
+            Objeto_3D *imp = modelador_adicionar_objeto(mod, "Importado");
+            if (imp && malha_importar_obj(&imp->malha, "modelo_exportado.obj")) {
+                histórico_libertar(&app->histórico);
+                histórico_registar(&app->histórico, &imp->malha);
+            } else if (imp) {
+                modelador_apagar_objetos_selecionados(mod);
             }
             break;
-        case SDLK_N:
-            mod->sombreamento_suave = !mod->sombreamento_suave;
-            break;
-        case SDLK_DELETE:
-            if (malha_apagar_seleção(&mod->malha_ativa, mod->modo)) {
-                histórico_registar(&app->histórico, &mod->malha_ativa);
-            }
-            break;
-        case SDLK_LEFT:
-            malha_mover_seleção(&mod->malha_ativa, (Vetor3){ -passo_movimento, 0.0f, 0.0f }, mod->espelho);
-            histórico_registar(&app->histórico, &mod->malha_ativa);
-            break;
-        case SDLK_RIGHT:
-            malha_mover_seleção(&mod->malha_ativa, (Vetor3){  passo_movimento, 0.0f, 0.0f }, mod->espelho);
-            histórico_registar(&app->histórico, &mod->malha_ativa);
-            break;
-        case SDLK_UP:
-            malha_mover_seleção(&mod->malha_ativa, (Vetor3){ 0.0f, 0.0f, -passo_movimento }, mod->espelho);
-            histórico_registar(&app->histórico, &mod->malha_ativa);
-            break;
-        case SDLK_DOWN:
-            malha_mover_seleção(&mod->malha_ativa, (Vetor3){ 0.0f, 0.0f,  passo_movimento }, mod->espelho);
-            histórico_registar(&app->histórico, &mod->malha_ativa);
-            break;
-        case SDLK_PAGEUP:
-            malha_mover_seleção(&mod->malha_ativa, (Vetor3){ 0.0f,  passo_movimento, 0.0f }, mod->espelho);
-            histórico_registar(&app->histórico, &mod->malha_ativa);
-            break;
-        case SDLK_PAGEDOWN:
-            malha_mover_seleção(&mod->malha_ativa, (Vetor3){ 0.0f, -passo_movimento, 0.0f }, mod->espelho);
-            histórico_registar(&app->histórico, &mod->malha_ativa);
-            break;
+        }
         default:
             break;
     }
@@ -4625,12 +4789,13 @@ static void aplicação_processar_eventos(Aplicação *app) {
 
 static void aplicação_atualizar_e_renderizar(Aplicação *app) {
     Modelador *mod = &app->modelador;
+    Objeto_3D *ativo = modelador_objeto_ativo(mod);
 
     modelador_processar_interação(mod);
 
-    /* Regista no histórico no instante em que o utilizador larga o eixo do Gizmo */
-    if (app->eixo_gizmo_anterior != EIXO_NENHUM && mod->gizmo.eixo_ativo == EIXO_NENHUM) {
-        histórico_registar(&app->histórico, &mod->malha_ativa);
+    if (ativo && mod->modo != MODO_OBJETO &&
+        app->eixo_gizmo_anterior != EIXO_NENHUM && mod->gizmo.eixo_ativo == EIXO_NENHUM) {
+        histórico_registar(&app->histórico, &ativo->malha);
     }
     app->eixo_gizmo_anterior = mod->gizmo.eixo_ativo;
 
@@ -4648,7 +4813,7 @@ static void aplicação_atualizar_e_renderizar(Aplicação *app) {
 
 static void aplicação_libertar(Aplicação *app) {
     histórico_libertar(&app->histórico);
-    malha_libertar(&app->modelador.malha_ativa);
+    modelador_libertar_objetos(&app->modelador);
     tela_libertar(&app->modelador.tela);
 
     if (app->textura_ecrã) {
@@ -4695,49 +4860,56 @@ int main(int argc, char *argv[]) {
  *   - Roda do Rato             : Aproximar / Afastar (Zoom)
  *
  * SELEÇÃO E MANIPULAÇÃO (Rato):
- *   - Botão Esquerdo (clicar)   : Selecionar Face, Vértice ou Aresta
+ *   - Botão Esquerdo (clicar)   : Selecionar Objeto, Face, Vértice ou Aresta
  *   - Botão Esquerdo (arrastar) : Manipular o Gizmo 3D nos eixos X, Y ou Z
- *   - Shift + Botão Esquerdo    : Adicionar ou remover elemento da seleção múltipla
+ *   - Shift + Botão Esquerdo    : Adicionar ou remover elemento/objeto da seleção múltipla
  *   - Arrastar no Vazio         : Seleção por Caixa (retângulo 2D no ecrã)
- *   - Shift + Caixa             : Acumular elementos da caixa na seleção atual
+ *   - Shift + Caixa             : Acumular elementos/objetos da caixa na seleção atual
  *
  * MODOS DE EDIÇÃO E VISUALIZAÇÃO (Teclado):
- *   - [1] : Modo Face
- *   - [2] : Modo Vértice
- *   - [3] : Modo Aresta
- *   - [V] : Alternar Modo de Visualização (Sólido+Arame / Sólido / Arame / Raio-X / Normais)
- *   - [N] : Alternar entre sombreamento suave e plano
+ *   - [Tab] : Alternar entre Modo Objeto e Modo Face
+ *   - [1]   : Modo Face
+ *   - [2]   : Modo Vértice
+ *   - [3]   : Modo Aresta
+ *   - [4]   : Modo Objeto
+ *   - [V]   : Alternar Modo de Visualização (Sólido+Arame / Sólido / Arame / Raio-X / Normais)
+ *   - [N]   : Alternar entre sombreamento suave e plano
  *
  * FERRAMENTAS DO GIZMO:
  *   - [G] : Ferramenta Mover (Translação)
  *   - [T] : Ferramenta Rodar (Rotação)
  *   - [X] : Ferramenta Escalar (Escala)
  *
- * PRIMITIVAS 3D:
- *   - [F1] / [R] : Criar Cubo
- *   - [F2]       : Criar Plano
- *   - [F3]       : Criar Cilindro
- *   - [F4]       : Criar Esfera UV
+ * GESTÃO DE OBJETOS NA CENA (Modo Objeto):
+ *   - [Ctrl + J] : Juntar todos os objetos selecionados no objeto ativo
+ *   - [Ctrl + A] : Aplicar posição, rotação e escala à malha do objeto ativo
+ *   - [Delete]   : Remover os objetos selecionados da cena
  *
- * ESPELHAMENTO E SIMETRIA EM TEMPO REAL:
+ * ADICIONAR PRIMITIVAS 3D À CENA:
+ *   - [F1] / [R] : Adicionar Cubo
+ *   - [F2]       : Adicionar Plano
+ *   - [F3]       : Adicionar Cilindro
+ *   - [F4]       : Adicionar Esfera UV
+ *
+ * ESPELHAMENTO E SIMETRIA EM TEMPO REAL (Objeto Ativo):
  *   - [F5] : Ativar / Desativar espelho não-destrutivo (com recorte central)
  *   - [F6] : Alternar eixo de simetria (X / Y / Z)
  *   - [F7] : Aplicar espelho definitivamente e fundir a costura central
  *
- * OPERAÇÕES DE MODELAÇÃO E FICHEIROS:
+ * OPERAÇÕES DE MODELAÇÃO E FICHEIROS (Objeto Ativo):
  *   - [E]           : Extrudir faces selecionadas (no Modo Face)
  *   - [D]           : Subdividir faces selecionadas (ou toda a malha se nada estiver selecionado)
  *   - [Shift + D]   : Subdividir suavemente toda a malha (Loop Subdivision)
  *   - [M]           : Fundir vértices próximos (selecionados ou duplicados)
  *   - [I]           : Inserir face (Inset) nas faces selecionadas (no Modo Face)
- *   - [Delete]      : Apagar elementos selecionados (faces, arestas ou vértices)
+ *   - [Delete]      : Apagar elementos selecionados (em Modo Face, Vértice ou Aresta)
  *   - [F]           : Preencher buracos (contorno selecionado ou todos)
- *   - [A]           : Limpar seleção atual
- *   - [S]           : Exportar malha atual para "modelo_exportado.obj"
- *   - [O]           : Importar malha a partir de "modelo_exportado.obj"
+ *   - [A]           : Limpar seleção atual (objetos ou elementos da malha)
+ *   - [S]           : Exportar malha do objeto ativo para "modelo_exportado.obj"
+ *   - [O]           : Importar "modelo_exportado.obj" como novo objeto na cena
  *   - [Setas / PgUp / PgDn] : Mover seleção em passos fixos nos eixos X, Z e Y
  *
- * HISTÓRICO DE AÇÕES:
+ * HISTÓRICO DE AÇÕES (Objeto Ativo):
  *   - [Ctrl + Z]           : Desfazer (Undo)
  *   - [Ctrl + Y]           : Refazer (Redo)
  *   - [Ctrl + Shift + Z]   : Refazer (Redo alternativo)
