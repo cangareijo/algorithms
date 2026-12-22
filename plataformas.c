@@ -291,16 +291,7 @@ Matriz4 matriz4_projeção_perspetiva(float fov_rad, float aspeto, float próxim
 
 void tela_limpar(Tela* tela, uint32_t cor_fundo);
 void tela_desenhar_píxel(Tela* tela, int x, int y, float z, uint32_t cor);
-
-void rasterizar_triângulo(
-    Tela* tela,
-    VérticeProjeção v0,
-    VérticeProjeção v1,
-    VérticeProjeção v2,
-    uint32_t cor,
-    TipoTextura textura,
-    float tempo
-);
+void rasterizar_triângulo(Tela* tela, VérticeProjeção v0, VérticeProjeção v1, VérticeProjeção v2, uint32_t cor, TipoTextura textura, float tempo);
 
 void desenhar_caixa(
     Tela* tela,
@@ -874,6 +865,80 @@ static void preencher_varrimento_triângulo(
     }
 }
 
+static VérticeProjeção interpolar_vértice_projeção(
+    VérticeProjeção a,
+    VérticeProjeção b,
+    float fator
+) {
+    return (VérticeProjeção){
+        .posição = {
+            .x = a.posição.x + (b.posição.x - a.posição.x) * fator,
+            .y = a.posição.y + (b.posição.y - a.posição.y) * fator,
+            .z = a.posição.z + (b.posição.z - a.posição.z) * fator,
+            .w = a.posição.w + (b.posição.w - a.posição.w) * fator
+        },
+        .uv = {
+            .x = a.uv.x + (b.uv.x - a.uv.x) * fator,
+            .z = a.uv.z + (b.uv.z - a.uv.z) * fator
+        }
+    };
+}
+
+static size_t recortar_triângulo_plano_próximo(
+    const VérticeProjeção entrada[3],
+    VérticeProjeção saída[4]
+) {
+    constexpr float W_MÍNIMO = 0.001f;
+
+    VérticeProjeção temp[4];
+    size_t total_temp = 0;
+
+    // Passo 1: Recortar contra w >= W_MÍNIMO (evita divisão por zero ou projeção invertida)
+    VérticeProjeção anterior = entrada[2];
+    float dist_ant = anterior.posição.w - W_MÍNIMO;
+
+    for (size_t i = 0; i < 3; i++) {
+        VérticeProjeção atual = entrada[i];
+        float dist_atu = atual.posição.w - W_MÍNIMO;
+
+        if ((dist_ant >= 0.0f) != (dist_atu >= 0.0f)) {
+            float t = dist_ant / (dist_ant - dist_atu);
+            temp[total_temp++] = interpolar_vértice_projeção(anterior, atual, t);
+        }
+        if (dist_atu >= 0.0f) {
+            temp[total_temp++] = atual;
+        }
+
+        anterior = atual;
+        dist_ant = dist_atu;
+    }
+
+    if (total_temp < 3) return 0;
+
+    // Passo 2: Recortar contra o plano próximo z >= 0.0f (sistema [0, 1])
+    size_t total_saída = 0;
+    anterior = temp[total_temp - 1];
+    dist_ant = anterior.posição.z;
+
+    for (size_t i = 0; i < total_temp; i++) {
+        VérticeProjeção atual = temp[i];
+        float dist_atu = atual.posição.z;
+
+        if ((dist_ant >= 0.0f) != (dist_atu >= 0.0f)) {
+            float t = dist_ant / (dist_ant - dist_atu);
+            saída[total_saída++] = interpolar_vértice_projeção(anterior, atual, t);
+        }
+        if (dist_atu >= 0.0f) {
+            saída[total_saída++] = atual;
+        }
+
+        anterior = atual;
+        dist_ant = dist_atu;
+    }
+
+    return total_saída;
+}
+
 void rasterizar_triângulo(
     Tela* tela,
     VérticeProjeção v0,
@@ -883,29 +948,34 @@ void rasterizar_triângulo(
     TipoTextura textura,
     float tempo
 ) {
-    if (v0.posição.w <= 0.001f || v1.posição.w <= 0.001f || v2.posição.w <= 0.001f) {
+    VérticeProjeção entrada[3] = { v0, v1, v2 };
+    VérticeProjeção recortados[4];
+
+    size_t total_vértices = recortar_triângulo_plano_próximo(entrada, recortados);
+    if (total_vértices < 3) {
         return;
     }
 
     float meia_largura = (float)tela->largura * 0.5f;
     float meia_altura  = (float)tela->altura * 0.5f;
+    VérticeEcrã ve[4];
 
-    VérticeProjeção pts[3] = { v0, v1, v2 };
-    VérticeEcrã ve[3];
-
-    for (int i = 0; i < 3; i++) {
-        float inv_w = 1.0f / pts[i].posição.w;
+    for (size_t i = 0; i < total_vértices; i++) {
+        float inv_w = 1.0f / recortados[i].posição.w;
         ve[i] = (VérticeEcrã){
-            .x         = (pts[i].posição.x * inv_w + 1.0f) * meia_largura,
-            .y         = (1.0f - pts[i].posição.y * inv_w) * meia_altura,
-            .z         = pts[i].posição.z * inv_w,
+            .x         = (recortados[i].posição.x * inv_w + 1.0f) * meia_largura,
+            .y         = (1.0f - recortados[i].posição.y * inv_w) * meia_altura,
+            .z         = recortados[i].posição.z * inv_w,
             .inv_w     = inv_w,
-            .u_sobre_w = pts[i].uv.x * inv_w,
-            .v_sobre_w = pts[i].uv.z * inv_w
+            .u_sobre_w = recortados[i].uv.x * inv_w,
+            .v_sobre_w = recortados[i].uv.z * inv_w
         };
     }
 
     preencher_varrimento_triângulo(tela, ve[0], ve[1], ve[2], cor, textura, tempo);
+    if (total_vértices == 4) {
+        preencher_varrimento_triângulo(tela, ve[0], ve[2], ve[3], cor, textura, tempo);
+    }
 }
 
 // Função auxiliar estática para modular os canais RGB de uma cor RGBA8888 pela intensidade da luz
