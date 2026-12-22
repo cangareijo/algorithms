@@ -11,6 +11,7 @@
 #define M_PI 3.14159265358979323846
 #endif
 
+void free_bool_matrix(unsigned rows, bool **matrix);
 void free_unsigned_matrix(unsigned rows, unsigned **matrix);
 void swap_unsigned(unsigned *a, unsigned *b);
 bool next_subset(unsigned n, bool *s);
@@ -92,7 +93,9 @@ bool is_maximal_planar(const Graph *g);
 bool is_maximal_outerplanar(const Graph *g);
 bool is_self_centered(const Graph *g);
 bool is_distance_regular(const Graph *g);
+bool has_hamiltonian_path(const Graph *g);
 bool hasHamiltonianPathSufficientCondition(const Graph *g);
+bool has_hamiltonian_cycle(const Graph *g);
 bool is_permutation_graph(const Graph *g);
 bool is_interval_graph(const Graph *g);
 bool has_sources(const Graph *g);
@@ -206,7 +209,8 @@ bool *get_local_vertex_cut(const Graph *g, unsigned u, unsigned v);
 bool *find_smallest_vertex_subset(const Graph *g, bool (*predicate)(const Graph *, const bool *));
 bool *find_largest_vertex_subset(const Graph *g, bool (*predicate)(const Graph *, const bool *));
 
-bool **createAdjacencyMatrix(const Graph *g);
+bool **create_adjacency_matrix(const Graph *g);
+bool **create_simple_adjacency_matrix(const Graph *g);
 bool **findEdgeCut(const Graph *g);
 bool **find_local_edge_cut(const Graph *g, unsigned u, unsigned v);
 
@@ -228,6 +232,7 @@ Graph *create_hypercube(unsigned n);
 Graph *create_grid_graph(unsigned rows, unsigned cols);
 Graph *create_complete_bipartite(unsigned m, unsigned n);
 Graph *create_barabasi_albert(unsigned n, unsigned m);
+Graph *create_kneser_graph(unsigned n, unsigned k);
 Graph *create_random(unsigned n, double p, bool directed, bool weighted);
 Graph *copy_graph(const Graph *g);
 Graph *createTranspose(const Graph *g);
@@ -539,6 +544,12 @@ double complex *calculate_ihara_zeta_function_poles(const Graph *g, unsigned *co
 int main();
 
 
+
+void free_bool_matrix(unsigned rows, bool **matrix) {
+  if (!matrix) return;
+  for (unsigned i = 0; i < rows; i++) free(matrix[i]);
+  free(matrix);
+}
 
 void free_unsigned_matrix(unsigned rows, unsigned **matrix) {
   if (!matrix) return;
@@ -1514,6 +1525,17 @@ bool is_distance_regular(const Graph *g) {
   return regular;
 }
 
+bool has_hamiltonian_path(const Graph *g) {
+  if (!is_valid(g)) return false;
+  if (g->size == 0) return true;
+  unsigned p[g->size];
+  for (unsigned v = 0; v < g->size; v++) p[v] = v;
+  do {
+    if (isHamiltonianPath(g, p, g->size)) return true;
+  } while (next_permutation(g->size, p));
+  return false;
+}
+
 bool hasHamiltonianPathSufficientCondition(const Graph *g) {
   if (!g) return false;
   if (g->size < 2) return true;
@@ -1534,6 +1556,17 @@ bool hasHamiltonianPathSufficientCondition(const Graph *g) {
       if (!adjacent[u][v] && degree[u] + degree[v] < n - 1)
         return false;
   return true;
+}
+
+bool has_hamiltonian_cycle(const Graph *g) {
+  if (!is_valid(g) || g->size == 0) return false;
+  unsigned cycle[g->size + 1];
+  for (unsigned v = 0; v < g->size; v++) cycle[v] = v;
+  do {
+    cycle[g->size] = cycle[0];
+    if (is_hamiltonian_cycle(g, cycle, g->size + 1)) return true;
+  } while (next_permutation(g->size - 1, cycle + 1));
+  return false;
 }
 
 bool is_permutation_graph(const Graph *g) {
@@ -2971,14 +3004,24 @@ bool is_isomorphism(const Graph *g1, const Graph *g2, const unsigned *mapping) {
 
 
 
-[[nodiscard]] bool **createAdjacencyMatrix(const Graph *g) {
-  if (!g || !g->edges) return nullptr;
+[[nodiscard]] bool **create_adjacency_matrix(const Graph *g) {
+  if (!is_valid(g)) return nullptr;
   bool **adjacency = allocateFalseMatrix(g->size, g->size);
   if (!adjacency) return nullptr;
-  for (unsigned u = 0; u < g->size; u++)
-    for (Edge *e = g->edges[u]; e; e = e->next)
-      if (e->destination < g->size)
-        adjacency[u][e->destination] = true;
+  for (unsigned v = 0; v < g->size; v++)
+    for (Edge *e = g->edges[v]; e; e = e->next)
+      adjacency[v][e->destination] = true;
+  return adjacency;
+}
+
+[[nodiscard]] bool **create_simple_adjacency_matrix(const Graph *g) {
+  if (!is_valid(g)) return nullptr;
+  bool **adjacency = allocateFalseMatrix(g->size, g->size);
+  if (!adjacency) return nullptr;
+  for (unsigned v = 0; v < g->size; v++)
+    for (Edge *e = g->edges[v]; e; e = e->next)
+      if (v != e->destination)
+        adjacency[v][e->destination] = adjacency[e->destination][v] = true;
   return adjacency;
 }
 
@@ -3356,6 +3399,42 @@ static void graph_to_canonical_string_recursive(const Graph *g, unsigned *permut
         total_deg += 2;
       }
   }
+
+  return g;
+}
+
+[[nodiscard]] Graph *create_kneser_graph(unsigned n, unsigned k) {
+  if (k > n) return nullptr;
+  if (k == 0) return create_graph(1);
+
+  unsigned count = 0;
+  bool subset[n] = {};
+  while (next_subset(n, subset))
+    if (count_subset_elements(n, subset) == k)
+      count++;
+
+  Graph *g = create_graph(count);
+  if (!g) return nullptr;
+
+  bool vertices[count][n] = {};
+  unsigned index = 0;
+  bool current[n] = {};
+  while (next_subset(n, current))
+    if (count_subset_elements(n, current) == k) {
+      for (unsigned i = 0; i < n; i++) vertices[index][i] = current[i];
+      index++;
+    }
+
+  for (unsigned u = 0; u < count; u++)
+    for (unsigned v = u + 1; v < count; v++) {
+      bool disjoint = true;
+      for (unsigned i = 0; i < n; i++)
+        if (vertices[u][i] && vertices[v][i]) {
+          disjoint = false;
+          break;
+        }
+      if (disjoint) add_undirected_edge(g, u, v);
+    }
 
   return g;
 }
@@ -7898,154 +7977,88 @@ double calculate_tsp_tour_weight(const Graph *g) {
   return weight;
 }
 
-static bool can_bfold_color_rec(const Graph *g, unsigned v, unsigned slot, unsigned b, unsigned colors, unsigned *assigned) {
-  unsigned n = g->size;
-  if (v == n) return true;
-
-  unsigned start = (slot == 0) ? 0 : (assigned[v * b + slot - 1] + 1);
+static bool can_bfold_color_rec(
+  const Graph *g, unsigned v, unsigned slot, unsigned b, unsigned colors, unsigned assigned[g->size][b])
+{
+  if (v == g->size) return true;
+  unsigned start = slot == 0 ? 0 : assigned[v][slot - 1] + 1;
   for (unsigned c = start; c + (b - slot) <= colors; c++) {
     bool conflict = false;
-    for (unsigned u = 0; u < v && !conflict; u++) {
-      if (has_directed_edge(g, u, v) || has_directed_edge(g, v, u)) {
-        for (unsigned j = 0; j < b; j++) {
-          if (assigned[u * b + j] == c) {
+    for (unsigned u = 0; u < v && !conflict; u++)
+      if (has_directed_edge(g, u, v) || has_directed_edge(g, v, u))
+        for (unsigned j = 0; j < b; j++)
+          if (assigned[u][j] == c) {
             conflict = true;
             break;
           }
-        }
-      }
-    }
     if (!conflict) {
-      assigned[v * b + slot] = c;
-      unsigned next_v = (slot + 1 == b) ? (v + 1) : v;
-      unsigned next_slot = (slot + 1 == b) ? 0 : (slot + 1);
-      if (can_bfold_color_rec(g, next_v, next_slot, b, colors, assigned)) {
-        return true;
-      }
+      assigned[v][slot] = c;
+      unsigned next_v = slot + 1 == b ? v + 1 : v;
+      unsigned next_slot = slot + 1 == b ? 0 : slot + 1;
+      if (can_bfold_color_rec(g, next_v, next_slot, b, colors, assigned)) return true;
     }
   }
   return false;
 }
 
 double calculate_fractional_chromatic_number(const Graph *g) {
-  if (!is_valid(g)) return -1;
-  unsigned n = g->size;
-  if (n == 0) return 0;
+  if (!is_valid(g)) return -1.0;
+  if (g->size == 0) return 0.0;
+  if (has_self_loops(g)) return INFINITY;
 
-  for (unsigned v = 0; v < n; v++) {
-    if (has_directed_edge(g, v, v)) return INFINITY;
-  }
-
-  // By Cramer's rule on the 0-1 independent-set LP constraint matrix,
-  // the optimal denominator b is at most (n + 1)^((n + 1) / 2).
-  unsigned max_b = 1;
-  for (unsigned i = 0; i < (n + 1) / 2; i++) max_b *= (n + 1);
-
-  double best = (double)n;
-  for (unsigned b = 1; b <= max_b; b++) {
-    unsigned *assigned = calloc(n * b, sizeof(unsigned));
-    if (!assigned) return -1.0;
-
+  unsigned max_b = calculate_hadamard_denominator_bound(g->size);
+  double best = calculate_chromatic_number(g);
+  for (unsigned b = 2; b <= max_b; b++) {
+    unsigned assigned[g->size][b];
     unsigned upper = (unsigned)ceil(best * b - 1e-12);
-    for (unsigned colors = b; colors < upper; colors++) {
+    for (unsigned colors = b; colors < upper; colors++)
       if (can_bfold_color_rec(g, 0, 0, b, colors, assigned)) {
-        best = (double)colors / (double)b;
+        best = (double)colors / b;
         break;
       }
-    }
-    free(assigned);
   }
   return best;
 }
 
-static bool can_assign_clique_weights_rec(const Graph *g, unsigned v, unsigned remaining, unsigned b, unsigned *weights, bool *indep) {
-  unsigned n = g->size;
-  if (v == n) {
-    if (remaining != 0) return false;
-    // Verify sum_{u in I} weights[u] <= b for every independent set I
-    // by testing all subsets via simple recursion, or checking incrementally below.
-    return true;
-  }
-
-  unsigned start = (v + 1 == n) ? remaining : 0;
+static bool can_assign_clique_weights_rec(
+  const Graph *g, unsigned v, unsigned remaining, unsigned b, unsigned weights[g->size])
+{
+  if (v == g->size) return remaining == 0;
+  unsigned start = v + 1 == g->size ? remaining : 0;
   for (unsigned w = start; w <= remaining; w++) {
     weights[v] = w;
-
-    // Check if adding v with weight w violates any independent set in {0..v}
     bool valid = true;
-    // Enumerate subsets of {0..v} using a stack-allocated boolean array
-    bool subset[n];
-    for (unsigned i = 0; i <= v; i++) subset[i] = false;
-
-    while (true) {
-      unsigned sum = 0;
-      bool is_indep = true;
-      for (unsigned i = 0; i <= v && is_indep; i++) {
-        if (!subset[i]) continue;
-        if (has_directed_edge(g, i, i)) {
-          is_indep = false;
-          break;
-        }
-        sum += weights[i];
-        for (unsigned j = i + 1; j <= v; j++) {
-          if (subset[j] &&
-              (has_directed_edge(g, i, j) || has_directed_edge(g, j, i))) {
-            is_indep = false;
-            break;
-          }
-        }
+    bool subset[g->size] = {};
+    while (valid && next_subset(v + 1, subset))
+      if (isIndependentSet(g, subset)) {
+        unsigned sum = 0;
+        for (unsigned i = 0; i <= v; i++)
+          if (subset[i])
+            sum += weights[i];
+        if (sum > b) valid = false;
       }
-      if (is_indep && sum > b) {
-        valid = false;
-        break;
-      }
-
-      // Advance subset[0..v] like a base-2 counter without bit manipulation
-      unsigned pos = 0;
-      while (pos <= v && subset[pos]) {
-        subset[pos] = false;
-        pos++;
-      }
-      if (pos > v) break;
-      subset[pos] = true;
-    }
-
-    if (valid &&
-        can_assign_clique_weights_rec(g, v + 1, remaining - w, b, weights, indep)) {
+    if (valid && can_assign_clique_weights_rec(g, v + 1, remaining - w, b, weights))
       return true;
-    }
   }
   return false;
 }
 
 double calculate_fractional_clique_number(const Graph *g) {
   if (!is_valid(g)) return -1.0;
-  unsigned n = g->size;
-  if (n == 0) return 0.0;
+  if (g->size == 0) return 0.0;
+  if (has_self_loops(g)) return INFINITY;
 
-  // If a vertex has a self-loop, it belongs to no independent set,
-  // so its weight can be arbitrarily large.
-  for (unsigned v = 0; v < n; v++) {
-    if (has_directed_edge(g, v, v)) return INFINITY;
-  }
-
-  unsigned max_b = 1;
-  for (unsigned i = 0; i < (n + 1) / 2; i++) max_b *= (n + 1);
-
-  double best = 1.0;
-  for (unsigned b = 1; b <= max_b; b++) {
-    unsigned *weights = calloc(n, sizeof(unsigned));
-    if (!weights) return -1.0;
-
+  unsigned max_b = calculate_hadamard_denominator_bound(g->size);
+  double best = calculate_clique_number(g);
+  unsigned weights[g->size];
+  for (unsigned b = 2; b <= max_b; b++) {
     unsigned lower = (unsigned)floor(best * b + 1e-12) + 1;
-    for (unsigned k = lower; k <= n * b; k++) {
-      if (can_assign_clique_weights_rec(g, 0, k, b, weights, nullptr)) {
-        best = (double)k / (double)b;
-      } else {
+    for (unsigned k = lower; k <= g->size * b; k++) {
+      if (can_assign_clique_weights_rec(g, 0, k, b, weights))
+        best = (double)k / b;
+      else
         break;
-      }
     }
-    free(weights);
   }
   return best;
 }

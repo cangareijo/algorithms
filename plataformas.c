@@ -1290,10 +1290,10 @@ static void atualizar_movimento_horizontal(
 
     float avançar = 0.0f;
     float lateral = 0.0f;
-    if (estado_teclado[SDL_SCANCODE_W] || estado_teclado[SDL_SCANCODE_UP])    avançar += 1.0f;
-    if (estado_teclado[SDL_SCANCODE_S] || estado_teclado[SDL_SCANCODE_DOWN])  avançar -= 1.0f;
+    if (estado_teclado[SDL_SCANCODE_W] || estado_teclado[SDL_SCANCODE_UP   ]) avançar += 1.0f;
+    if (estado_teclado[SDL_SCANCODE_S] || estado_teclado[SDL_SCANCODE_DOWN ]) avançar -= 1.0f;
     if (estado_teclado[SDL_SCANCODE_D] || estado_teclado[SDL_SCANCODE_RIGHT]) lateral += 1.0f;
-    if (estado_teclado[SDL_SCANCODE_A] || estado_teclado[SDL_SCANCODE_LEFT])  lateral -= 1.0f;
+    if (estado_teclado[SDL_SCANCODE_A] || estado_teclado[SDL_SCANCODE_LEFT ]) lateral -= 1.0f;
 
     Vetor3 frente  = { matemática_seno(guinada_câmara), 0.0f, matemática_cosseno(guinada_câmara) };
     Vetor3 direita = { matemática_cosseno(guinada_câmara), 0.0f, -matemática_seno(guinada_câmara) };
