@@ -29,11 +29,12 @@ constexpr size_t MÁX_PLATAFORMAS   = 16; // Aumentado para comportar as novas p
 constexpr size_t MÁX_COLECIONÁVEIS = 16;
 
 typedef enum {
-    PLATAFORMA_NORMAL = 0, // Padrão (azul-escuro ou verde-água)
-    PLATAFORMA_ELÁSTICA,   // Trampolim: impulsiona o jogador para cima ao aterrar
-    PLATAFORMA_FRÁGIL,     // Treme ao ser pisada, cai após 0.8s e regenera-se após 3.0s
-    PLATAFORMA_GELO,       // Superfície escorregadia com atrito horizontal reduzido
-    PLATAFORMA_CÍCLICA     // Alterna entre visível e invisível num ciclo contínuo
+    PLATAFORMA_NORMAL = 0,  // Padrão (azul-escuro ou verde-água)
+    PLATAFORMA_ELÁSTICA,    // Trampolim: impulsiona o jogador para cima ao aterrar
+    PLATAFORMA_FRÁGIL,      // Treme ao ser pisada, cai após 0.8s e regenera-se após 3.0s
+    PLATAFORMA_GELO,        // Superfície escorregadia com atrito horizontal reduzido
+    PLATAFORMA_CÍCLICA,     // Alterna entre visível e invisível num ciclo contínuo
+    PLATAFORMA_INTERRUPTOR, // Só fica sólida enquanto o interruptor correspondente estiver ativo
 } TipoPlataforma;
 
 constexpr size_t MÁX_VENTOINHAS = 6;
@@ -66,30 +67,28 @@ typedef struct {
     Vetor3 velocidade;
     uint32_t cor;
 
-    // Propriedades do jogador
     bool no_chão;
     bool a_saltar;
     bool na_parede;
     Vetor3 normal_parede;
     float tempo_salto_parede;
     bool salto_premido_antes;
-    bool no_gelo;              // Indica se o jogador está sobre gelo
+    bool no_gelo;
 
-    // Propriedades das plataformas especiais
     TipoPlataforma tipo;
-    bool pisada;               // Ativada quando o jogador aterra numa plataforma frágil
-    bool destruída;            // Desativa colisão e renderização temporariamente
-    float temporizador_estado; // Controla a queda e a regeneração da plataforma frágil
-    float duração_visível;     // Tempo em segundos que a plataforma cíclica fica ativa
-    float duração_oculta;      // Tempo em segundos que a plataforma cíclica fica desaparecida
-    float desfasamento_ciclo;  // Atraso inicial do ciclo para intercalar várias plataformas
+    bool pisada;
+    bool destruída;
+    float temporizador_estado;
+    float duração_visível;
+    float duração_oculta;
+    float desfasamento_ciclo;
+    int canal_interruptor;     // > 0: controlada por um interruptor com este canal
 
     float temporizador_coyote;
     float temporizador_buffer_salto;
 
-    // Na estrutura Entidade:
-    Vetor3 velocidade_angular; // Velocidade de rotação em rad/s (x, y, z)
-    Vetor3 normal_chão;        // Normal da superfície onde o jogador está apoiado
+    Vetor3 velocidade_angular;
+    Vetor3 normal_chão;
 } Entidade;
 
 constexpr size_t MÁX_INIMIGOS = 8;
@@ -105,6 +104,16 @@ typedef struct {
     int direção;
     bool derrotado;
 } Inimigo;
+
+constexpr size_t MÁX_INTERRUPTORES = 4;
+
+typedef struct {
+    Vetor3 posição;
+    Vetor3 tamanho_base;
+    int canal_alvo;
+    float duração_ativa;
+    float tempo_restante;
+} Interruptor;
 
 typedef struct {
     Vetor3 posição;
@@ -168,6 +177,7 @@ typedef enum {
     SOM_OBJETIVO,
     SOM_COLECIONÁVEL,
     SOM_DERROTAR_INIMIGO,
+    SOM_INTERRUPTOR,
 } TipoSom;
 
 typedef enum {
@@ -216,6 +226,8 @@ typedef struct {
     size_t total_inimigos;
     Ventoinha ventoinhas[MÁX_VENTOINHAS];
     size_t total_ventoinhas;
+    Interruptor interruptores[MÁX_INTERRUPTORES];
+    size_t total_interruptores;
     int pontuação;
     int total_coletados;
     Partícula partículas[MÁX_PARTÍCULAS];
@@ -338,6 +350,9 @@ void atualizar_plataformas(Entidade* plataformas, size_t total_plataformas, floa
 static void emitir_partículas(EstadoJogo* jogo, Vetor3 origem, Vetor3 direção_base, size_t quantidade, uint32_t cor);
 static void atualizar_partículas(Partícula* partículas, size_t total, float delta_tempo);
 static void renderizar_partículas(Tela* tela, const Partícula* partículas, size_t total, Matriz4 vista_projeção, Vetor3 direção_luz);
+static void inicializar_interruptores(EstadoJogo* jogo);
+static void atualizar_interruptores(EstadoJogo* jogo, SistemaÁudio* áudio, float delta_tempo);
+static void renderizar_interruptores(Tela* tela, const EstadoJogo* jogo, Matriz4 vista_projeção, Vetor3 direção_luz);
 void inicializar_nível(EstadoJogo* jogo, int largura_tela, int altura_tela);
 void renderizar_jogo(Tela* tela, const EstadoJogo* jogo);
 bool inicializar_áudio(SistemaÁudio* áudio);
@@ -1776,6 +1791,11 @@ void tocar_som(SistemaÁudio* áudio, TipoSom tipo) {
             novo.freq_inicial = 480.0f; novo.freq_final = 160.0f;
             novo.volume = 0.15f; novo.duração = 0.18f;
             break;
+        case SOM_INTERRUPTOR:
+            novo.onda = ONDA_TRIANGULAR;
+            novo.freq_inicial = 440.0f; novo.freq_final = 880.0f;
+            novo.volume = 0.35f; novo.duração = 0.22f;
+            break;
     }
 
     for (size_t i = 0; i < MÁX_CANAIS_ÁUDIO; i++) {
@@ -2313,6 +2333,94 @@ static void renderizar_ventoinhas(
     }
 }
 
+static void inicializar_interruptores(EstadoJogo* jogo) {
+    Interruptor lista[] = {
+        {
+            .posição       = { -2.2f, 0.15f, -1.0f },
+            .tamanho_base  = { 0.85f, 0.15f, 0.85f },
+            .canal_alvo    = 1,
+            .duração_ativa = 6.5f
+        }
+    };
+
+    jogo->total_interruptores = sizeof(lista) / sizeof(lista[0]);
+    for (size_t i = 0; i < jogo->total_interruptores; i++) {
+        jogo->interruptores[i] = lista[i];
+    }
+}
+
+static void atualizar_interruptores(EstadoJogo* jogo, SistemaÁudio* áudio, float delta_tempo) {
+    bool canais_ativos[MÁX_INTERRUPTORES + 1] = { false };
+    float tempo_mín_canal[MÁX_INTERRUPTORES + 1] = { 0.0f };
+
+    for (size_t i = 0; i < jogo->total_interruptores; i++) {
+        Interruptor* sw = &jogo->interruptores[i];
+        if (sw->tempo_restante > 0.0f) {
+            sw->tempo_restante = máximo(0.0f, sw->tempo_restante - delta_tempo);
+        }
+
+        Entidade zona_botão = {
+            .posição = { sw->posição.x, sw->posição.y + 0.25f, sw->posição.z },
+            .tamanho = { sw->tamanho_base.x, 0.35f, sw->tamanho_base.z }
+        };
+
+        if (verificar_colisão_aabb(jogo->jogador, zona_botão)) {
+            if (sw->tempo_restante <= 0.0f) {
+                tocar_som(áudio, SOM_INTERRUPTOR);
+                emitir_partículas(jogo, sw->posição, (Vetor3){ 0.0f, 2.0f, 0.0f }, 8, 0x00F5D4FF);
+            }
+            sw->tempo_restante = sw->duração_ativa;
+        }
+
+        if (sw->tempo_restante > 0.0f && sw->canal_alvo > 0 && sw->canal_alvo <= (int)MÁX_INTERRUPTORES) {
+            canais_ativos[sw->canal_alvo] = true;
+            if (sw->tempo_restante > tempo_mín_canal[sw->canal_alvo]) {
+                tempo_mín_canal[sw->canal_alvo] = sw->tempo_restante;
+            }
+        }
+    }
+
+    for (size_t i = 0; i < jogo->total_plataformas; i++) {
+        Entidade* plat = &jogo->plataformas[i];
+        if (plat->tipo != PLATAFORMA_INTERRUPTOR || plat->canal_interruptor <= 0) continue;
+
+        bool ativa = canais_ativos[plat->canal_interruptor];
+        plat->destruída = !ativa;
+        if (ativa) {
+            float restante = tempo_mín_canal[plat->canal_interruptor];
+            bool a_piscar = (restante < 1.5f) && (matemática_seno(jogo->tempo_decorrido * 32.0f) > 0.0f);
+            plat->cor = a_piscar ? 0xFFFFFFFF : 0x00F5D4FF;
+        }
+    }
+}
+
+static void renderizar_interruptores(
+    Tela* tela,
+    const EstadoJogo* jogo,
+    Matriz4 vista_projeção,
+    Vetor3 direção_luz
+) {
+    for (size_t i = 0; i < jogo->total_interruptores; i++) {
+        const Interruptor* sw = &jogo->interruptores[i];
+        bool ativo = sw->tempo_restante > 0.0f;
+
+        Entidade base = {
+            .posição = sw->posição,
+            .tamanho = sw->tamanho_base,
+            .cor     = 0x2B2D42FF
+        };
+        desenhar_caixa(tela, base, vista_projeção, direção_luz, TEXTURA_NENHUMA, 0.0f);
+
+        float altura_botão = ativo ? 0.04f : 0.14f;
+        Entidade botão = {
+            .posição = { sw->posição.x, sw->posição.y + sw->tamanho_base.y + altura_botão, sw->posição.z },
+            .tamanho = { sw->tamanho_base.x * 0.65f, altura_botão, sw->tamanho_base.z * 0.65f },
+            .cor     = ativo ? 0x00F5D4FF : 0xEF476FFF
+        };
+        desenhar_caixa(tela, botão, vista_projeção, direção_luz, TEXTURA_NENHUMA, 0.0f);
+    }
+}
+
 void inicializar_nível(EstadoJogo* jogo, int largura_tela, int altura_tela) {
     constexpr Vetor3 POSIÇÃO_INICIAL = { 0.0f, 2.0f, 0.0f };
 
@@ -2404,6 +2512,15 @@ void inicializar_nível(EstadoJogo* jogo, int largura_tela, int altura_tela) {
             .duração_oculta     = 2.0f,
             .desfasamento_ciclo = 2.3f
         },
+        {
+            .tipo              = PLATAFORMA_INTERRUPTOR,
+            .canal_interruptor = 1,
+            .destruída         = true,
+            .posição           = { -5.0f, 0.2f, -5.0f },
+            .posição_base      = { -5.0f, 0.2f, -5.0f },
+            .tamanho           = { 1.5f, 0.4f, 2.2f },
+            .cor               = 0x00F5D4FF
+        }
     };
 
     jogo->total_plataformas = sizeof(lista) / sizeof(lista[0]);
@@ -2414,6 +2531,7 @@ void inicializar_nível(EstadoJogo* jogo, int largura_tela, int altura_tela) {
     inicializar_colecionáveis(jogo);
     inicializar_inimigos(jogo);
     inicializar_ventoinhas(jogo);
+    inicializar_interruptores(jogo);
 
     jogo->câmara = (Câmara){
         .posição        = { 0.0f, 5.0f, -8.0f },
@@ -2448,6 +2566,7 @@ void atualizar_jogo(
     bool estava_na_parede    = jogo->jogador.na_parede;
     float velocidade_y_antes = jogo->jogador.velocidade.y;
 
+    atualizar_interruptores(jogo, áudio, delta_tempo);
     atualizar_plataformas(jogo->plataformas, jogo->total_plataformas, jogo->tempo_decorrido, delta_tempo);
     atualizar_física(&jogo->jogador, estado_teclado, jogo->câmara.guinada, áudio, delta_tempo);
     atualizar_ventoinhas(jogo, delta_tempo);
@@ -2495,6 +2614,7 @@ void atualizar_jogo(
             inicializar_inimigos(jogo);
         }
 
+        inicializar_interruptores(jogo);
         jogo->jogador.posição    = POSIÇÃO_INICIAL;
         jogo->jogador.velocidade = (Vetor3){ 0.0f, 0.0f, 0.0f };
     }
@@ -2535,6 +2655,7 @@ void renderizar_jogo(Tela* tela, const EstadoJogo* jogo) {
     renderizar_colecionáveis(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
     renderizar_inimigos(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
     renderizar_ventoinhas(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
+    renderizar_interruptores(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
     desenhar_caixa(tela, jogo->jogador, vista_projeção, DIREÇÃO_LUZ, TEXTURA_NENHUMA, 0.0f);
 
     renderizar_partículas(tela, jogo->partículas, MÁX_PARTÍCULAS, vista_projeção, DIREÇÃO_LUZ);
