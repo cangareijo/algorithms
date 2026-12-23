@@ -117,6 +117,8 @@ bool isKRegular(const Graph *g, unsigned k);
 bool is_k_connected(const Graph *g, unsigned k);
 bool is_proper_coloring(const Graph *g, const unsigned *coloring);
 bool is_proper_edge_coloring(const Graph *g, const unsigned *coloring);
+bool is_star_coloring(const Graph *g, const unsigned *coloring);
+bool is_acyclic_coloring(const Graph *g, const unsigned *coloring);
 bool hasConstantWeights(const Graph *g, double x);
 bool isDense(const Graph *g, double threshold);
 bool isIsolated(const Graph *g, unsigned v);
@@ -305,6 +307,7 @@ void delete_first_weighted_directed_edge(Graph *g, unsigned u, unsigned v, doubl
 void delete_first_weighted_undirected_edge(Graph *g, unsigned u, unsigned v, double weight);
 void delete_matching_weighted_directed_edges(Graph *g, unsigned u, unsigned v, double weight);
 void delete_matching_weighted_undirected_edges(Graph *g, unsigned u, unsigned v, double weight);
+void fill_laplacian_matrix(const Graph *g, unsigned n, double L[n][n]);
 
 unsigned getSize(const Graph *g);
 unsigned count_directed_edges(const Graph *g);
@@ -334,6 +337,9 @@ unsigned calculateUnweightedDiameter(const Graph *g);
 unsigned countSpanningTrees(const Graph *g);
 unsigned calculate_chromatic_number(const Graph *g);
 unsigned calculate_chromatic_index(const Graph *g);
+unsigned calculate_star_chromatic_number(const Graph *g);
+unsigned calculate_acyclic_chromatic_number(const Graph *g);
+unsigned calculate_list_chromatic_number(const Graph *g);
 unsigned calculate_clique_number(const Graph *g);
 unsigned calculateTreewidth(const Graph *g);
 unsigned calculateDirectedEdgeConnectivity(const Graph *g);
@@ -455,7 +461,7 @@ double calculate_graph_energy(const Graph *g);
 double calculateAssortativityCoefficient(const Graph *g);
 double calculate_algebraic_connectivity(const Graph *g);
 double calculate_global_efficiency(const Graph *g);
-double calculateEffectiveGraphResistance(const Graph *g);
+double calculate_effective_graph_resistance(const Graph *g);
 double calculateRandicIndex(const Graph *g);
 double calculateZagrebIndex(const Graph *g);
 double calculateSecondZagrebIndex(const Graph *g);
@@ -471,6 +477,7 @@ double calculate_balaban_j_index(const Graph *g);
 double calculate_von_neumann_entropy(const Graph *g);
 double calculate_tsp_tour_weight(const Graph *g);
 double calculate_fractional_chromatic_number(const Graph *g);
+double calculate_fractional_chromatic_index(const Graph *g);
 double calculate_fractional_clique_number(const Graph *g);
 double calculateWeightedEccentricity(const Graph *g, unsigned v);
 double getNormalizedInDegree(const Graph *g, unsigned v);
@@ -535,7 +542,6 @@ double **create_seidel_adjacency_matrix(const Graph *g);
 double **calculate_cosine_similarity_matrix(const Graph *g);
 double **calculate_lewis_weights(const Graph *g);
 double **create_weighted_adjacency_matrix(const Graph *g);
-double **create_laplacian_matrix(const Graph *g);
 double **calculate_tutte_polynomial(const Graph *g);
 
 double complex *calculate_adjacency_spectrum(const Graph *g);
@@ -2021,6 +2027,55 @@ bool is_proper_edge_coloring(const Graph *g, const unsigned *coloring) {
         }
       i++;
     }
+  return true;
+}
+
+bool is_star_coloring(const Graph *g, const unsigned *coloring) {
+  if (!is_valid(g) || (g->size > 0 && !coloring)) return false;
+  if (!is_proper_coloring(g, coloring)) return false;
+
+  for (unsigned a = 0; a < g->size; a++)
+    for (Edge *e1 = g->edges[a]; e1; e1 = e1->next) {
+      unsigned b = e1->destination;
+      if (b == a) continue;
+      for (Edge *e2 = g->edges[b]; e2; e2 = e2->next) {
+        unsigned c = e2->destination;
+        if (c == a || c == b || coloring[c] != coloring[a]) continue;
+        for (Edge *e3 = g->edges[c]; e3; e3 = e3->next) {
+          unsigned d = e3->destination;
+          if (d != a && d != b && d != c && coloring[d] == coloring[b])
+            return false;
+        }
+      }
+    }
+
+  return true;
+}
+
+static bool has_bicolored_cycle_dfs(const Graph *g, const unsigned *coloring, unsigned u, unsigned parent, unsigned c1, unsigned c2, bool *visited) {
+  visited[u] = true;
+  for (Edge *e = g->edges[u]; e; e = e->next) {
+    unsigned v = e->destination;
+    if (v == parent || (coloring[v] != c1 && coloring[v] != c2)) continue;
+    if (visited[v]) return true;
+    if (has_bicolored_cycle_dfs(g, coloring, v, u, c1, c2, visited)) return true;
+  }
+  return false;
+}
+
+bool is_acyclic_coloring(const Graph *g, const unsigned *coloring) {
+  if (!is_valid(g) || (g->size > 0 && !coloring)) return false;
+  if (!is_proper_coloring(g, coloring)) return false;
+
+  bool visited[g->size];
+  for (unsigned u = 0; u < g->size; u++)
+    for (unsigned v = u + 1; v < g->size; v++) {
+      if (coloring[u] == coloring[v]) continue;
+      for (unsigned i = 0; i < g->size; i++) visited[i] = false;
+      if (has_bicolored_cycle_dfs(g, coloring, u, UINT_MAX, coloring[u], coloring[v], visited))
+        return false;
+    }
+
   return true;
 }
 
@@ -4790,6 +4845,21 @@ void delete_matching_weighted_undirected_edges(Graph *g, unsigned u, unsigned v,
   delete_matching_weighted_directed_edges(g, v, u, weight);
 }
 
+void fill_laplacian_matrix(const Graph *g, unsigned n, double L[n][n]) {
+  if (!is_valid(g) || !L) return;
+
+  for (unsigned u = 0; u < n; u++)
+    for (unsigned v = 0; v < n; v++)
+      L[u][v] = 0.0;
+
+  for (unsigned u = 0; u < n && u < g->size; u++)
+    for (Edge *e = g->edges[u]; e; e = e->next)
+      if (e->destination < n) {
+        L[u][u] += e->weight;
+        L[u][e->destination] -= e->weight;
+      }
+}
+
 
 
 unsigned getSize(const Graph *g) {
@@ -5178,6 +5248,93 @@ unsigned calculate_chromatic_index(const Graph *g) {
       maximum = coloring[i];
   free(coloring);
   return maximum + 1;
+}
+
+static bool can_star_color_rec(const Graph *g, unsigned *coloring, unsigned v, unsigned max_colors) {
+  if (v >= g->size) return is_star_coloring(g, coloring);
+  for (unsigned c = 0; c < max_colors; c++) {
+    coloring[v] = c;
+    if (can_star_color_rec(g, coloring, v + 1, max_colors)) return true;
+  }
+  return false;
+}
+
+unsigned calculate_star_chromatic_number(const Graph *g) {
+  if (!is_valid(g) || g->size == 0) return 0;
+  if (has_self_loops(g)) return UINT_MAX;
+
+  unsigned coloring[g->size];
+  for (unsigned k = 1; k <= g->size; k++)
+    if (can_star_color_rec(g, coloring, 0, k))
+      return k;
+
+  return g->size;
+}
+
+static bool can_acyclic_color_rec(const Graph *g, unsigned *coloring, unsigned v, unsigned max_colors) {
+  if (v >= g->size) return is_acyclic_coloring(g, coloring);
+  for (unsigned c = 0; c < max_colors; c++) {
+    coloring[v] = c;
+    if (can_acyclic_color_rec(g, coloring, v + 1, max_colors)) return true;
+  }
+  return false;
+}
+
+unsigned calculate_acyclic_chromatic_number(const Graph *g) {
+  if (!is_valid(g) || g->size == 0) return 0;
+  if (has_self_loops(g)) return UINT_MAX;
+
+  unsigned coloring[g->size];
+  for (unsigned k = 1; k <= g->size; k++)
+    if (can_acyclic_color_rec(g, coloring, 0, k))
+      return k;
+
+  return g->size;
+}
+
+static bool can_list_color_rec(const Graph *g, unsigned k, unsigned lists[g->size][k], unsigned coloring[g->size], unsigned v) {
+  if (v == g->size) return true;
+  for (unsigned i = 0; i < k; i++) {
+    unsigned c = lists[v][i];
+    bool conflict = false;
+    for (unsigned u = 0; u < g->size && !conflict; u++)
+      if ((has_directed_edge(g, u, v) || has_directed_edge(g, v, u)) && u < v && coloring[u] == c)
+        conflict = true;
+    if (!conflict) {
+      coloring[v] = c;
+      if (can_list_color_rec(g, k, lists, coloring, v + 1)) return true;
+    }
+  }
+  return false;
+}
+
+static bool is_k_choosable_rec(const Graph *g, unsigned k, unsigned pool_size, unsigned lists[g->size][k], unsigned v, unsigned slot) {
+  if (v == g->size) {
+    unsigned coloring[g->size];
+    return can_list_color_rec(g, k, lists, coloring, 0);
+  }
+  unsigned start = slot == 0 ? 0 : lists[v][slot - 1] + 1;
+  for (unsigned c = start; c + (k - slot) <= pool_size; c++) {
+    lists[v][slot] = c;
+    unsigned next_v = slot + 1 == k ? v + 1 : v;
+    unsigned next_slot = slot + 1 == k ? 0 : slot + 1;
+    if (!is_k_choosable_rec(g, k, pool_size, lists, next_v, next_slot))
+      return false;
+  }
+  return true;
+}
+
+unsigned calculate_list_chromatic_number(const Graph *g) {
+  if (!is_valid(g) || g->size == 0) return 0;
+  if (has_self_loops(g)) return UINT_MAX;
+
+  for (unsigned k = calculate_chromatic_number(g); k < g->size; k++) {
+    unsigned lists[g->size][k];
+    if (is_k_choosable_rec(g, k, g->size * k, lists, 0, 0))
+      return k;
+  }
+
+  return g->size;
 }
 
 unsigned calculate_clique_number(const Graph *g) {
@@ -7633,13 +7790,8 @@ double calculateAssortativityCoefficient(const Graph *g) {
 
 double calculate_algebraic_connectivity(const Graph *g) {
   if (!g || g->size < 2 || !g->edges) return 0;
-  double L[g->size][g->size] = {}, evals[g->size];
-  for (unsigned u = 0; u < g->size; u++)
-    for (Edge *e = g->edges[u]; e; e = e->next)
-      if (e->destination < g->size) {
-        L[u][u] += e->weight;
-        L[u][e->destination] -= e->weight;
-      }
+  double L[g->size][g->size], evals[g->size];
+  fill_laplacian_matrix(g, g->size, L);
   jacobi_eigenvalues(g->size, L, evals);
   return evals[1];
 }
@@ -7657,34 +7809,24 @@ double calculate_global_efficiency(const Graph *g) {
   return sum / g->size / (g->size - 1);
 }
 
-double calculateEffectiveGraphResistance(const Graph *g) {
-  if (!g || g->size <= 1 || !g->edges) return 0;
+double calculate_effective_graph_resistance(const Graph *g) {
+  if (!is_valid(g) || !is_undirected(g)) return INFINITY;
   unsigned n = g->size;
-  double matrix[n][2 * n];
-  for (unsigned u = 0; u < n; u++) {
-    for (unsigned v = 0; v < n; v++) {
-      matrix[u][v] = 1.0 / n;
-      matrix[u][v + n] = u == v ? 1 : 0;
-    }
-    for (Edge *e = g->edges[u]; e; e = e->next)
-      if (e->destination < n) {
-        matrix[u][u] += e->weight;
-        matrix[u][e->destination] -= e->weight;
-      }
-  }
-  for (unsigned u = 0; u < n; u++) {
-    double pivot = matrix[u][u];
-    if (fabs(pivot) < 1e-9) return INFINITY;
-    for (unsigned v = u; v < 2 * n; v++) matrix[u][v] /= pivot;
-    for (unsigned w = 0; w < n; w++)
-      if (w != u) {
-        double factor = matrix[w][u];
-        for (unsigned v = u; v < 2 * n; v++) matrix[w][v] -= factor * matrix[u][v];
-      }
-  }
-  double trace = 0;
-  for (unsigned u = 0; u < n; u++) trace += matrix[u][u + n];
-  return n * (trace - 1);
+  if (n <= 1) return 0.0;
+
+  double L[n][n], inv[n][n];
+  fill_laplacian_matrix(g, n, L);
+  for (unsigned u = 0; u < n; u++)
+    for (unsigned v = 0; v < n; v++)
+      L[u][v] += 1.0 / n;
+
+  if (!invert_matrix(n, L, inv)) return INFINITY;
+
+  double trace = 0.0;
+  for (unsigned i = 0; i < n; i++)
+    trace += inv[i][i] - 1.0 / n;
+
+  return n * trace;
 }
 
 double calculateRandicIndex(const Graph *g) {
@@ -8018,6 +8160,19 @@ double calculate_fractional_chromatic_number(const Graph *g) {
       }
   }
   return best;
+}
+
+double calculate_fractional_chromatic_index(const Graph *g) {
+  if (!is_valid(g) || !is_undirected(g)) return -1.0;
+  if (g->size == 0) return 0.0;
+  if (has_self_loops(g)) return INFINITY;
+
+  Graph *line = createUndirectedLine(g);
+  if (!line) return -1.0;
+
+  double result = calculate_fractional_chromatic_number(line);
+  destroy_graph(line);
+  return result;
 }
 
 static bool can_assign_clique_weights_rec(
@@ -9398,13 +9553,13 @@ double calculatePathWeight(const Graph *g, const unsigned *path, unsigned length
       for (Edge *e = g->edges[u]; e; e = e->next)
         if (u < e->destination && e->destination < n && e->weight > 0)
           add_weighted_undirected_edge(current, u, e->destination, e->weight * e->weight / w[u][e->destination]);
-    double r_tot = calculateEffectiveGraphResistance(current);
+    double r_tot = calculate_effective_graph_resistance(current);
     for (unsigned u = 0; u < n; u++)
       for (Edge *e = g->edges[u]; e; e = e->next)
         if (u < e->destination && e->destination < n && e->weight > 0) {
           Graph *merged = copy_graph(current);
           contract_vertices(merged, u, e->destination);
-          double r_eff = fmax(0, (r_tot - calculateEffectiveGraphResistance(merged)) / n);
+          double r_eff = fmax(0, (r_tot - calculate_effective_graph_resistance(merged)) / n);
           destroy_graph(merged);
           w[u][e->destination] = w[e->destination][u] = e->weight * sqrt(r_eff);
         }
@@ -9421,22 +9576,6 @@ double calculatePathWeight(const Graph *g, const unsigned *path, unsigned length
     for (Edge *e = g->edges[v]; e; e = e->next)
       if (e->destination < g->size)
         matrix[v][e->destination] += e->weight;
-  return matrix;
-}
-
-[[nodiscard]] double **create_laplacian_matrix(const Graph *g) {
-  if (!g || !g->edges) return nullptr;
-  double **matrix = allocate_zero_matrix(g->size, g->size);
-  if (!matrix) return nullptr;
-
-  for (unsigned v = 0; v < g->size; v++) {
-    for (Edge *e = g->edges[v]; e; e = e->next) {
-      if (e->destination < g->size) {
-        matrix[v][v] += e->weight;
-        matrix[v][e->destination] -= e->weight;
-      }
-    }
-  }
   return matrix;
 }
 
