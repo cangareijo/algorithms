@@ -321,6 +321,7 @@ bool malha_importar_obj(Malha *malha, const char *caminho);
 bool malha_exportar_obj(const Malha *malha, const char *caminho_ficheiro);
 bool malha_aplicar_espelho(Malha *malha, Configuração_Espelho espelho);
 bool malha_preencher_buracos(Malha *malha, bool apenas_selecionados);
+bool malha_duplicar_seleção(Malha *malha, Modo_Edição modo, Vetor3 deslocamento);
 
 void histórico_registar(Histórico_Ações *histórico, const Malha *malha);
 bool histórico_desfazer(Histórico_Ações *histórico, Malha *malha);
@@ -4611,6 +4612,224 @@ bool malha_preencher_buracos(Malha *malha, bool apenas_selecionados) {
     return preencheu_algum;
 }
 
+static bool malha_duplicar_triângulos_selecionados(
+    Malha *malha,
+    Modo_Edição modo,
+    Vetor3 deslocamento,
+    size_t contagem_v_inicial,
+    size_t contagem_t_inicial,
+    uint32_t *mapa_vértices
+) {
+    bool duplicou = false;
+
+    for (size_t i = 0; i < contagem_t_inicial; ++i) {
+        Triângulo orig = malha->triângulos[i];
+        bool selecionar_tri = (modo == MODO_FACE) && orig.selecionado;
+
+        if (!selecionar_tri && modo != MODO_FACE) {
+            bool v0_sel = malha->vértices[orig.índices[0]].selecionado;
+            bool v1_sel = malha->vértices[orig.índices[1]].selecionado;
+            bool v2_sel = malha->vértices[orig.índices[2]].selecionado;
+            selecionar_tri = v0_sel && v1_sel && v2_sel;
+        }
+
+        if (!selecionar_tri) {
+            continue;
+        }
+
+        uint32_t novos_índices[3];
+        for (int k = 0; k < 3; ++k) {
+            uint32_t idx_antigo = orig.índices[k];
+            if (idx_antigo < contagem_v_inicial && mapa_vértices[idx_antigo] == UINT32_MAX) {
+                Vértice novo_v = malha->vértices[idx_antigo];
+                novo_v.posição = vetor3_somar(novo_v.posição, deslocamento);
+                novo_v.selecionado = true;
+
+                uint32_t idx_novo = 0;
+                if (!malha_adicionar_vértice(malha, novo_v, &idx_novo)) {
+                    return false;
+                }
+                mapa_vértices[idx_antigo] = idx_novo;
+            }
+            novos_índices[k] = mapa_vértices[idx_antigo];
+        }
+
+        Triângulo novo_tri = {
+            .índices = { novos_índices[0], novos_índices[1], novos_índices[2] },
+            .normal_face = orig.normal_face,
+            .cor = orig.cor,
+            .selecionado = (modo == MODO_FACE)
+        };
+
+        if (!malha_adicionar_triângulo(malha, novo_tri)) {
+            return false;
+        }
+        duplicou = true;
+    }
+
+    return duplicou;
+}
+
+bool malha_duplicar_seleção(Malha *malha, Modo_Edição modo, Vetor3 deslocamento) {
+    if (!malha || malha->contagem_vértices == 0) {
+        return false;
+    }
+
+    size_t contagem_v_inicial = malha->contagem_vértices;
+    size_t contagem_t_inicial = malha->contagem_triângulos;
+
+    if (modo == MODO_ARESTA) {
+        for (size_t i = 0; i < malha->contagem_arestas; ++i) {
+            if (malha->arestas[i].selecionada) {
+                malha->vértices[malha->arestas[i].v0].selecionado = true;
+                malha->vértices[malha->arestas[i].v1].selecionado = true;
+            }
+        }
+    }
+
+    uint32_t *mapa_vértices = malloc(contagem_v_inicial * sizeof(uint32_t));
+    if (!mapa_vértices) {
+        return false;
+    }
+    for (size_t i = 0; i < contagem_v_inicial; ++i) {
+        mapa_vértices[i] = UINT32_MAX;
+    }
+
+    bool duplicou = malha_duplicar_triângulos_selecionados(
+        malha, modo, deslocamento, contagem_v_inicial, contagem_t_inicial, mapa_vértices
+    );
+
+    if (!duplicou && (modo == MODO_VÉRTICE || modo == MODO_ARESTA)) {
+        for (size_t i = 0; i < contagem_v_inicial; ++i) {
+            if (malha->vértices[i].selecionado) {
+                Vértice novo_v = malha->vértices[i];
+                novo_v.posição = vetor3_somar(novo_v.posição, deslocamento);
+                novo_v.selecionado = true;
+                uint32_t idx_novo = 0;
+                if (malha_adicionar_vértice(malha, novo_v, &idx_novo)) {
+                    mapa_vértices[i] = idx_novo;
+                    duplicou = true;
+                }
+            }
+        }
+    }
+
+    if (!duplicou) {
+        free(mapa_vértices);
+        return false;
+    }
+
+    for (size_t i = 0; i < contagem_v_inicial; ++i) {
+        malha->vértices[i].selecionado = false;
+    }
+    for (size_t i = 0; i < contagem_t_inicial; ++i) {
+        malha->triângulos[i].selecionado = false;
+    }
+
+    malha_recalcular_normais(malha);
+    malha_reconstruir_arestas(malha);
+
+    if (modo == MODO_ARESTA) {
+        for (size_t i = 0; i < malha->contagem_arestas; ++i) {
+            uint32_t v0 = malha->arestas[i].v0;
+            uint32_t v1 = malha->arestas[i].v1;
+            if (v0 >= contagem_v_inicial && v1 >= contagem_v_inicial) {
+                malha->arestas[i].selecionada = true;
+            }
+        }
+    }
+
+    free(mapa_vértices);
+    return true;
+}
+
+static bool malha_copiar_profunda(Malha *destino, const Malha *origem) {
+    malha_inicializar(destino);
+
+    for (size_t i = 0; i < origem->contagem_vértices; ++i) {
+        if (!malha_adicionar_vértice(destino, origem->vértices[i], nullptr)) {
+            malha_libertar(destino);
+            return false;
+        }
+    }
+
+    for (size_t i = 0; i < origem->contagem_triângulos; ++i) {
+        if (!malha_adicionar_triângulo(destino, origem->triângulos[i])) {
+            malha_libertar(destino);
+            return false;
+        }
+    }
+
+    malha_recalcular_normais(destino);
+    malha_reconstruir_arestas(destino);
+    return true;
+}
+
+static bool modelador_duplicar_objetos_selecionados(Modelador *mod, Vetor3 deslocamento) {
+    size_t contagem_inicial = mod->contagem_objetos;
+    if (contagem_inicial == 0) {
+        return false;
+    }
+
+    bool *selecionados_orig = malloc(contagem_inicial * sizeof(bool));
+    if (!selecionados_orig) {
+        return false;
+    }
+
+    bool tem_seleção = false;
+    for (size_t i = 0; i < contagem_inicial; ++i) {
+        selecionados_orig[i] = mod->objetos[i].selecionado;
+        if (selecionados_orig[i]) {
+            tem_seleção = true;
+        }
+    }
+
+    if (!tem_seleção) {
+        free(selecionados_orig);
+        return false;
+    }
+
+    bool duplicou_algum = false;
+    for (size_t i = 0; i < contagem_inicial; ++i) {
+        if (!selecionados_orig[i]) {
+            continue;
+        }
+
+        Vetor3 pos_orig = mod->objetos[i].posição;
+        Vetor3 rot_orig = mod->objetos[i].rotação_rad;
+        Vetor3 esc_orig = mod->objetos[i].escala;
+        bool vis_orig = mod->objetos[i].visível;
+
+        Objeto_3D *clone = modelador_adicionar_objeto(mod, "Copia");
+        if (!clone) {
+            break;
+        }
+
+        if (!malha_copiar_profunda(&clone->malha, &mod->objetos[i].malha)) {
+            modelador_apagar_objetos_selecionados(mod);
+            break;
+        }
+
+        clone->posição = vetor3_somar(pos_orig, deslocamento);
+        clone->rotação_rad = rot_orig;
+        clone->escala = esc_orig;
+        clone->visível = vis_orig;
+        duplicou_algum = true;
+    }
+
+    if (duplicou_algum) {
+        for (size_t i = 0; i < contagem_inicial; ++i) {
+            mod->objetos[i].selecionado = false;
+        }
+        for (size_t i = contagem_inicial; i < mod->contagem_objetos; ++i) {
+            mod->objetos[i].selecionado = true;
+        }
+    }
+
+    free(selecionados_orig);
+    return duplicou_algum;
+}
+
 static void aplicação_mover_teclado_passo(Aplicação *app, SDL_Keycode tecla, bool shift) {
     Modelador *mod = &app->modelador;
     float passo = shift ? 0.05f : 0.25f;
@@ -4683,6 +4902,19 @@ static void aplicação_processar_teclado(Aplicação *app, SDL_KeyboardEvent te
 
     if (ctrl && tecla.key == SDLK_A && mod->modo == MODO_OBJETO && ativo) {
         if (objeto_aplicar_transformação(ativo)) {
+            histórico_registar(&app->histórico, &ativo->malha);
+        }
+        return;
+    }
+
+    if (ctrl && tecla.key == SDLK_D) {
+        if (mod->modo == MODO_OBJETO) {
+            if (modelador_duplicar_objetos_selecionados(mod, (Vetor3){ 0.5f, 0.0f, 0.0f }) &&
+                (ativo = modelador_objeto_ativo(mod))) {
+                histórico_libertar(&app->histórico);
+                histórico_registar(&app->histórico, &ativo->malha);
+            }
+        } else if (ativo && malha_duplicar_seleção(&ativo->malha, mod->modo, (Vetor3){ 0.25f, 0.0f, 0.0f })) {
             histórico_registar(&app->histórico, &ativo->malha);
         }
         return;
@@ -4936,6 +5168,7 @@ int main(int argc, char *argv[]) {
  *   - [X] : Ferramenta Escalar (Escala)
  *
  * GESTÃO DE OBJETOS NA CENA (Modo Objeto):
+ *   - [Ctrl + D] : Duplicar objetos selecionados na cena
  *   - [Ctrl + J] : Juntar todos os objetos selecionados no objeto ativo
  *   - [Ctrl + A] : Aplicar posição, rotação e escala à malha do objeto ativo
  *   - [Delete]   : Remover os objetos selecionados da cena
@@ -4952,17 +5185,18 @@ int main(int argc, char *argv[]) {
  *   - [F7] : Aplicar espelho definitivamente e fundir a costura central
  *
  * OPERAÇÕES DE MODELAÇÃO E FICHEIROS (Objeto Ativo):
- *   - [E]           : Extrudir faces selecionadas (no Modo Face)
- *   - [D]           : Subdividir faces selecionadas (ou toda a malha se nada estiver selecionado)
- *   - [Shift + D]   : Subdividir suavemente toda a malha (Loop Subdivision)
- *   - [M]           : Fundir vértices próximos (selecionados ou duplicados)
- *   - [I]           : Inserir face (Inset) nas faces selecionadas (no Modo Face)
- *   - [Delete]      : Apagar elementos selecionados (em Modo Face, Vértice ou Aresta)
- *   - [F]           : Preencher buracos (contorno selecionado ou todos)
- *   - [A]           : Limpar seleção atual (objetos ou elementos da malha)
- *   - [S]           : Exportar malha do objeto ativo para "modelo_exportado.obj"
- *   - [O]           : Importar "modelo_exportado.obj" como novo objeto na cena
- *   - [Setas / PgUp / PgDn] : Mover seleção em passos fixos nos eixos X, Z e Y
+ *   - [E]                   : Extrudir faces selecionadas (no Modo Face)
+ *   - [Ctrl + D]            : Duplicar elementos selecionados (faces, arestas ou vértices)
+ *   - [D]                   : Subdividir faces selecionadas (ou toda a malha se nada estiver selecionado)
+ *   - [Shift + D]           : Subdividir suavemente toda a malha (Loop Subdivision)
+ *   - [M]                   : Fundir vértices próximos (selecionados ou duplicados)
+ *   - [I]                   : Inserir face (Inset) nas faces selecionadas (no Modo Face)
+ *   - [Delete]              : Apagar elementos selecionados (em Modo Face, Vértice ou Aresta)
+ *   - [F]                   : Preencher buracos (contorno selecionado ou todos)
+ *   - [A]                   : Limpar seleção atual (objetos ou elementos da malha)
+ *   - [S]                   : Exportar malha do objeto ativo para "modelo_exportado.obj"
+ *   - [O]                   : Importar "modelo_exportado.obj" como novo objeto na cena
+ *   - [Setas / PgUp / PgDn] : Mover seleção em passos fixos (0.25; com Shift: passo fino 0.05)
  *
  * HISTÓRICO DE AÇÕES (Objeto Ativo):
  *   - [Ctrl + Z]           : Desfazer (Undo)
