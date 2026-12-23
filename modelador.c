@@ -322,6 +322,8 @@ bool malha_exportar_obj(const Malha *malha, const char *caminho_ficheiro);
 bool malha_aplicar_espelho(Malha *malha, Configuração_Espelho espelho);
 bool malha_preencher_buracos(Malha *malha, bool apenas_selecionados);
 bool malha_duplicar_seleção(Malha *malha, Modo_Edição modo, Vetor3 deslocamento);
+bool malha_colapsar_arestas_selecionadas(Malha *malha);
+bool malha_dissolver_seleção(Malha *malha, Modo_Edição modo);
 
 void histórico_registar(Histórico_Ações *histórico, const Malha *malha);
 bool histórico_desfazer(Histórico_Ações *histórico, Malha *malha);
@@ -4743,6 +4745,274 @@ bool malha_duplicar_seleção(Malha *malha, Modo_Edição modo, Vetor3 deslocame
     return true;
 }
 
+static uint32_t obter_representante_colapso(uint32_t *pai, uint32_t v) {
+    while (pai[v] != v) {
+        pai[v] = pai[pai[v]];
+        v = pai[v];
+    }
+    return v;
+}
+
+static bool aplicar_mapa_colapso_malha(Malha *malha, const uint32_t *mapa_vértices) {
+    size_t n_v = malha->contagem_vértices;
+    size_t nova_v = 0;
+
+    for (size_t i = 0; i < n_v; ++i) {
+        if (mapa_vértices[i] == nova_v) {
+            malha->vértices[nova_v++] = malha->vértices[i];
+        }
+    }
+    malha->contagem_vértices = nova_v;
+
+    size_t nova_t = 0;
+    for (size_t i = 0; i < malha->contagem_triângulos; ++i) {
+        Triângulo tri = malha->triângulos[i];
+        uint32_t i0 = mapa_vértices[tri.índices[0]];
+        uint32_t i1 = mapa_vértices[tri.índices[1]];
+        uint32_t i2 = mapa_vértices[tri.índices[2]];
+
+        if (i0 == i1 || i1 == i2 || i2 == i0) {
+            continue;
+        }
+        tri.índices[0] = i0;
+        tri.índices[1] = i1;
+        tri.índices[2] = i2;
+        malha->triângulos[nova_t++] = tri;
+    }
+    malha->contagem_triângulos = nova_t;
+
+    malha_recalcular_normais(malha);
+    malha_reconstruir_arestas(malha);
+    return true;
+}
+
+bool malha_colapsar_arestas_selecionadas(Malha *malha) {
+    if (!malha || malha->contagem_arestas == 0 || malha->contagem_vértices < 2) {
+        return false;
+    }
+
+    size_t n_v = malha->contagem_vértices;
+    uint32_t *pai = malloc(n_v * sizeof(uint32_t));
+    Vetor3 *soma_pos = calloc(n_v, sizeof(Vetor3));
+    uint32_t *contagem = calloc(n_v, sizeof(uint32_t));
+    uint32_t *mapa = malloc(n_v * sizeof(uint32_t));
+
+    if (!pai || !soma_pos || !contagem || !mapa) {
+        free(pai); free(soma_pos); free(contagem); free(mapa);
+        return false;
+    }
+
+    for (size_t i = 0; i < n_v; ++i) {
+        pai[i] = (uint32_t)i;
+    }
+
+    bool tem_seleção = false;
+    for (size_t i = 0; i < malha->contagem_arestas; ++i) {
+        if (!malha->arestas[i].selecionada) continue;
+        tem_seleção = true;
+        uint32_t r0 = obter_representante_colapso(pai, malha->arestas[i].v0);
+        uint32_t r1 = obter_representante_colapso(pai, malha->arestas[i].v1);
+        if (r0 != r1) {
+            if (r0 < r1) pai[r1] = r0;
+            else         pai[r0] = r1;
+        }
+    }
+
+    if (!tem_seleção) {
+        free(pai); free(soma_pos); free(contagem); free(mapa);
+        return false;
+    }
+
+    for (size_t i = 0; i < n_v; ++i) {
+        uint32_t raiz = obter_representante_colapso(pai, (uint32_t)i);
+        soma_pos[raiz] = vetor3_somar(soma_pos[raiz], malha->vértices[i].posição);
+        contagem[raiz]++;
+    }
+
+    uint32_t próximo_índice = 0;
+    for (size_t i = 0; i < n_v; ++i) {
+        if (pai[i] == i) {
+            malha->vértices[i].posição = vetor3_escalar(soma_pos[i], 1.0f / (float)contagem[i]);
+            malha->vértices[i].selecionado = (contagem[i] > 1);
+            mapa[i] = próximo_índice++;
+        }
+    }
+
+    for (size_t i = 0; i < n_v; ++i) {
+        mapa[i] = mapa[obter_representante_colapso(pai, (uint32_t)i)];
+    }
+
+    bool resultado = aplicar_mapa_colapso_malha(malha, mapa);
+    free(pai); free(soma_pos); free(contagem); free(mapa);
+    return resultado;
+}
+
+static void marcar_triângulos_dissolução(const Malha *malha, Modo_Edição modo, bool *a_remover) {
+    for (size_t i = 0; i < malha->contagem_triângulos; ++i) {
+        const uint32_t *idx = malha->triângulos[i].índices;
+        if (modo == MODO_VÉRTICE) {
+            if (malha->vértices[idx[0]].selecionado ||
+                malha->vértices[idx[1]].selecionado ||
+                malha->vértices[idx[2]].selecionado) {
+                a_remover[i] = true;
+            }
+        } else if (modo == MODO_ARESTA) {
+            for (size_t a = 0; a < malha->contagem_arestas; ++a) {
+                if (!malha->arestas[a].selecionada) continue;
+                uint32_t v0 = malha->arestas[a].v0;
+                uint32_t v1 = malha->arestas[a].v1;
+                bool tem_v0 = (idx[0] == v0 || idx[1] == v0 || idx[2] == v0);
+                bool tem_v1 = (idx[0] == v1 || idx[1] == v1 || idx[2] == v1);
+                if (tem_v0 && tem_v1) {
+                    a_remover[i] = true;
+                    break;
+                }
+            }
+        }
+    }
+}
+
+static bool triangular_contorno_dissolvido(Malha *malha, const uint32_t *ciclo, size_t n, Cor_RGBA cor) {
+    if (n < 3) return false;
+    for (size_t i = 1; i + 1 < n; ++i) {
+        Triângulo novo = {
+            .índices = { ciclo[0], ciclo[i], ciclo[i + 1] },
+            .cor = cor,
+            .selecionado = false
+        };
+        if (!malha_adicionar_triângulo(malha, novo)) return false;
+    }
+    return true;
+}
+
+static void fechar_ciclos_dissolução(Malha *malha, Aresta_Fronteira *arestas, size_t total, Cor_RGBA cor) {
+    uint32_t *ciclo = malloc((total + 1) * sizeof(uint32_t));
+    if (!ciclo) return;
+
+    for (size_t i = 0; i < total; ++i) {
+        if (arestas[i].usada) continue;
+        arestas[i].usada = true;
+        size_t tam = 0;
+        ciclo[tam++] = arestas[i].origem;
+        uint32_t atual = arestas[i].destino;
+
+        while (tam <= total && atual != ciclo[0]) {
+            ciclo[tam++] = atual;
+            size_t prox = SIZE_MAX;
+            for (size_t j = 0; j < total; ++j) {
+                if (!arestas[j].usada && arestas[j].origem == atual) {
+                    prox = j;
+                    break;
+                }
+            }
+            if (prox == SIZE_MAX) break;
+            arestas[prox].usada = true;
+            atual = arestas[prox].destino;
+        }
+
+        if (atual == ciclo[0] && tam >= 3) {
+            triangular_contorno_dissolvido(malha, ciclo, tam, cor);
+        }
+    }
+    free(ciclo);
+}
+
+static void compactar_vértices_órfãos(Malha *malha) {
+    if (malha->contagem_vértices == 0) return;
+
+    bool *em_uso = calloc(malha->contagem_vértices, sizeof(bool));
+    uint32_t *mapa = malloc(malha->contagem_vértices * sizeof(uint32_t));
+    if (!em_uso || !mapa) {
+        free(em_uso); free(mapa);
+        return;
+    }
+
+    for (size_t i = 0; i < malha->contagem_triângulos; ++i) {
+        em_uso[malha->triângulos[i].índices[0]] = true;
+        em_uso[malha->triângulos[i].índices[1]] = true;
+        em_uso[malha->triângulos[i].índices[2]] = true;
+    }
+
+    size_t nova_v = 0;
+    for (size_t i = 0; i < malha->contagem_vértices; ++i) {
+        if (em_uso[i]) {
+            mapa[i] = (uint32_t)nova_v;
+            malha->vértices[nova_v] = malha->vértices[i];
+            malha->vértices[nova_v].selecionado = false;
+            nova_v++;
+        }
+    }
+    malha->contagem_vértices = nova_v;
+
+    for (size_t i = 0; i < malha->contagem_triângulos; ++i) {
+        malha->triângulos[i].índices[0] = mapa[malha->triângulos[i].índices[0]];
+        malha->triângulos[i].índices[1] = mapa[malha->triângulos[i].índices[1]];
+        malha->triângulos[i].índices[2] = mapa[malha->triângulos[i].índices[2]];
+    }
+
+    free(em_uso);
+    free(mapa);
+}
+
+bool malha_dissolver_seleção(Malha *malha, Modo_Edição modo) {
+    if (!malha || malha->contagem_triângulos == 0 || (modo != MODO_ARESTA && modo != MODO_VÉRTICE)) {
+        return false;
+    }
+
+    size_t n_tri = malha->contagem_triângulos;
+    bool *a_remover = calloc(n_tri, sizeof(bool));
+    Aresta_Fronteira *contorno = malloc(n_tri * 3 * sizeof(Aresta_Fronteira));
+    if (!a_remover || !contorno) {
+        free(a_remover); free(contorno);
+        return false;
+    }
+
+    marcar_triângulos_dissolução(malha, modo, a_remover);
+
+    size_t total_contorno = 0;
+    Cor_RGBA cor_base = malha->triângulos[0].cor;
+    for (size_t i = 0; i < n_tri; ++i) {
+        if (!a_remover[i]) continue;
+        cor_base = malha->triângulos[i].cor;
+        const uint32_t *u = malha->triângulos[i].índices;
+        for (int k = 0; k < 3; ++k) {
+            uint32_t a = u[k], b = u[(k + 1) % 3];
+            bool interna = false;
+            for (size_t j = 0; j < n_tri; ++j) {
+                if (i == j || !a_remover[j]) continue;
+                const uint32_t *w = malha->triângulos[j].índices;
+                if ((w[0] == b && w[1] == a) || (w[1] == b && w[2] == a) || (w[2] == b && w[0] == a)) {
+                    interna = true;
+                    break;
+                }
+            }
+            if (!interna) {
+                contorno[total_contorno++] = (Aresta_Fronteira){ .origem = a, .destino = b, .usada = false };
+            }
+        }
+    }
+
+    if (total_contorno < 3) {
+        free(a_remover); free(contorno);
+        return false;
+    }
+
+    size_t nova_t = 0;
+    for (size_t i = 0; i < n_tri; ++i) {
+        if (!a_remover[i]) malha->triângulos[nova_t++] = malha->triângulos[i];
+    }
+    malha->contagem_triângulos = nova_t;
+
+    fechar_ciclos_dissolução(malha, contorno, total_contorno, cor_base);
+    compactar_vértices_órfãos(malha);
+
+    free(a_remover);
+    free(contorno);
+    malha_recalcular_normais(malha);
+    malha_reconstruir_arestas(malha);
+    return true;
+}
+
 static bool malha_copiar_profunda(Malha *destino, const Malha *origem) {
     malha_inicializar(destino);
 
@@ -4952,6 +5222,11 @@ static void aplicação_processar_teclado(Aplicação *app, SDL_KeyboardEvent te
         case SDLK_F:
             aplicação_preencher_buracos_teclado(app);
             break;
+        case SDLK_C:
+            if (ativo && mod->modo == MODO_ARESTA && malha_colapsar_arestas_selecionadas(&ativo->malha)) {
+                histórico_registar(&app->histórico, &ativo->malha);
+            }
+            break;
         case SDLK_LEFT: case SDLK_RIGHT: case SDLK_UP: case SDLK_DOWN: case SDLK_PAGEUP: case SDLK_PAGEDOWN:
             aplicação_mover_teclado_passo(app, tecla.key, shift);
             break;
@@ -4959,10 +5234,17 @@ static void aplicação_processar_teclado(Aplicação *app, SDL_KeyboardEvent te
             if (mod->modo == MODO_OBJETO) modelador_limpar_seleção_objetos(mod);
             else if (ativo) malha_limpar_seleção(&ativo->malha);
             break;
+        case SDLK_BACKSPACE:
+            if (ativo && malha_dissolver_seleção(&ativo->malha, mod->modo)) {
+                histórico_registar(&app->histórico, &ativo->malha);
+            }
+            break;
         case SDLK_DELETE:
             if (mod->modo == MODO_OBJETO) {
                 modelador_apagar_objetos_selecionados(mod);
-            } else if (ativo && malha_apagar_seleção(&ativo->malha, mod->modo)) {
+            } else if (ativo && ctrl && malha_dissolver_seleção(&ativo->malha, mod->modo)) {
+                histórico_registar(&app->histórico, &ativo->malha);
+            } else if (ativo && !ctrl && malha_apagar_seleção(&ativo->malha, mod->modo)) {
                 histórico_registar(&app->histórico, &ativo->malha);
             }
             break;
@@ -5185,18 +5467,20 @@ int main(int argc, char *argv[]) {
  *   - [F7] : Aplicar espelho definitivamente e fundir a costura central
  *
  * OPERAÇÕES DE MODELAÇÃO E FICHEIROS (Objeto Ativo):
- *   - [E]                   : Extrudir faces selecionadas (no Modo Face)
- *   - [Ctrl + D]            : Duplicar elementos selecionados (faces, arestas ou vértices)
- *   - [D]                   : Subdividir faces selecionadas (ou toda a malha se nada estiver selecionado)
- *   - [Shift + D]           : Subdividir suavemente toda a malha (Loop Subdivision)
- *   - [M]                   : Fundir vértices próximos (selecionados ou duplicados)
- *   - [I]                   : Inserir face (Inset) nas faces selecionadas (no Modo Face)
- *   - [Delete]              : Apagar elementos selecionados (em Modo Face, Vértice ou Aresta)
- *   - [F]                   : Preencher buracos (contorno selecionado ou todos)
- *   - [A]                   : Limpar seleção atual (objetos ou elementos da malha)
- *   - [S]                   : Exportar malha do objeto ativo para "modelo_exportado.obj"
- *   - [O]                   : Importar "modelo_exportado.obj" como novo objeto na cena
- *   - [Setas / PgUp / PgDn] : Mover seleção em passos fixos (0.25; com Shift: passo fino 0.05)
+ *   - [E]                       : Extrudir faces selecionadas (no Modo Face)
+ *   - [Ctrl + D]                : Duplicar elementos selecionados (faces, arestas ou vértices)
+ *   - [D]                       : Subdividir faces selecionadas (ou toda a malha se nada estiver selecionado)
+ *   - [Shift + D]               : Subdividir suavemente toda a malha (Loop Subdivision)
+ *   - [M]                       : Fundir vértices próximos (selecionados ou duplicados)
+ *   - [C]                       : Colapsar arestas selecionadas no ponto médio (no Modo Aresta)
+ *   - [I]                       : Inserir face (Inset) nas faces selecionadas (no Modo Face)
+ *   - [Delete]                  : Apagar elementos selecionados (em Modo Face, Vértice ou Aresta)
+ *   - [Ctrl + Delete / Backsp.] : Dissolver arestas ou vértices selecionados sem deixar buracos
+ *   - [F]                       : Preencher buracos (contorno selecionado ou todos)
+ *   - [A]                       : Limpar seleção atual (objetos ou elementos da malha)
+ *   - [S]                       : Exportar malha do objeto ativo para "modelo_exportado.obj"
+ *   - [O]                       : Importar "modelo_exportado.obj" como novo objeto na cena
+ *   - [Setas / PgUp / PgDn]     : Mover seleção em passos fixos (0.25; com Shift: passo fino 0.05)
  *
  * HISTÓRICO DE AÇÕES (Objeto Ativo):
  *   - [Ctrl + Z]           : Desfazer (Undo)
