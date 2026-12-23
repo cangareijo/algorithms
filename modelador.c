@@ -4611,15 +4611,64 @@ bool malha_preencher_buracos(Malha *malha, bool apenas_selecionados) {
     return preencheu_algum;
 }
 
+static void aplicação_mover_teclado_passo(Aplicação *app, SDL_Keycode tecla, bool shift) {
+    Modelador *mod = &app->modelador;
+    float passo = shift ? 0.05f : 0.25f;
+    Vetor3 deslocamento = { 0.0f, 0.0f, 0.0f };
+
+    switch (tecla) {
+        case SDLK_LEFT:     deslocamento.x = -passo; break;
+        case SDLK_RIGHT:    deslocamento.x =  passo; break;
+        case SDLK_UP:       deslocamento.z = -passo; break;
+        case SDLK_DOWN:     deslocamento.z =  passo; break;
+        case SDLK_PAGEUP:   deslocamento.y =  passo; break;
+        case SDLK_PAGEDOWN: deslocamento.y = -passo; break;
+        default: return;
+    }
+
+    if (mod->modo == MODO_OBJETO) {
+        for (size_t i = 0; i < mod->contagem_objetos; ++i) {
+            if (mod->objetos[i].selecionado) {
+                mod->objetos[i].posição = vetor3_somar(mod->objetos[i].posição, deslocamento);
+            }
+        }
+        return;
+    }
+
+    Objeto_3D *ativo = modelador_objeto_ativo(mod);
+    if (ativo) {
+        malha_mover_seleção(&ativo->malha, deslocamento, mod->espelho);
+        histórico_registar(&app->histórico, &ativo->malha);
+    }
+}
+
+static void aplicação_preencher_buracos_teclado(Aplicação *app) {
+    Modelador *mod = &app->modelador;
+    Objeto_3D *ativo = modelador_objeto_ativo(mod);
+    if (!ativo || mod->modo == MODO_OBJETO) {
+        return;
+    }
+
+    bool preencheu = malha_preencher_buracos(&ativo->malha, true);
+    if (!preencheu) {
+        preencheu = malha_preencher_buracos(&ativo->malha, false);
+    }
+
+    if (preencheu) {
+        histórico_registar(&app->histórico, &ativo->malha);
+    }
+}
+
 static void aplicação_processar_teclado(Aplicação *app, SDL_KeyboardEvent tecla) {
     Modelador *mod = &app->modelador;
     Objeto_3D *ativo = modelador_objeto_ativo(mod);
     bool ctrl = (tecla.mod & SDL_KMOD_CTRL) != 0;
     bool shift = (tecla.mod & SDL_KMOD_SHIFT) != 0;
 
-    if (ctrl && tecla.key == SDLK_Z && ativo) {
-        if (shift) histórico_refazer(&app->histórico, &ativo->malha);
-        else       histórico_desfazer(&app->histórico, &ativo->malha);
+    if (ctrl && (tecla.key == SDLK_Z || tecla.key == SDLK_Y) && ativo) {
+        bool refazer = (tecla.key == SDLK_Y) || shift;
+        if (refazer) histórico_refazer(&app->histórico, &ativo->malha);
+        else         histórico_desfazer(&app->histórico, &ativo->malha);
         malha_reconstruir_arestas(&ativo->malha);
         return;
     }
@@ -4667,6 +4716,12 @@ static void aplicação_processar_teclado(Aplicação *app, SDL_KeyboardEvent te
                 mod->espelho.ativo = false;
                 histórico_registar(&app->histórico, &ativo->malha);
             }
+            break;
+        case SDLK_F:
+            aplicação_preencher_buracos_teclado(app);
+            break;
+        case SDLK_LEFT: case SDLK_RIGHT: case SDLK_UP: case SDLK_DOWN: case SDLK_PAGEUP: case SDLK_PAGEDOWN:
+            aplicação_mover_teclado_passo(app, tecla.key, shift);
             break;
         case SDLK_A:
             if (mod->modo == MODO_OBJETO) modelador_limpar_seleção_objetos(mod);
