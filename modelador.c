@@ -238,12 +238,21 @@ typedef struct {
 } Modelador;
 
 typedef struct {
+    bool ativo;
+    Ferramenta ferramenta;
+    Eixo_Gizmo eixo;
+    char texto[32];
+    size_t comprimento;
+} Entrada_Numérica;
+
+typedef struct {
     SDL_Window *janela;
     SDL_Renderer *renderizador_sdl;
     SDL_Texture *textura_ecrã;
     Modelador modelador;
     Histórico_Ações histórico;
     Eixo_Gizmo eixo_gizmo_anterior;
+    Entrada_Numérica entrada_numérica;
 } Aplicação;
 
 constexpr double PI = 3.14159265358979323846;
@@ -4306,6 +4315,27 @@ static void janela_atualizar_título(const Aplicação *app) {
     size_t pos = 0;
     título[0] = '\0';
 
+    if (app->entrada_numérica.ativo) {
+        const Entrada_Numérica *en = &app->entrada_numérica;
+        const char *ação = "Mover";
+        if (en->ferramenta == FERRAMENTA_RODAR) ação = "Rodar (rad)";
+        else if (en->ferramenta == FERRAMENTA_ESCALAR) ação = "Escalar";
+        else if (en->ferramenta == FERRAMENTA_EXTRUDIR) ação = "Extrudir";
+
+        const char *nome_eixo = (en->ferramenta == FERRAMENTA_EXTRUDIR) ? "Normal"
+            : (en->eixo == EIXO_X ? "X" : (en->eixo == EIXO_Y ? "Y" : "Z"));
+
+        pos = texto_anexar(título, pos, sizeof(título), "[NUMÉRICO] ");
+        pos = texto_anexar(título, pos, sizeof(título), ação);
+        pos = texto_anexar(título, pos, sizeof(título), " | Eixo: ");
+        pos = texto_anexar(título, pos, sizeof(título), nome_eixo);
+        pos = texto_anexar(título, pos, sizeof(título), " | Valor: ");
+        pos = texto_anexar(título, pos, sizeof(título), en->comprimento > 0 ? en->texto : "_");
+        pos = texto_anexar(título, pos, sizeof(título), "  (Enter: Confirmar | Esc: Cancelar)");
+        SDL_SetWindowTitle(app->janela, título);
+        return;
+    }
+
     pos = texto_anexar(título, pos, sizeof(título), "Modelador 3D  |  Objetos: ");
     pos = texto_anexar_inteiro(título, pos, sizeof(título), mod->contagem_objetos);
     pos = texto_anexar(título, pos, sizeof(título), "  |  Ativo: ");
@@ -5148,7 +5178,137 @@ static void aplicação_preencher_buracos_teclado(Aplicação *app) {
     }
 }
 
+static void entrada_numérica_aplicar_objetos(Modelador *mod, Ferramenta ferramenta, Eixo_Gizmo eixo, float valor) {
+    Vetor3 dir = gizmo_direção_eixo(eixo);
+
+    for (size_t i = 0; i < mod->contagem_objetos; ++i) {
+        Objeto_3D *obj = &mod->objetos[i];
+        if (!obj->selecionado) continue;
+
+        if (ferramenta == FERRAMENTA_MOVER) {
+            obj->posição = vetor3_somar(obj->posição, vetor3_escalar(dir, valor));
+        } else if (ferramenta == FERRAMENTA_RODAR) {
+            if (eixo == EIXO_X) obj->rotação_rad.x += valor;
+            else if (eixo == EIXO_Y) obj->rotação_rad.y += valor;
+            else if (eixo == EIXO_Z) obj->rotação_rad.z += valor;
+        } else if (ferramenta == FERRAMENTA_ESCALAR) {
+            float fator = matemática_limitar(valor, 0.01f, 100.0f);
+            if (eixo == EIXO_X) obj->escala.x *= fator;
+            else if (eixo == EIXO_Y) obj->escala.y *= fator;
+            else if (eixo == EIXO_Z) obj->escala.z *= fator;
+        }
+    }
+}
+
+static void entrada_numérica_confirmar(Aplicação *app) {
+    Entrada_Numérica *en = &app->entrada_numérica;
+    Modelador *mod = &app->modelador;
+    Objeto_3D *ativo = modelador_objeto_ativo(mod);
+
+    const char *cursor = en->texto;
+    float valor = 0.0f;
+    bool válido = ler_float_manual(&cursor, &valor);
+
+    if (válido) {
+        if (en->ferramenta == FERRAMENTA_EXTRUDIR) {
+            if (ativo && mod->modo == MODO_FACE) {
+                malha_extrudir_faces_selecionadas(&ativo->malha, valor);
+                histórico_registar(&app->histórico, &ativo->malha);
+            }
+        } else if (mod->modo == MODO_OBJETO) {
+            entrada_numérica_aplicar_objetos(mod, en->ferramenta, en->eixo, valor);
+        } else if (ativo) {
+            Vetor3 pivô = { 0.0f, 0.0f, 0.0f };
+            malha_calcular_centro_seleção(&ativo->malha, &pivô);
+
+            if (en->ferramenta == FERRAMENTA_MOVER) {
+                Vetor3 dir = gizmo_direção_eixo(en->eixo);
+                malha_mover_seleção(&ativo->malha, vetor3_escalar(dir, valor), mod->espelho);
+            } else if (en->ferramenta == FERRAMENTA_RODAR) {
+                malha_rodar_seleção(&ativo->malha, pivô, en->eixo, valor);
+            } else if (en->ferramenta == FERRAMENTA_ESCALAR) {
+                float fator = matemática_limitar(valor, 0.01f, 100.0f);
+                malha_escalar_seleção(&ativo->malha, pivô, en->eixo, fator, mod->espelho);
+            }
+            histórico_registar(&app->histórico, &ativo->malha);
+        }
+    }
+
+    en->ativo = false;
+    en->comprimento = 0;
+    en->texto[0] = '\0';
+}
+
+static bool entrada_numérica_processar_tecla(Aplicação *app, SDL_KeyboardEvent tecla) {
+    Entrada_Numérica *en = &app->entrada_numérica;
+    if (!en->ativo) return false;
+
+    if (tecla.key == SDLK_ESCAPE) {
+        en->ativo = false;
+        en->comprimento = 0;
+        en->texto[0] = '\0';
+        return true;
+    }
+
+    if (tecla.key == SDLK_RETURN || tecla.key == SDLK_KP_ENTER) {
+        entrada_numérica_confirmar(app);
+        return true;
+    }
+
+    if (tecla.key == SDLK_BACKSPACE) {
+        if (en->comprimento > 0) {
+            en->texto[--en->comprimento] = '\0';
+        }
+        return true;
+    }
+
+    if (en->ferramenta != FERRAMENTA_EXTRUDIR && en->comprimento == 0) {
+        if (tecla.key == SDLK_X) { en->eixo = EIXO_X; return true; }
+        if (tecla.key == SDLK_Y) { en->eixo = EIXO_Y; return true; }
+        if (tecla.key == SDLK_Z) { en->eixo = EIXO_Z; return true; }
+    }
+
+    char c = '\0';
+    if (tecla.key >= SDLK_0 && tecla.key <= SDLK_9) {
+        c = (char)('0' + (tecla.key - SDLK_0));
+    } else if (tecla.key >= SDLK_KP_1 && tecla.key <= SDLK_KP_9) {
+        c = (char)('1' + (tecla.key - SDLK_KP_1));
+    } else if (tecla.key == SDLK_KP_0) {
+        c = '0';
+    } else if ((tecla.key == SDLK_MINUS || tecla.key == SDLK_KP_MINUS) && en->comprimento == 0) {
+        c = '-';
+    } else if (tecla.key == SDLK_PERIOD || tecla.key == SDLK_KP_PERIOD || tecla.key == SDLK_COMMA) {
+        bool tem_ponto = false;
+        for (size_t i = 0; i < en->comprimento; ++i) {
+            if (en->texto[i] == '.') { tem_ponto = true; break; }
+        }
+        if (!tem_ponto) c = '.';
+    }
+
+    if (c != '\0' && en->comprimento + 1 < sizeof(en->texto)) {
+        en->texto[en->comprimento++] = c;
+        en->texto[en->comprimento] = '\0';
+    }
+
+    return true;
+}
+
+static void entrada_numérica_iniciar(Aplicação *app, Ferramenta ferramenta, Eixo_Gizmo eixo_inicial) {
+    app->entrada_numérica = (Entrada_Numérica){
+        .ativo = true,
+        .ferramenta = ferramenta,
+        .eixo = eixo_inicial,
+        .comprimento = 0
+    };
+    app->entrada_numérica.texto[0] = '\0';
+    app->modelador.ferramenta = ferramenta;
+}
+
 static void aplicação_processar_teclado(Aplicação *app, SDL_KeyboardEvent tecla) {
+    if (entrada_numérica_processar_tecla(app, tecla)) {
+        return;
+    }
+
     Modelador *mod = &app->modelador;
     Objeto_3D *ativo = modelador_objeto_ativo(mod);
     bool ctrl = (tecla.mod & SDL_KMOD_CTRL) != 0;
@@ -5203,9 +5363,15 @@ static void aplicação_processar_teclado(Aplicação *app, SDL_KeyboardEvent te
         case SDLK_3: mod->modo = MODO_ARESTA; break;
         case SDLK_4: mod->modo = MODO_OBJETO; break;
         case SDLK_V: mod->modo_visualização = (Modo_Visualização)((mod->modo_visualização + 1) % VISTA_CONTAGEM); break;
-        case SDLK_G: mod->ferramenta = FERRAMENTA_MOVER; break;
-        case SDLK_T: mod->ferramenta = FERRAMENTA_RODAR; break;
-        case SDLK_X: mod->ferramenta = FERRAMENTA_ESCALAR; break;
+        case SDLK_G:
+            entrada_numérica_iniciar(app, FERRAMENTA_MOVER, EIXO_X);
+            break;
+        case SDLK_T:
+            entrada_numérica_iniciar(app, FERRAMENTA_RODAR, EIXO_Y);
+            break;
+        case SDLK_X:
+            entrada_numérica_iniciar(app, FERRAMENTA_ESCALAR, EIXO_X);
+            break;
         case SDLK_N: mod->sombreamento_suave = !mod->sombreamento_suave; break;
         case SDLK_F5: mod->espelho.ativo = !mod->espelho.ativo; break;
         case SDLK_F6:
@@ -5250,8 +5416,12 @@ static void aplicação_processar_teclado(Aplicação *app, SDL_KeyboardEvent te
             break;
         case SDLK_E:
             if (ativo && mod->modo == MODO_FACE) {
-                malha_extrudir_faces_selecionadas(&ativo->malha, 0.5f);
-                histórico_registar(&app->histórico, &ativo->malha);
+                if (shift) {
+                    entrada_numérica_iniciar(app, FERRAMENTA_EXTRUDIR, EIXO_NENHUM);
+                } else {
+                    malha_extrudir_faces_selecionadas(&ativo->malha, 0.5f);
+                    histórico_registar(&app->histórico, &ativo->malha);
+                }
             }
             break;
         case SDLK_I:
@@ -5444,10 +5614,17 @@ int main(int argc, char *argv[]) {
  *   - [V]   : Alternar Modo de Visualização (Sólido+Arame / Sólido / Arame / Raio-X / Normais)
  *   - [N]   : Alternar entre sombreamento suave e plano
  *
- * FERRAMENTAS DO GIZMO:
- *   - [G] : Ferramenta Mover (Translação)
- *   - [T] : Ferramenta Rodar (Rotação)
- *   - [X] : Ferramenta Escalar (Escala)
+ * FERRAMENTAS DO GIZMO E ENTRADA NUMÉRICA MODAL:
+ *   - [G] : Ferramenta Mover (Translação) e inicia modo numérico
+ *   - [T] : Ferramenta Rodar (Rotação em radianos) e inicia modo numérico
+ *   - [X] : Ferramenta Escalar (Escala) e inicia modo numérico
+ *   - [Shift + E] : Iniciar extrusão com distância numérica exata (no Modo Face)
+ *   - Durante o modo numérico:
+ *       * [X] / [Y] / [Z] : Escolher eixo antes de digitar dígitos
+ *       * [0-9], [-], [.] : Digitar valor numérico exato
+ *       * [Backspace]     : Apagar último carácter
+ *       * [Enter]         : Confirmar e aplicar transformação
+ *       * [ESC]           : Cancelar entrada numérica
  *
  * GESTÃO DE OBJETOS NA CENA (Modo Objeto):
  *   - [Ctrl + D] : Duplicar objetos selecionados na cena
@@ -5467,7 +5644,7 @@ int main(int argc, char *argv[]) {
  *   - [F7] : Aplicar espelho definitivamente e fundir a costura central
  *
  * OPERAÇÕES DE MODELAÇÃO E FICHEIROS (Objeto Ativo):
- *   - [E]                       : Extrudir faces selecionadas (no Modo Face)
+ *   - [E]                       : Extrudir faces selecionadas em 0.5 unidades (no Modo Face)
  *   - [Ctrl + D]                : Duplicar elementos selecionados (faces, arestas ou vértices)
  *   - [D]                       : Subdividir faces selecionadas (ou toda a malha se nada estiver selecionado)
  *   - [Shift + D]               : Subdividir suavemente toda a malha (Loop Subdivision)
