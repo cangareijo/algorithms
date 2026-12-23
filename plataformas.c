@@ -181,6 +181,7 @@ typedef enum {
     SOM_COLECIONÁVEL,
     SOM_DERROTAR_INIMIGO,
     SOM_INTERRUPTOR,
+    SOM_PONTO_CONTROLO,
 } TipoSom;
 
 typedef enum {
@@ -218,6 +219,14 @@ typedef struct {
     bool música_ativa;
 } SistemaÁudio;
 
+constexpr size_t MÁX_PONTOS_CONTROLO = 4;
+
+typedef struct {
+    Vetor3 posição;
+    Vetor3 posição_renascimento;
+    bool ativado;
+} PontoControlo;
+
 typedef struct {
     Vetor3 posição_inicial;
     Vetor3 posição_objetivo;
@@ -225,6 +234,9 @@ typedef struct {
 
     Entidade plataformas[MÁX_PLATAFORMAS];
     size_t total_plataformas;
+
+    PontoControlo pontos_controlo[MÁX_PONTOS_CONTROLO];
+    size_t total_pontos_controlo;
 
     Colecionável colecionáveis[MÁX_COLECIONÁVEIS];
     size_t total_colecionáveis;
@@ -258,6 +270,11 @@ typedef struct {
     size_t total_interruptores;
 
     int pontuação;
+    PontoControlo pontos_controlo[MÁX_PONTOS_CONTROLO];
+    size_t total_pontos_controlo;
+    bool colecionáveis_guardados[MÁX_COLECIONÁVEIS];
+    int pontuação_guardada;
+
     int total_coletados;
     Partícula partículas[MÁX_PARTÍCULAS];
     uint32_t semente_aleatória;
@@ -1800,6 +1817,11 @@ void tocar_som(SistemaÁudio* áudio, TipoSom tipo) {
             novo.freq_inicial = 440.0f; novo.freq_final = 880.0f;
             novo.volume = 0.35f; novo.duração = 0.22f;
             break;
+        case SOM_PONTO_CONTROLO:
+            novo.onda = ONDA_TRIANGULAR;
+            novo.freq_inicial = 493.88f; novo.freq_final = 987.77f;
+            novo.volume = 0.34f; novo.duração = 0.28f;
+            break;
     }
 
     for (size_t i = 0; i < MÁX_CANAIS_ÁUDIO; i++) {
@@ -2070,6 +2092,10 @@ static DefiniçãoNível obter_definição_nível_1(void) {
         .total_interruptores = 1,
         .interruptores = {
             { .posição = { -2.2f, 0.15f, -1.0f }, .tamanho_base = { 0.85f, 0.15f, 0.85f }, .canal_alvo = 1, .duração_ativa = 6.5f }
+        },
+        .total_pontos_controlo = 1,
+        .pontos_controlo = {
+            { .posição = { -6.5f, 4.62f, 28.0f }, .posição_renascimento = { -5.0f, 6.0f, 28.0f } }
         }
     };
 }
@@ -2078,7 +2104,7 @@ static DefiniçãoNível obter_definição_nível_2(void) {
     return (DefiniçãoNível){
         .posição_inicial  = { 0.0f, 2.0f, 0.0f },
         .posição_objetivo = { 0.0f, 11.5f, 44.0f },
-        .cor_céu          = 0xF4A261FF, // Pôr-do-sol quente
+        .cor_céu          = 0xF4A261FF,
         .total_plataformas = 10,
         .plataformas = {
             { .posição = { 0.0f, -0.5f, 0.0f }, .tamanho = { 2.8f, 0.5f, 2.8f }, .cor = 0x264653FF },
@@ -2109,6 +2135,10 @@ static DefiniçãoNível obter_definição_nível_2(void) {
         .total_interruptores = 1,
         .interruptores = {
             { .posição = { -4.5f, 3.05f, 21.5f }, .tamanho_base = { 0.85f, 0.15f, 0.85f }, .canal_alvo = 1, .duração_ativa = 7.0f }
+        },
+        .total_pontos_controlo = 1,
+        .pontos_controlo = {
+            { .posição = { -5.6f, 3.02f, 22.6f }, .posição_renascimento = { -4.5f, 4.5f, 21.5f } }
         }
     };
 }
@@ -2117,7 +2147,7 @@ static DefiniçãoNível obter_definição_nível_3(void) {
     return (DefiniçãoNível){
         .posição_inicial  = { 0.0f, 2.0f, 0.0f },
         .posição_objetivo = { 0.0f, 16.5f, 36.0f },
-        .cor_céu          = 0x2B2D42FF, // Noturno / Crepúsculo
+        .cor_céu          = 0x2B2D42FF,
         .total_plataformas = 9,
         .plataformas = {
             { .posição = { 0.0f, -0.5f, 0.0f }, .tamanho = { 2.8f, 0.5f, 2.8f }, .cor = 0x3D5A80FF },
@@ -2147,10 +2177,13 @@ static DefiniçãoNível obter_definição_nível_3(void) {
         .ventoinhas = {
             { .posição = { 0.0f, 5.25f, 25.0f }, .tamanho_base = { 1.3f, 0.25f, 1.3f }, .altura_corrente = 6.5f, .força_ascendente = 48.0f }
         },
-        .total_interruptores = 0
+        .total_interruptores = 0,
+        .total_pontos_controlo = 1,
+        .pontos_controlo = {
+            { .posição = { -1.8f, 5.12f, 23.4f }, .posição_renascimento = { -1.2f, 6.5f, 24.5f } }
+        }
     };
 }
-
 
 static void atualizar_colecionáveis(EstadoJogo* jogo, SistemaÁudio* áudio, float delta_tempo) {
     constexpr Vetor3 TAMANHO_ITEM = { 0.28f, 0.28f, 0.28f };
@@ -2295,10 +2328,14 @@ static void reiniciar_entidades_nível(EstadoJogo* jogo, bool restaurar_colecion
     if (restaurar_colecionáveis) {
         jogo->total_colecionáveis = def.total_colecionáveis;
         jogo->total_coletados = 0;
+        jogo->pontuação = jogo->pontuação_guardada;
         for (size_t i = 0; i < def.total_colecionáveis; i++) {
             jogo->colecionáveis[i] = def.colecionáveis[i];
             jogo->colecionáveis[i].posição = def.colecionáveis[i].posição_base;
-            jogo->colecionáveis[i].coletado = false;
+            jogo->colecionáveis[i].coletado = jogo->colecionáveis_guardados[i];
+            if (jogo->colecionáveis[i].coletado) {
+                jogo->total_coletados++;
+            }
         }
     }
 
@@ -2539,6 +2576,65 @@ static void renderizar_interruptores(
     }
 }
 
+static void atualizar_pontos_controlo(EstadoJogo* jogo, SistemaÁudio* áudio) {
+    constexpr Vetor3 TAMANHO_ZONA = { 0.85f, 1.3f, 0.85f };
+
+    for (size_t i = 0; i < jogo->total_pontos_controlo; i++) {
+        PontoControlo* pc = &jogo->pontos_controlo[i];
+        if (pc->ativado) continue;
+
+        Entidade hitbox = {
+            .posição = { pc->posição.x, pc->posição.y + 0.8f, pc->posição.z },
+            .tamanho = TAMANHO_ZONA
+        };
+
+        if (verificar_colisão_aabb(jogo->jogador, hitbox)) {
+            pc->ativado = true;
+            jogo->posição_inicial_jogador = pc->posição_renascimento;
+            jogo->pontuação_guardada = jogo->pontuação;
+            for (size_t c = 0; c < jogo->total_colecionáveis; c++) {
+                jogo->colecionáveis_guardados[c] = jogo->colecionáveis[c].coletado;
+            }
+            emitir_partículas(jogo, hitbox.posição, (Vetor3){ 0.0f, 2.5f, 0.0f }, 14, 0x06D6A0FF);
+            tocar_som(áudio, SOM_PONTO_CONTROLO);
+        }
+    }
+}
+
+static void renderizar_pontos_controlo(
+    Tela* tela,
+    const EstadoJogo* jogo,
+    Matriz4 vista_projeção,
+    Vetor3 direção_luz
+) {
+    for (size_t i = 0; i < jogo->total_pontos_controlo; i++) {
+        const PontoControlo* pc = &jogo->pontos_controlo[i];
+
+        Entidade base = {
+            .posição = pc->posição,
+            .tamanho = { 0.55f, 0.12f, 0.55f },
+            .cor     = 0x2B2D42FF
+        };
+        desenhar_caixa(tela, base, vista_projeção, direção_luz, TEXTURA_NENHUMA, 0.0f);
+
+        Entidade mastro = {
+            .posição = { pc->posição.x, pc->posição.y + 0.85f, pc->posição.z },
+            .tamanho = { 0.08f, 0.75f, 0.08f },
+            .cor     = 0x8D99AEFF
+        };
+        desenhar_caixa(tela, mastro, vista_projeção, direção_luz, TEXTURA_NENHUMA, 0.0f);
+
+        float ondulação = pc->ativado ? matemática_seno(jogo->tempo_decorrido * 5.0f) * 0.12f : 0.0f;
+        Entidade bandeira = {
+            .posição = { pc->posição.x + 0.32f, pc->posição.y + 1.32f, pc->posição.z },
+            .tamanho = { 0.28f, 0.20f, 0.05f },
+            .rotação = { 0.0f, ondulação, 0.0f },
+            .cor     = pc->ativado ? 0x06D6A0FF : 0xEF476FFF
+        };
+        desenhar_caixa(tela, bandeira, vista_projeção, direção_luz, TEXTURA_NENHUMA, 0.0f);
+    }
+}
+
 void inicializar_nível(EstadoJogo* jogo, int largura_tela, int altura_tela) {
     jogo->semente_aleatória = 0x9E3779B9u;
     jogo->pontuação = 0;
@@ -2571,6 +2667,17 @@ void carregar_nível(EstadoJogo* jogo, size_t índice_nível) {
 
     jogo->posição_inicial_jogador = def.posição_inicial;
     jogo->cor_céu = def.cor_céu;
+    jogo->pontuação_guardada = jogo->pontuação;
+
+    for (size_t i = 0; i < MÁX_COLECIONÁVEIS; i++) {
+        jogo->colecionáveis_guardados[i] = false;
+    }
+
+    jogo->total_pontos_controlo = def.total_pontos_controlo;
+    for (size_t i = 0; i < def.total_pontos_controlo; i++) {
+        jogo->pontos_controlo[i] = def.pontos_controlo[i];
+        jogo->pontos_controlo[i].ativado = false;
+    }
 
     jogo->jogador = (Entidade){
         .posição          = def.posição_inicial,
@@ -2659,6 +2766,7 @@ void atualizar_jogo(
         );
     }
 
+    atualizar_pontos_controlo(jogo, áudio);
     atualizar_colecionáveis(jogo, áudio, delta_tempo);
     atualizar_inimigos(jogo, áudio, delta_tempo);
     atualizar_partículas(jogo->partículas, MÁX_PARTÍCULAS, delta_tempo);
@@ -2712,6 +2820,7 @@ void renderizar_jogo(Tela* tela, const EstadoJogo* jogo) {
     desenhar_sombra_projetada(tela, jogo->objetivo, jogo->plataformas, jogo->total_plataformas, vista_projeção);
 
     desenhar_caixa(tela, jogo->objetivo, vista_projeção, DIREÇÃO_LUZ, TEXTURA_NENHUMA, 0.0f);
+    renderizar_pontos_controlo(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
     renderizar_colecionáveis(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
     renderizar_inimigos(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
     renderizar_ventoinhas(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
