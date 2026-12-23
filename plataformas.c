@@ -74,6 +74,8 @@ typedef struct {
     float tempo_salto_parede;
     bool salto_premido_antes;
     bool no_gelo;
+    int saltos_restantes;
+    bool a_planar;
 
     TipoPlataforma tipo;
     bool pisada;
@@ -169,6 +171,7 @@ constexpr size_t MÁX_CANAIS_ÁUDIO   = 8;
 
 typedef enum {
     SOM_SALTO = 0,
+    SOM_SALTO_DUPLO,
     SOM_SALTO_PAREDE,
     SOM_ATERRAGEM,
     SOM_TRAMPOLIM,
@@ -184,7 +187,7 @@ typedef enum {
     ONDA_SENO = 0,
     ONDA_QUADRADA,
     ONDA_TRIANGULAR,
-    ONDA_RUÍDO
+    ONDA_RUÍDO,
 } FormaOnda;
 
 typedef struct {
@@ -1454,11 +1457,14 @@ static void aplicar_gravidade_e_integrar(Entidade* jogador, float delta_tempo) {
     constexpr float GRAVIDADE              = 28.0f;
     constexpr float VELOCIDADE_QUEDA_MÁX   = -22.0f;
     constexpr float VELOCIDADE_DESLIZE_MÁX = -3.5f;
+    constexpr float VELOCIDADE_PLANAR_MÁX  = -2.4f;
 
     jogador->velocidade.y -= GRAVIDADE * delta_tempo;
 
     if (jogador->na_parede && jogador->velocidade.y < VELOCIDADE_DESLIZE_MÁX) {
         jogador->velocidade.y = VELOCIDADE_DESLIZE_MÁX;
+    } else if (jogador->a_planar && jogador->velocidade.y < VELOCIDADE_PLANAR_MÁX) {
+        jogador->velocidade.y = VELOCIDADE_PLANAR_MÁX;
     } else if (jogador->velocidade.y < VELOCIDADE_QUEDA_MÁX) {
         jogador->velocidade.y = VELOCIDADE_QUEDA_MÁX;
     }
@@ -1767,6 +1773,11 @@ void tocar_som(SistemaÁudio* áudio, TipoSom tipo) {
             novo.freq_inicial = 240.0f; novo.freq_final = 560.0f;
             novo.volume = 0.12f; novo.duração = 0.16f;
             break;
+        case SOM_SALTO_DUPLO:
+            novo.onda = ONDA_TRIANGULAR;
+            novo.freq_inicial = 380.0f; novo.freq_final = 840.0f;
+            novo.volume = 0.24f; novo.duração = 0.18f;
+            break;
         case SOM_SALTO_PAREDE:
             novo.onda = ONDA_TRIANGULAR;
             novo.freq_inicial = 340.0f; novo.freq_final = 760.0f;
@@ -1909,6 +1920,9 @@ static void aplicar_resposta_plataforma(
     }
 
     if (res.normal_mundo.y > 0.55f) {
+        jogador->saltos_restantes = 1;
+        jogador->a_planar         = false;
+
         if (plat->tipo == PLATAFORMA_ELÁSTICA) {
             jogador->velocidade = vetor3_escalar(res.normal_mundo, 18.5f);
             jogador->no_chão    = false;
@@ -1935,6 +1949,7 @@ static void aplicar_resposta_plataforma(
         jogador->posição = vetor3_somar(jogador->posição, arrasto_rotação);
     } else if (!jogador->no_chão && valor_absoluto(res.normal_mundo.y) < 0.35f) {
         jogador->na_parede     = true;
+        jogador->a_planar      = false;
         jogador->normal_parede = vetor3_normalizar((Vetor3){ res.normal_mundo.x, 0.0f, res.normal_mundo.z });
     }
 }
@@ -1967,9 +1982,10 @@ static void atualizar_salto(
     SistemaÁudio* áudio,
     float delta_tempo
 ) {
-    constexpr float FORÇA_SALTO      = 12.0f;
-    constexpr float IMPULSO_PAREDE_H = 8.5f;
-    constexpr float IMPULSO_PAREDE_V = 11.5f;
+    constexpr float FORÇA_SALTO       = 12.0f;
+    constexpr float FORÇA_SALTO_DUPLO = 10.5f;
+    constexpr float IMPULSO_PAREDE_H  = 8.5f;
+    constexpr float IMPULSO_PAREDE_V  = 11.5f;
 
     bool tecla_salto_premida =
         estado_teclado[SDL_SCANCODE_SPACE]  ||
@@ -1988,6 +2004,8 @@ static void atualizar_salto(
         jogador->velocidade.y              = FORÇA_SALTO;
         jogador->no_chão                   = false;
         jogador->a_saltar                  = true;
+        jogador->a_planar                  = false;
+        jogador->saltos_restantes          = 1;
         jogador->temporizador_coyote       = 0.0f;
         jogador->temporizador_buffer_salto = 0.0f;
         tocar_som(áudio, SOM_SALTO);
@@ -1997,13 +2015,23 @@ static void atualizar_salto(
         jogador->velocidade.z              = jogador->normal_parede.z * IMPULSO_PAREDE_H;
         jogador->na_parede                 = false;
         jogador->a_saltar                  = true;
+        jogador->a_planar                  = false;
         jogador->tempo_salto_parede        = 0.18f;
         jogador->temporizador_buffer_salto = 0.0f;
         tocar_som(áudio, SOM_SALTO_PAREDE);
+    } else if (acabou_de_premir_salto && !pode_saltar_chão && jogador->saltos_restantes > 0) {
+        jogador->velocidade.y              = FORÇA_SALTO_DUPLO;
+        jogador->a_saltar                  = true;
+        jogador->a_planar                  = false;
+        jogador->saltos_restantes--;
+        jogador->temporizador_buffer_salto = 0.0f;
+        tocar_som(áudio, SOM_SALTO_DUPLO);
     } else if (!tecla_salto_premida && jogador->a_saltar && jogador->velocidade.y > 0.0f) {
         jogador->velocidade.y *= 0.5f;
         jogador->a_saltar = false;
     }
+
+    jogador->a_planar = tecla_salto_premida && !jogador->no_chão && !jogador->na_parede && (jogador->velocidade.y < 0.0f);
 }
 
 void atualizar_física(
@@ -2342,6 +2370,8 @@ static void atualizar_inimigos(EstadoJogo* jogo, SistemaÁudio* áudio, float de
             inimigo->derrotado = true;
             jogo->jogador.velocidade.y = IMPULSO_PISAR;
             jogo->jogador.a_saltar = true;
+            jogo->jogador.a_planar = false;
+            jogo->jogador.saltos_restantes = 1;
             jogo->pontuação += PONTOS_INIMIGO;
             emitir_partículas(jogo, inimigo->posição, (Vetor3){ 0.0f, 2.5f, 0.0f }, 14, 0xD90429FF);
             tocar_som(áudio, SOM_DERROTAR_INIMIGO);
@@ -2351,6 +2381,8 @@ static void atualizar_inimigos(EstadoJogo* jogo, SistemaÁudio* áudio, float de
             reiniciar_entidades_nível(jogo, true);
             jogo->jogador.posição = jogo->posição_inicial_jogador;
             jogo->jogador.velocidade = (Vetor3){ 0.0f, 0.0f, 0.0f };
+            jogo->jogador.saltos_restantes = 1;
+            jogo->jogador.a_planar = false;
             return;
         }
     }
@@ -2545,9 +2577,10 @@ void carregar_nível(EstadoJogo* jogo, size_t índice_nível) {
     jogo->cor_céu = def.cor_céu;
 
     jogo->jogador = (Entidade){
-        .posição = def.posição_inicial,
-        .tamanho = { 0.5f, 0.5f, 0.5f },
-        .cor     = 0xE63946FF
+        .posição          = def.posição_inicial,
+        .tamanho          = { 0.5f, 0.5f, 0.5f },
+        .cor              = 0xE63946FF,
+        .saltos_restantes = 1,
     };
 
     jogo->objetivo = (Entidade){
@@ -2581,15 +2614,34 @@ void atualizar_jogo(
 ) {
     jogo->tempo_decorrido += delta_tempo;
 
-    bool estava_no_chão      = jogo->jogador.no_chão;
-    bool estava_na_parede    = jogo->jogador.na_parede;
-    float velocidade_y_antes = jogo->jogador.velocidade.y;
+    bool estava_no_chão        = jogo->jogador.no_chão;
+    bool estava_na_parede      = jogo->jogador.na_parede;
+    int saltos_antes           = jogo->jogador.saltos_restantes;
+    float velocidade_y_antes   = jogo->jogador.velocidade.y;
 
     atualizar_interruptores(jogo, áudio, delta_tempo);
     atualizar_plataformas(jogo->plataformas, jogo->total_plataformas, jogo->tempo_decorrido, delta_tempo);
     atualizar_física(&jogo->jogador, estado_teclado, jogo->câmara.guinada, áudio, delta_tempo);
     atualizar_ventoinhas(jogo, delta_tempo);
     resolver_colisões_jogador(&jogo->jogador, jogo->plataformas, jogo->total_plataformas, áudio, delta_tempo);
+
+    if (saltos_antes > 0 && jogo->jogador.saltos_restantes == 0 && !jogo->jogador.no_chão) {
+        Vetor3 pés = {
+            jogo->jogador.posição.x,
+            jogo->jogador.posição.y - jogo->jogador.tamanho.y,
+            jogo->jogador.posição.z
+        };
+        emitir_partículas(jogo, pés, (Vetor3){ 0.0f, -1.5f, 0.0f }, 8, 0x00F5D4FF);
+    }
+
+    if (jogo->jogador.a_planar) {
+        Vetor3 pés = {
+            jogo->jogador.posição.x,
+            jogo->jogador.posição.y - jogo->jogador.tamanho.y,
+            jogo->jogador.posição.z
+        };
+        emitir_partículas(jogo, pés, (Vetor3){ 0.0f, -0.5f, 0.0f }, 1, 0xF1FAEEFF);
+    }
 
     if (!estava_no_chão && jogo->jogador.no_chão && velocidade_y_antes < -3.5f) {
         Vetor3 pés = {
@@ -2627,8 +2679,10 @@ void atualizar_jogo(
     } else if (jogo->jogador.posição.y < -15.0f) {
         tocar_som(áudio, SOM_QUEDA);
         reiniciar_entidades_nível(jogo, true);
-        jogo->jogador.posição    = jogo->posição_inicial_jogador;
-        jogo->jogador.velocidade = (Vetor3){ 0.0f, 0.0f, 0.0f };
+        jogo->jogador.posição          = jogo->posição_inicial_jogador;
+        jogo->jogador.velocidade       = (Vetor3){ 0.0f, 0.0f, 0.0f };
+        jogo->jogador.saltos_restantes = 1;
+        jogo->jogador.a_planar         = false;
     }
 }
 
