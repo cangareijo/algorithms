@@ -129,6 +129,25 @@ typedef struct {
 } Partícula;
 
 constexpr size_t MÁX_PARTÍCULAS = 32;
+constexpr size_t MÁX_CANHÕES = 8;
+constexpr size_t MÁX_PROJÉTEIS = 32;
+
+typedef struct {
+    Vetor3 posição;
+    Vetor3 direção_disparo;
+    float intervalo_disparo;
+    float desfasamento_inicial;
+    float velocidade_projétil;
+    float duração_projétil;
+    float temporizador;
+} Canhão;
+
+typedef struct {
+    Vetor3 posição;
+    Vetor3 velocidade;
+    float tempo_restante;
+    bool ativo;
+} Projétil;
 
 typedef struct {
     Vetor3 posição;
@@ -182,6 +201,7 @@ typedef enum {
     SOM_DERROTAR_INIMIGO,
     SOM_INTERRUPTOR,
     SOM_PONTO_CONTROLO,
+    SOM_DISPARO_CANHÃO,
 } TipoSom;
 
 typedef enum {
@@ -249,6 +269,9 @@ typedef struct {
 
     Interruptor interruptores[MÁX_INTERRUPTORES];
     size_t total_interruptores;
+
+    Canhão canhões[MÁX_CANHÕES];
+    size_t total_canhões;
 } DefiniçãoNível;
 
 typedef struct {
@@ -268,6 +291,9 @@ typedef struct {
     size_t total_ventoinhas;
     Interruptor interruptores[MÁX_INTERRUPTORES];
     size_t total_interruptores;
+    Canhão canhões[MÁX_CANHÕES];
+    size_t total_canhões;
+    Projétil projéteis[MÁX_PROJÉTEIS];
 
     int pontuação;
     PontoControlo pontos_controlo[MÁX_PONTOS_CONTROLO];
@@ -305,6 +331,7 @@ float matemática_normalizar_ângulo(float radianos);
 float matemática_seno(float radianos);
 float matemática_cosseno(float radianos);
 float matemática_tangente(float radianos);
+float matemática_arco_tangente2(float y, float x);
 
 // Método de Newton-Raphson ou Fast Inverse Square Root para precisão controlada
 float raiz_quadrada(float valor);
@@ -456,6 +483,25 @@ float matemática_tangente(float radianos) {
         return cos_val >= 0.0f ? 1e6f : -1e6f;
     }
     return matemática_seno(radianos) / cos_val;
+}
+
+float matemática_arco_tangente2(float y, float x) {
+    if (x == 0.0f) {
+        if (y > 0.0f) return MEIO_PI;
+        if (y < 0.0f) return -MEIO_PI;
+        return 0.0f;
+    }
+
+    float abs_y = valor_absoluto(y);
+    float abs_x = valor_absoluto(x);
+    float a = mínimo(abs_x, abs_y) / máximo(abs_x, abs_y);
+    float s = a * a;
+
+    float r = ((-0.0464964749f * s + 0.15931422f) * s - 0.327622764f) * s * a + a;
+    if (abs_y > abs_x) r = MEIO_PI - r;
+    if (x < 0.0f) r = PI - r;
+    if (y < 0.0f) r = -r;
+    return r;
 }
 
 // Raiz quadrada por manipulação de bits IEEE 754 + Newton-Raphson (sem UB de strict aliasing)
@@ -1413,12 +1459,15 @@ static void atualizar_movimento_horizontal(
     float taxa_variação = 0.0f;
     if (jogador->no_chão) {
         if (jogador->no_gelo) {
-            taxa_variação = há_comando ? ACELERAÇÃO_GELO : ATRITO_GELO;
+            if (há_comando) taxa_variação = ACELERAÇÃO_GELO;
+            else            taxa_variação = ATRITO_GELO;
         } else {
-            taxa_variação = há_comando ? ACELERAÇÃO_CHÃO : ATRITO_CHÃO;
+            if (há_comando) taxa_variação = ACELERAÇÃO_CHÃO;
+            else            taxa_variação = ATRITO_CHÃO;
         }
     } else {
-        taxa_variação = há_comando ? ACELERAÇÃO_AR : ATRITO_AR;
+        if (há_comando) taxa_variação = ACELERAÇÃO_AR;
+        else            taxa_variação = ATRITO_AR;
     }
 
     float passo = taxa_variação * delta_tempo;
@@ -1822,6 +1871,11 @@ void tocar_som(SistemaÁudio* áudio, TipoSom tipo) {
             novo.freq_inicial = 493.88f; novo.freq_final = 987.77f;
             novo.volume = 0.34f; novo.duração = 0.28f;
             break;
+        case SOM_DISPARO_CANHÃO:
+            novo.onda = ONDA_RUÍDO;
+            novo.freq_inicial = 160.0f; novo.freq_final = 45.0f;
+            novo.volume = 0.20f; novo.duração = 0.22f;
+            break;
     }
 
     for (size_t i = 0; i < MÁX_CANAIS_ÁUDIO; i++) {
@@ -2096,7 +2150,18 @@ static DefiniçãoNível obter_definição_nível_1(void) {
         .total_pontos_controlo = 1,
         .pontos_controlo = {
             { .posição = { -6.5f, 4.62f, 28.0f }, .posição_renascimento = { -5.0f, 6.0f, 28.0f } }
-        }
+        },
+        .total_canhões = 1,
+        .canhões = {
+            {
+                .posição = { 8.0f, 5.05f, 33.5f },
+                .direção_disparo = { 0.0f, 0.0f, -1.0f },
+                .intervalo_disparo = 2.4f,
+                .desfasamento_inicial = 1.0f,
+                .velocidade_projétil = 7.5f,
+                .duração_projétil = 2.4f
+            }
+        },
     };
 }
 
@@ -2139,7 +2204,18 @@ static DefiniçãoNível obter_definição_nível_2(void) {
         .total_pontos_controlo = 1,
         .pontos_controlo = {
             { .posição = { -5.6f, 3.02f, 22.6f }, .posição_renascimento = { -4.5f, 4.5f, 21.5f } }
-        }
+        },
+        .total_canhões = 1,
+        .canhões = {
+            {
+                .posição = { 0.0f, 10.05f, 45.8f },
+                .direção_disparo = { 0.0f, 0.0f, -1.0f },
+                .intervalo_disparo = 2.0f,
+                .desfasamento_inicial = 0.5f,
+                .velocidade_projétil = 9.0f,
+                .duração_projétil = 2.2f
+            }
+        },
     };
 }
 
@@ -2181,6 +2257,25 @@ static DefiniçãoNível obter_definição_nível_3(void) {
         .total_pontos_controlo = 1,
         .pontos_controlo = {
             { .posição = { -1.8f, 5.12f, 23.4f }, .posição_renascimento = { -1.2f, 6.5f, 24.5f } }
+        },
+        .total_canhões = 2,
+        .canhões = {
+            {
+                .posição = { -2.0f, 5.55f, 26.8f },
+                .direção_disparo = { 1.0f, 0.0f, 0.0f },
+                .intervalo_disparo = 2.6f,
+                .desfasamento_inicial = 0.0f,
+                .velocidade_projétil = 6.0f,
+                .duração_projétil = 1.2f
+            },
+            {
+                .posição = { 2.0f, 5.55f, 23.2f },
+                .direção_disparo = { -1.0f, 0.0f, 0.0f },
+                .intervalo_disparo = 2.6f,
+                .desfasamento_inicial = 1.3f,
+                .velocidade_projétil = 6.0f,
+                .duração_projétil = 1.2f
+            }
         }
     };
 }
@@ -2350,6 +2445,16 @@ static void reiniciar_entidades_nível(EstadoJogo* jogo, bool restaurar_colecion
     for (size_t i = 0; i < def.total_interruptores; i++) {
         jogo->interruptores[i] = def.interruptores[i];
         jogo->interruptores[i].tempo_restante = 0.0f;
+    }
+
+    jogo->total_canhões = def.total_canhões;
+    for (size_t i = 0; i < def.total_canhões; i++) {
+        jogo->canhões[i] = def.canhões[i];
+        jogo->canhões[i].temporizador = def.canhões[i].desfasamento_inicial;
+    }
+
+    for (size_t i = 0; i < MÁX_PROJÉTEIS; i++) {
+        jogo->projéteis[i].ativo = false;
     }
 }
 
@@ -2635,6 +2740,112 @@ static void renderizar_pontos_controlo(
     }
 }
 
+static void disparar_projétil(EstadoJogo* jogo, const Canhão* canhão) {
+    Vetor3 dir = vetor3_normalizar(canhão->direção_disparo);
+    Vetor3 boca = vetor3_somar(canhão->posição, vetor3_escalar(dir, 0.7f));
+
+    for (size_t i = 0; i < MÁX_PROJÉTEIS; i++) {
+        if (!jogo->projéteis[i].ativo) {
+            jogo->projéteis[i] = (Projétil){
+                .posição        = boca,
+                .velocidade     = vetor3_escalar(dir, canhão->velocidade_projétil),
+                .tempo_restante = canhão->duração_projétil,
+                .ativo          = true
+            };
+            emitir_partículas(jogo, boca, vetor3_escalar(dir, 2.0f), 6, 0xFF9F1CFF);
+            return;
+        }
+    }
+}
+
+static void atualizar_canhões_e_projéteis(EstadoJogo* jogo, SistemaÁudio* áudio, float delta_tempo) {
+    for (size_t i = 0; i < jogo->total_canhões; i++) {
+        Canhão* c = &jogo->canhões[i];
+        c->temporizador -= delta_tempo;
+        if (c->temporizador <= 0.0f) {
+            c->temporizador += c->intervalo_disparo;
+            disparar_projétil(jogo, c);
+            tocar_som(áudio, SOM_DISPARO_CANHÃO);
+        }
+    }
+
+    constexpr Vetor3 TAMANHO_PROJÉTIL = { 0.28f, 0.28f, 0.28f };
+    for (size_t i = 0; i < MÁX_PROJÉTEIS; i++) {
+        Projétil* p = &jogo->projéteis[i];
+        if (!p->ativo) continue;
+
+        p->posição = vetor3_somar(p->posição, vetor3_escalar(p->velocidade, delta_tempo));
+        p->tempo_restante -= delta_tempo;
+        if (p->tempo_restante <= 0.0f) {
+            p->ativo = false;
+            continue;
+        }
+
+        Entidade hitbox = { .posição = p->posição, .tamanho = TAMANHO_PROJÉTIL };
+
+        for (size_t j = 0; j < jogo->total_plataformas; j++) {
+            if (!jogo->plataformas[j].destruída && testar_colisão_obb_jogador(hitbox, jogo->plataformas[j]).colidiu) {
+                p->ativo = false;
+                emitir_partículas(jogo, p->posição, (Vetor3){ 0.0f, 1.0f, 0.0f }, 5, 0xFF595EFF);
+                break;
+            }
+        }
+
+        if (p->ativo && verificar_colisão_aabb(jogo->jogador, hitbox)) {
+            tocar_som(áudio, SOM_QUEDA);
+            emitir_partículas(jogo, jogo->jogador.posição, (Vetor3){ 0.0f, 2.5f, 0.0f }, 14, 0xE63946FF);
+            reiniciar_entidades_nível(jogo, true);
+            jogo->jogador.posição          = jogo->posição_inicial_jogador;
+            jogo->jogador.velocidade       = (Vetor3){ 0.0f, 0.0f, 0.0f };
+            jogo->jogador.saltos_restantes = 1;
+            jogo->jogador.a_planar         = false;
+            return;
+        }
+    }
+}
+
+static void renderizar_canhões_e_projéteis(
+    Tela* tela,
+    const EstadoJogo* jogo,
+    Matriz4 vista_projeção,
+    Vetor3 direção_luz
+) {
+    for (size_t i = 0; i < jogo->total_canhões; i++) {
+        const Canhão* c = &jogo->canhões[i];
+        Vetor3 dir = vetor3_normalizar(c->direção_disparo);
+        float guinada = matemática_arco_tangente2(dir.x, dir.z);
+
+        Entidade torre = {
+            .posição = c->posição,
+            .tamanho = { 0.55f, 0.55f, 0.55f },
+            .cor     = 0x2B2D42FF
+        };
+        desenhar_caixa(tela, torre, vista_projeção, direção_luz, TEXTURA_NENHUMA, 0.0f);
+
+        Entidade cano = {
+            .posição = vetor3_somar(c->posição, vetor3_escalar(dir, 0.45f)),
+            .tamanho = { 0.24f, 0.24f, 0.45f },
+            .rotação = { 0.0f, guinada, 0.0f },
+            .cor     = 0x5C677DFF
+        };
+        desenhar_caixa(tela, cano, vista_projeção, direção_luz, TEXTURA_NENHUMA, 0.0f);
+    }
+
+    float rot = matemática_normalizar_ângulo(jogo->tempo_decorrido * 6.0f);
+    for (size_t i = 0; i < MÁX_PROJÉTEIS; i++) {
+        const Projétil* p = &jogo->projéteis[i];
+        if (!p->ativo) continue;
+
+        Entidade proj = {
+            .posição = p->posição,
+            .tamanho = { 0.28f, 0.28f, 0.28f },
+            .rotação = { rot, rot, 0.0f },
+            .cor     = 0xFF595EFF
+        };
+        desenhar_caixa(tela, proj, vista_projeção, direção_luz, TEXTURA_NENHUMA, 0.0f);
+    }
+}
+
 void inicializar_nível(EstadoJogo* jogo, int largura_tela, int altura_tela) {
     jogo->semente_aleatória = 0x9E3779B9u;
     jogo->pontuação = 0;
@@ -2769,6 +2980,7 @@ void atualizar_jogo(
     atualizar_pontos_controlo(jogo, áudio);
     atualizar_colecionáveis(jogo, áudio, delta_tempo);
     atualizar_inimigos(jogo, áudio, delta_tempo);
+    atualizar_canhões_e_projéteis(jogo, áudio, delta_tempo);
     atualizar_partículas(jogo->partículas, MÁX_PARTÍCULAS, delta_tempo);
     atualizar_câmara(&jogo->câmara, jogo->jogador, delta_tempo);
 
@@ -2823,6 +3035,7 @@ void renderizar_jogo(Tela* tela, const EstadoJogo* jogo) {
     renderizar_pontos_controlo(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
     renderizar_colecionáveis(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
     renderizar_inimigos(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
+    renderizar_canhões_e_projéteis(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
     renderizar_ventoinhas(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
     renderizar_interruptores(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
     desenhar_caixa(tela, jogo->jogador, vista_projeção, DIREÇÃO_LUZ, TEXTURA_NENHUMA, 0.0f);
