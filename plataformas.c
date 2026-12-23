@@ -721,23 +721,49 @@ void tela_limpar(Tela* tela, uint32_t cor_fundo) {
     }
 }
 
+static inline uint32_t compor_alfa_rgba(uint32_t cor_origem, uint32_t cor_destino) {
+    uint32_t alfa = cor_origem & 0xFFu;
+    if (alfa == 255u) return cor_origem;
+    if (alfa == 0u)   return cor_destino;
+
+    uint32_t inv_alfa = 255u - alfa;
+
+    uint32_t r1 = (cor_origem  >> 24) & 0xFFu;
+    uint32_t g1 = (cor_origem  >> 16) & 0xFFu;
+    uint32_t b1 = (cor_origem  >>  8) & 0xFFu;
+
+    uint32_t r2 = (cor_destino >> 24) & 0xFFu;
+    uint32_t g2 = (cor_destino >> 16) & 0xFFu;
+    uint32_t b2 = (cor_destino >>  8) & 0xFFu;
+
+    uint32_t r = (r1 * alfa + r2 * inv_alfa + 127u) / 255u;
+    uint32_t g = (g1 * alfa + g2 * inv_alfa + 127u) / 255u;
+    uint32_t b = (b1 * alfa + b2 * inv_alfa + 127u) / 255u;
+
+    return (r << 24) | (g << 16) | (b << 8) | 0xFFu;
+}
+
 void tela_desenhar_píxel(Tela* tela, int x, int y, float z, uint32_t cor) {
-    // 1. Verificação de limites da tela (evita segfaults e falhas no AddressSanitizer)
     if (x < 0 || x >= tela->largura || y < 0 || y >= tela->altura) {
         return;
     }
 
-    // 2. Descarta píxeis fora do volume de visualização (near/far planes)
     if (z < 0.0f || z > 1.0f) {
         return;
     }
 
+    uint32_t alfa = cor & 0xFFu;
+    if (alfa == 0u) return;
+
     size_t índice = (size_t)y * (size_t)tela->largura + (size_t)x;
 
-    // 3. Teste de profundidade (Z-Buffer): só desenha se estiver mais próximo que o já desenhado
     if (z < tela->profundidade[índice]) {
-        tela->profundidade[índice] = z;
-        tela->píxeis[índice] = cor;
+        if (alfa == 255u) {
+            tela->profundidade[índice] = z;
+            tela->píxeis[índice] = cor;
+        } else {
+            tela->píxeis[índice] = compor_alfa_rgba(cor, tela->píxeis[índice]);
+        }
     }
 }
 
@@ -871,8 +897,6 @@ static void preencher_varrimento_triângulo(
 
                 float z = b0 * v0.z + b1 * v1.z + b2 * v2.z;
                 if (z >= 0.0f && z <= 1.0f && z < profundidade_linha[x]) {
-                    profundidade_linha[x] = z;
-
                     float inv_w = b0 * v0.inv_w + b1 * v1.inv_w + b2 * v2.inv_w;
                     float w_real = (inv_w > 0.0001f) ? (1.0f / inv_w) : 1.0f;
 
@@ -885,7 +909,13 @@ static void preencher_varrimento_triângulo(
                         cor_final = misturar_cores_rgba(cor_final, COR_NEVOEIRO, fator_nevoeiro);
                     }
 
-                    píxeis_linha[x] = cor_final;
+                    uint32_t alfa = cor_final & 0xFFu;
+                    if (alfa == 255u) {
+                        profundidade_linha[x] = z;
+                        píxeis_linha[x] = cor_final;
+                    } else if (alfa > 0u) {
+                        píxeis_linha[x] = compor_alfa_rgba(cor_final, píxeis_linha[x]);
+                    }
                 }
             }
             w0 += passo_x_w0;
@@ -1543,11 +1573,11 @@ static void atualizar_plataforma_cíclica(Entidade* plat, float tempo_decorrido)
     if (!plat->destruída) {
         float tempo_restante = t_visível - fase;
         if (tempo_restante < JANELA_AVISO) {
-            // Pisca a alta frequência nos últimos 0.85 segundos antes de desaparecer
-            float pulso = matemática_seno(tempo_decorrido * 38.0f);
-            plat->cor = (pulso > 0.0f) ? 0xFFFFFFFF : 0x9B5DE5FF;
+            float proporção = limitar(tempo_restante / JANELA_AVISO, 0.0f, 1.0f);
+            uint32_t alfa = (uint32_t)(70.0f + 185.0f * proporção);
+            plat->cor = 0x9B5DE500u | alfa;
         } else {
-            plat->cor = 0x9B5DE5FF; // Roxo vivo no estado estável
+            plat->cor = 0x9B5DE5FFu;
         }
     }
 }
@@ -2442,6 +2472,25 @@ static void atualizar_ventoinhas(EstadoJogo* jogo, float delta_tempo) {
     }
 }
 
+static void renderizar_colunas_ventoinhas(
+    Tela* tela,
+    const EstadoJogo* jogo,
+    Matriz4 vista_projeção,
+    Vetor3 direção_luz
+) {
+    for (size_t i = 0; i < jogo->total_ventoinhas; i++) {
+        const Ventoinha* v = &jogo->ventoinhas[i];
+        float metade_altura = v->altura_corrente * 0.5f;
+
+        Entidade coluna_ar = {
+            .posição = { v->posição.x, v->posição.y + metade_altura, v->posição.z },
+            .tamanho = { v->tamanho_base.x * 0.9f, metade_altura, v->tamanho_base.z * 0.9f },
+            .cor     = 0xCAF0F838u
+        };
+        desenhar_caixa(tela, coluna_ar, vista_projeção, direção_luz, TEXTURA_CÍCLICA, jogo->tempo_decorrido);
+    }
+}
+
 static void renderizar_ventoinhas(
     Tela* tela,
     const EstadoJogo* jogo,
@@ -2705,12 +2754,10 @@ void renderizar_jogo(Tela* tela, const EstadoJogo* jogo) {
     Matriz4 vista_projeção = matriz4_multiplicar(vista, jogo->projeção);
 
     for (size_t i = 0; i < jogo->total_plataformas; i++) {
-        if (!jogo->plataformas[i].destruída) {
-            TipoTextura tex_plat = obter_textura_plataforma(jogo->plataformas[i].tipo);
-            desenhar_caixa(
-                tela, jogo->plataformas[i], vista_projeção,
-                DIREÇÃO_LUZ, tex_plat, jogo->tempo_decorrido
-            );
+        const Entidade* plat = &jogo->plataformas[i];
+        if (!plat->destruída && (plat->cor & 0xFFu) == 255u) {
+            TipoTextura tex_plat = obter_textura_plataforma(plat->tipo);
+            desenhar_caixa(tela, *plat, vista_projeção, DIREÇÃO_LUZ, tex_plat, jogo->tempo_decorrido);
         }
     }
 
@@ -2723,8 +2770,17 @@ void renderizar_jogo(Tela* tela, const EstadoJogo* jogo) {
     renderizar_ventoinhas(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
     renderizar_interruptores(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
     desenhar_caixa(tela, jogo->jogador, vista_projeção, DIREÇÃO_LUZ, TEXTURA_NENHUMA, 0.0f);
-
     renderizar_partículas(tela, jogo->partículas, MÁX_PARTÍCULAS, vista_projeção, DIREÇÃO_LUZ);
+
+    for (size_t i = 0; i < jogo->total_plataformas; i++) {
+        const Entidade* plat = &jogo->plataformas[i];
+        if (!plat->destruída && (plat->cor & 0xFFu) < 255u) {
+            TipoTextura tex_plat = obter_textura_plataforma(plat->tipo);
+            desenhar_caixa(tela, *plat, vista_projeção, DIREÇÃO_LUZ, tex_plat, jogo->tempo_decorrido);
+        }
+    }
+
+    renderizar_colunas_ventoinhas(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
     renderizar_hud(tela, jogo);
 }
 
