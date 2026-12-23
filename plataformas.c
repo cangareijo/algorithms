@@ -297,11 +297,6 @@ float valor_absoluto(float valor);
 float mínimo(float a, float b);
 float máximo(float a, float b);
 float limitar(float valor, float mín, float máx);
-static float parte_fracionária(float x);
-static float módulo_positivo(float x, float divisor);
-
-static inline uint32_t próximo_aleatório_u32(uint32_t* semente);
-static inline float aleatório_simétrico(uint32_t* semente);
 
 // ============================================================================
 // 3. ÁLGEBRA LINEAR (Row-Major: vetor_linha * matriz)
@@ -343,22 +338,6 @@ void desenhar_caixa(
     float tempo
 );
 
-static size_t recortar_polígono_contra_aresta(
-    const PontoPlano2D* entrada,
-    size_t total_entrada,
-    PontoPlano2D* saída,
-    int eixo,
-    float limite,
-    bool manter_maior
-);
-
-static size_t recortar_sombra_no_retângulo_local(
-    const PontoPlano2D cantos_iniciais[4],
-    float meia_largura_x,
-    float meia_profundidade_z,
-    PontoPlano2D saída[8]
-);
-
 void desenhar_sombra_projetada(
     Tela* tela,
     Entidade entidade,
@@ -373,50 +352,18 @@ void desenhar_sombra_projetada(
 
 bool verificar_colisão_aabb(Entidade a, Entidade b);
 void atualizar_câmara(Câmara* câmara, Entidade alvo, float delta_tempo);
-static void atualizar_plataforma_frágil(Entidade* plat, float delta_tempo);
-static void atualizar_plataforma_cíclica(Entidade* plat, float tempo_decorrido);
 void atualizar_plataformas(Entidade* plataformas, size_t total_plataformas, float tempo_decorrido, float delta_tempo);
-static void emitir_partículas(EstadoJogo* jogo, Vetor3 origem, Vetor3 direção_base, size_t quantidade, uint32_t cor);
-static void atualizar_partículas(Partícula* partículas, size_t total, float delta_tempo);
-static void renderizar_partículas(Tela* tela, const Partícula* partículas, size_t total, Matriz4 vista_projeção, Vetor3 direção_luz);
-static void atualizar_interruptores(EstadoJogo* jogo, SistemaÁudio* áudio, float delta_tempo);
-static void renderizar_interruptores(Tela* tela, const EstadoJogo* jogo, Matriz4 vista_projeção, Vetor3 direção_luz);
 void inicializar_nível(EstadoJogo* jogo, int largura_tela, int altura_tela);
 void carregar_nível(EstadoJogo* jogo, size_t índice_nível);
 void renderizar_jogo(Tela* tela, const EstadoJogo* jogo);
 bool inicializar_áudio(SistemaÁudio* áudio);
 void libertar_áudio(SistemaÁudio* áudio);
 void tocar_som(SistemaÁudio* áudio, TipoSom tipo);
-static float gerar_amostra_música(SistemaÁudio* áudio, float passo_tempo);
-static float gerar_amostra_canal(CanalÁudio* canal, uint32_t* semente);
 void atualizar_áudio(SistemaÁudio* áudio, float delta_tempo);
-static void aplicar_resposta_plataforma(Entidade* jogador, Entidade* plat, ResultadoColisão res, SistemaÁudio* áudio, float delta_tempo);
-
-void resolver_colisões_jogador(
-    Entidade* jogador,
-    Entidade* plataformas,
-    size_t total_plataformas,
-    SistemaÁudio* áudio,
-    float delta_tempo
-);
-static void atualizar_salto(
-    Entidade* jogador,
-    const bool* estado_teclado,
-    SistemaÁudio* áudio,
-    float delta_tempo
-);
+void resolver_colisões_jogador(Entidade* jogador, Entidade* plataformas, size_t total_plataformas, SistemaÁudio* áudio, float delta_tempo);
 
 void atualizar_física(Entidade* jogador, const bool* estado_teclado, float guinada_câmara, SistemaÁudio* áudio, float delta_tempo);
 void atualizar_jogo(EstadoJogo* jogo, const bool* estado_teclado, SistemaÁudio* áudio, float delta_tempo);
-static void atualizar_colecionáveis(EstadoJogo* jogo, SistemaÁudio* áudio, float delta_tempo);
-static void renderizar_colecionáveis(Tela* tela, const EstadoJogo* jogo, Matriz4 vista_projeção, Vetor3 direção_luz);
-static void desenhar_retângulo_2d(Tela* tela, int x, int y, int largura, int altura, uint32_t cor);
-static void desenhar_dígito_2d(Tela* tela, int dígito, int x, int y, int escala, uint32_t cor);
-static void desenhar_número_2d(Tela* tela, int número, int x, int y, int escala, uint32_t cor);
-static void renderizar_hud(Tela* tela, const EstadoJogo* jogo);
-static void renderizar_inimigos(Tela* tela, const EstadoJogo* jogo, Matriz4 vista_projeção, Vetor3 direção_luz);
-static void atualizar_ventoinhas(EstadoJogo* jogo, float delta_tempo);
-static void renderizar_ventoinhas(Tela* tela, const EstadoJogo* jogo, Matriz4 vista_projeção, Vetor3 direção_luz);
 
 // ============================================================================
 // 1. MATEMÁTICA BÁSICA E TRIGONOMETRIA SEM BIBLIOTECAS
