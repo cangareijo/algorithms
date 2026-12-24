@@ -1874,7 +1874,7 @@ void tocar_som(SistemaÁudio* áudio, TipoSom tipo) {
         case SOM_DISPARO_CANHÃO:
             novo.onda = ONDA_RUÍDO;
             novo.freq_inicial = 160.0f; novo.freq_final = 45.0f;
-            novo.volume = 0.20f; novo.duração = 0.22f;
+            novo.volume = 0.10f; novo.duração = 0.22f;
             break;
     }
 

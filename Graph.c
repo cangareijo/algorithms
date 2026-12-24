@@ -140,9 +140,9 @@ bool has_path(const Graph *g, unsigned u, unsigned v);
 bool have_common_neighbors(const Graph *g, unsigned u, unsigned v);
 bool isDirectedBridge(const Graph *g, unsigned u, unsigned v);
 bool is_undirected_bridge(const Graph *g, unsigned u, unsigned v);
+bool is_triangle(const Graph *g, unsigned u, unsigned v, unsigned w);
 bool has_weighted_directed_edge(const Graph *g, unsigned u, unsigned v, double weight);
 bool hasWeightedUndirectedEdge(const Graph *g, unsigned u, unsigned v, double weight);
-bool isTriangle(const Graph *g, unsigned u, unsigned v, unsigned w);
 bool dijkstra_shortest_paths(const Graph *g, unsigned source, double dist[], unsigned prev[], unsigned count[]);
 bool floyd_warshall_with_paths(const Graph *g, unsigned n, double dist[n][n], unsigned next[n][n]);
 bool is_clique(const Graph *g, const bool *set);
@@ -2201,6 +2201,10 @@ bool is_undirected_bridge(const Graph *g, unsigned u, unsigned v) {
   return bridge;
 }
 
+bool is_triangle(const Graph *g, unsigned u, unsigned v, unsigned w) {
+  return u != v && v != w && w != u && has_directed_edge(g, u, v) && has_directed_edge(g, v, w) && has_directed_edge(g, w, u);
+}
+
 bool has_weighted_directed_edge(const Graph *g, unsigned u, unsigned v, double weight) {
   if (!g || !g->edges || u >= g->size) return false;
   for (Edge *e = g->edges[u]; e; e = e->next)
@@ -2211,10 +2215,6 @@ bool has_weighted_directed_edge(const Graph *g, unsigned u, unsigned v, double w
 
 bool hasWeightedUndirectedEdge(const Graph *g, unsigned u, unsigned v, double weight) {
   return has_weighted_directed_edge(g, u, v, weight) && has_weighted_directed_edge(g, v, u, weight);
-}
-
-bool isTriangle(const Graph *g, unsigned u, unsigned v, unsigned w) {
-  return u != v && v != w && w != u && has_directed_edge(g, u, v) && has_directed_edge(g, v, w) && has_directed_edge(g, w, u);
 }
 
 bool dijkstra_shortest_paths(const Graph *g, unsigned source, double dist[], unsigned prev[], unsigned count[]) {
