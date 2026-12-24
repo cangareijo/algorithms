@@ -2661,7 +2661,7 @@ static void renderizar_hud(Tela* tela, const EstadoJogo* jogo) {
     desenhar_número_2d(tela, (int)jogo->nível_atual + 1, x_painel + 34, 26, 3, 0xF1FAEEFF);
 }
 
-constexpr size_t TOTAL_NÍVEIS = 4;
+constexpr size_t TOTAL_NÍVEIS = 5;
 
 static DefiniçãoNível obter_definição_nível(size_t índice) {
     switch (índice % TOTAL_NÍVEIS) {
