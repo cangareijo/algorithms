@@ -2313,6 +2313,100 @@ static DefiniçãoNível obter_definição_nível_3(void) {
     };
 }
 
+static DefiniçãoNível obter_definição_nível_4(void) {
+    return (DefiniçãoNível){
+        .posição_inicial  = { 0.0f, 1.5f, 0.0f },
+        .posição_objetivo = { 0.0f, 10.5f, 44.5f },
+        .cor_céu          = 0x1B263BFF,
+        .total_plataformas = 16,
+        .plataformas = {
+            // Início e ponte de gelo sob fogo cruzado
+            { .posição = { 0.0f, -0.5f, 0.0f }, .tamanho = { 3.0f, 0.5f, 3.0f }, .cor = 0x415A77FF },
+            { .tipo = PLATAFORMA_GELO, .posição = { 0.0f, -0.5f, 8.5f }, .tamanho = { 2.2f, 0.5f, 4.5f }, .cor = 0x90E0EFFF },
+
+            // Praça central com ponto de controlo e ventoinha
+            { .posição = { 0.0f, 0.5f, 18.0f }, .tamanho = { 3.6f, 0.5f, 3.6f }, .cor = 0x415A77FF },
+
+            // Ala Esquerda (Chave 1 - Dourada)
+            { .tipo = PLATAFORMA_FRÁGIL, .posição = { -6.5f, 2.0f, 18.0f }, .posição_base = { -6.5f, 2.0f, 18.0f }, .tamanho = { 1.6f, 0.4f, 1.6f }, .cor = 0xBC6C25FF },
+            { .posição = { -11.5f, 3.2f, 18.0f }, .tamanho = { 2.2f, 0.5f, 2.2f }, .cor = 0x2A9D8FFF },
+
+            // Ala Direita (Chave 2 - Ciano)
+            { .tipo = PLATAFORMA_CÍCLICA, .posição = { 6.5f, 2.0f, 18.0f }, .posição_base = { 6.5f, 2.0f, 18.0f }, .tamanho = { 1.7f, 0.4f, 1.7f }, .cor = 0x9B5DE5FF, .duração_visível = 2.2f, .duração_oculta = 1.4f, .desfasamento_ciclo = 0.0f },
+            { .posição = { 11.5f, 3.2f, 18.0f }, .tamanho = { 2.2f, 0.5f, 2.2f }, .cor = 0xE76F51FF },
+
+            // Torre central alcançada pela ventoinha da praça
+            { .posição = { 0.0f, 6.2f, 23.5f }, .tamanho = { 2.4f, 0.5f, 2.0f }, .cor = 0x415A77FF },
+
+            // Ponte temporizada por interruptor
+            { .tipo = PLATAFORMA_INTERRUPTOR, .canal_interruptor = 1, .destruída = true, .posição = { 0.0f, 6.8f, 28.5f }, .posição_base = { 0.0f, 6.8f, 28.5f }, .tamanho = { 1.6f, 0.4f, 1.6f }, .cor = 0x00F5D4FF },
+            { .tipo = PLATAFORMA_INTERRUPTOR, .canal_interruptor = 1, .destruída = true, .posição = { 0.0f, 7.4f, 33.0f }, .posição_base = { 0.0f, 7.4f, 33.0f }, .tamanho = { 1.6f, 0.4f, 1.6f }, .cor = 0x00F5D4FF },
+
+            // Fortaleza final com duas fechaduras sequenciais e espaço amplo
+            { .posição = { 0.0f, 8.0f, 41.0f }, .tamanho = { 3.6f, 0.5f, 5.5f }, .cor = 0x1D3557FF },
+            { .tipo = PLATAFORMA_FECHADURA, .canal_fechadura = 1, .posição = { 0.0f, 10.0f, 37.8f }, .tamanho = { 3.4f, 1.5f, 0.35f }, .cor = 0xFFD166FF },
+            { .tipo = PLATAFORMA_FECHADURA, .canal_fechadura = 2, .posição = { 0.0f, 10.0f, 40.4f }, .tamanho = { 3.4f, 1.5f, 0.35f }, .cor = 0x00F5D4FF },
+
+            // Torres laterais dos canhões na ponte de gelo
+            { .posição = { -4.5f, 0.0f, 6.5f }, .tamanho = { 0.8f, 0.8f, 0.8f }, .cor = 0x2B2D42FF },
+            { .posição = {  4.5f, 0.0f, 10.5f }, .tamanho = { 0.8f, 0.8f, 0.8f }, .cor = 0x2B2D42FF },
+
+            // Trampolim de retorno rápido na ala direita
+            { .tipo = PLATAFORMA_ELÁSTICA, .posição = { 11.5f, 3.85f, 19.3f }, .tamanho = { 0.7f, 0.25f, 0.7f }, .cor = 0x06D6A0FF }
+        },
+        .total_chaves = 2,
+        .chaves = {
+            { .posição_base = { -11.5f, 4.5f, 18.0f }, .canal_fechadura = 1, .cor = 0xFFD166FF },
+            { .posição_base = {  11.5f, 4.5f, 17.2f }, .canal_fechadura = 2, .cor = 0x00F5D4FF }
+        },
+        .total_colecionáveis = 6,
+        .colecionáveis = {
+            { .posição_base = { 0.0f, 0.8f, 8.5f }, .valor_pontos = 200, .fase_flutuação = 0.0f },
+            { .posição_base = { -11.5f, 5.6f, 18.0f }, .valor_pontos = 300, .fase_flutuação = 1.0f },
+            { .posição_base = { 11.5f, 5.6f, 17.2f }, .valor_pontos = 300, .fase_flutuação = 2.0f },
+            { .posição_base = { 0.0f, 8.1f, 28.5f }, .valor_pontos = 250, .fase_flutuação = 3.0f },
+            { .posição_base = { 0.0f, 9.2f, 39.1f }, .valor_pontos = 350, .fase_flutuação = 4.0f },
+            { .posição_base = { 0.0f, 9.2f, 42.6f }, .valor_pontos = 500, .fase_flutuação = 5.0f }
+        },
+        .total_inimigos = 2,
+        .inimigos = {
+            { .ponto_inicial = { -2.8f, 1.45f, 16.2f }, .ponto_final = { 2.8f, 1.45f, 16.2f }, .tamanho = { 0.45f, 0.45f, 0.45f }, .velocidade = 1.6f, .direção = 1 },
+            { .ponto_inicial = { -2.6f, 8.95f, 42.4f }, .ponto_final = { 2.6f, 8.95f, 42.4f }, .tamanho = { 0.48f, 0.48f, 0.48f }, .velocidade = 1.8f, .direção = -1 }
+        },
+        .total_ventoinhas = 1,
+        .ventoinhas = {
+            { .posição = { 0.0f, 1.25f, 19.6f }, .tamanho_base = { 1.4f, 0.25f, 1.4f }, .altura_corrente = 6.2f, .força_ascendente = 46.0f }
+        },
+        .total_interruptores = 1,
+        .interruptores = {
+            { .posição = { 0.0f, 6.85f, 23.5f }, .tamanho_base = { 0.85f, 0.15f, 0.85f }, .canal_alvo = 1, .duração_ativa = 6.5f }
+        },
+        .total_pontos_controlo = 1,
+        .pontos_controlo = {
+            { .posição = { -2.4f, 1.12f, 19.8f }, .posição_renascimento = { -1.6f, 2.5f, 19.2f } }
+        },
+        .total_canhões = 2,
+        .canhões = {
+            {
+                .posição = { -4.5f, 1.25f, 6.5f },
+                .direção_disparo = { 1.0f, 0.0f, 0.0f },
+                .intervalo_disparo = 2.4f,
+                .desfasamento_inicial = 0.0f,
+                .velocidade_projétil = 6.5f,
+                .duração_projétil = 1.6f
+            },
+            {
+                .posição = { 4.5f, 1.25f, 10.5f },
+                .direção_disparo = { -1.0f, 0.0f, 0.0f },
+                .intervalo_disparo = 2.4f,
+                .desfasamento_inicial = 1.2f,
+                .velocidade_projétil = 6.5f,
+                .duração_projétil = 1.6f
+            }
+        }
+    };
+}
+
 static void atualizar_colecionáveis(EstadoJogo* jogo, SistemaÁudio* áudio, float delta_tempo) {
     constexpr Vetor3 TAMANHO_ITEM = { 0.28f, 0.28f, 0.28f };
 
@@ -2446,13 +2540,14 @@ static void renderizar_hud(Tela* tela, const EstadoJogo* jogo) {
     desenhar_número_2d(tela, (int)jogo->nível_atual + 1, x_painel + 34, 26, 3, 0xF1FAEEFF);
 }
 
-constexpr size_t TOTAL_NÍVEIS = 3;
+constexpr size_t TOTAL_NÍVEIS = 4;
 
 static DefiniçãoNível obter_definição_nível(size_t índice) {
     switch (índice % TOTAL_NÍVEIS) {
+        case 0:  return obter_definição_nível_1();
         case 1:  return obter_definição_nível_2();
         case 2:  return obter_definição_nível_3();
-        default: return obter_definição_nível_1();
+        default: return obter_definição_nível_4();
     }
 }
 
