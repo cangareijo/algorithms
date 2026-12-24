@@ -77,7 +77,7 @@ bool isStarGraph(const Graph *g);
 bool is_wheel_graph(const Graph *g);
 bool has_isolated_vertices(const Graph *g);
 bool is_tournament(const Graph *g);
-bool hasNegativeWeights(const Graph *g);
+bool has_negative_weights(const Graph *g);
 bool has_infinite_weights(const Graph *g);
 bool isCubic(const Graph *g);
 bool has_directed_cycle(const Graph *g);
@@ -143,6 +143,8 @@ bool is_undirected_bridge(const Graph *g, unsigned u, unsigned v);
 bool has_weighted_directed_edge(const Graph *g, unsigned u, unsigned v, double weight);
 bool hasWeightedUndirectedEdge(const Graph *g, unsigned u, unsigned v, double weight);
 bool isTriangle(const Graph *g, unsigned u, unsigned v, unsigned w);
+bool dijkstra_shortest_paths(const Graph *g, unsigned source, double dist[], unsigned prev[], unsigned count[]);
+bool floyd_warshall_with_paths(const Graph *g, unsigned n, double dist[n][n], unsigned next[n][n]);
 bool is_clique(const Graph *g, const bool *set);
 bool is_maximal_clique(const Graph *g, const bool *set);
 bool is_maximum_clique(const Graph *g, const bool *set);
@@ -244,8 +246,10 @@ Graph *createComplement(const Graph *g);
 Graph *createDirectedLine(const Graph *g);
 Graph *createUndirectedLine(const Graph *g);
 Graph *createUnderlying(const Graph *g);
-Graph *get_minimum_spanning_tree_by_kruskal(const Graph *g);
-Graph *get_minimum_spanning_tree_by_prim(const Graph *g);
+Graph *find_minimum_spanning_tree_by_kruskal(const Graph *g);
+Graph *find_minimum_spanning_tree_by_prim(const Graph *g);
+Graph *find_minimum_spanning_forest(const Graph *g);
+Graph *find_maximum_spanning_tree(const Graph *g);
 Graph *create_directed_barycentric_subdivision(const Graph *g);
 Graph *create_undirected_barycentric_subdivision(const Graph *g);
 Graph *createTransitiveClosure(const Graph *g);
@@ -416,9 +420,9 @@ unsigned *get_weakly_connected_components(const Graph *g);
 unsigned *get_strongly_connected_components(const Graph *g);
 unsigned *get_strongly_connected_components_by_tarjan(const Graph *g);
 unsigned *get_topological_sort(const Graph *g);
-unsigned *find_maximum_bipartite_matching(const Graph *g);
 unsigned *find_maximum_unweighted_matching(const Graph *g);
 unsigned *find_maximum_weighted_matching(const Graph *g);
+unsigned *find_maximum_bipartite_matching(const Graph *g);
 unsigned *find_minimum_edge_cover(const Graph *g);
 unsigned *findApproximatedMinimumEdgeCover(const Graph *g);
 unsigned *calculate_core_decomposition(const Graph *g);
@@ -1258,7 +1262,7 @@ bool is_tournament(const Graph *g) {
   return true;
 }
 
-bool hasNegativeWeights(const Graph *g) {
+bool has_negative_weights(const Graph *g) {
   if (!g || !g->edges) return false;
   for (unsigned v = 0; v < g->size; v++)
     for (Edge *e = g->edges[v]; e; e = e->next)
@@ -1695,20 +1699,11 @@ bool is_split_graph(const Graph *g) {
 
 bool is_cograph(const Graph *g) {
   if (!is_valid(g) || !is_undirected(g)) return false;
-  unsigned n = g->size;
-  for (unsigned a = 0; a < n; a++)
-    for (unsigned b = 0; b < n; b++) {
-      if (b == a || !has_directed_edge(g, a, b)) continue;
-      for (unsigned c = 0; c < n; c++) {
-        if (c == a || c == b || !has_directed_edge(g, b, c) || has_directed_edge(g, a, c)) continue;
-        for (unsigned d = 0; d < n; d++) {
-          if (d == a || d == b || d == c) continue;
-          if (has_directed_edge(g, c, d) && !has_directed_edge(g, a, d) && !has_directed_edge(g, b, d))
-            return false;
-        }
-      }
-    }
-  return true;
+  Graph *p4 = create_undirected_path(4);
+  if (!p4) return false;
+  bool found = has_induced_subgraph(p4, g);
+  destroy_graph(p4);
+  return !found;
 }
 
 static bool orient_and_propagate(unsigned n, bool adj[n][n], int dir[n][n], unsigned u, unsigned v) {
@@ -1820,20 +1815,11 @@ bool is_strongly_regular(const Graph *g) {
 
 bool is_claw_free(const Graph *g) {
   if (!is_valid(g) || !is_undirected(g)) return false;
-  unsigned n = g->size;
-  for (unsigned center = 0; center < n; center++)
-    for (unsigned a = 0; a < n; a++) {
-      if (a == center || !has_directed_edge(g, center, a)) continue;
-      for (unsigned b = a + 1; b < n; b++) {
-        if (b == center || !has_directed_edge(g, center, b) || has_directed_edge(g, a, b)) continue;
-        for (unsigned c = b + 1; c < n; c++) {
-          if (c == center || !has_directed_edge(g, center, c)) continue;
-          if (!has_directed_edge(g, a, c) && !has_directed_edge(g, b, c))
-            return false;
-        }
-      }
-    }
-  return true;
+  Graph *claw = createStar(4);
+  if (!claw) return false;
+  bool found = has_induced_subgraph(claw, g);
+  destroy_graph(claw);
+  return !found;
 }
 
 bool is_biconnected(const Graph *g) {
@@ -2231,6 +2217,84 @@ bool isTriangle(const Graph *g, unsigned u, unsigned v, unsigned w) {
   return u != v && v != w && w != u && has_directed_edge(g, u, v) && has_directed_edge(g, v, w) && has_directed_edge(g, w, u);
 }
 
+bool dijkstra_shortest_paths(const Graph *g, unsigned source, double dist[], unsigned prev[], unsigned count[]) {
+  if (!is_valid(g) || source >= g->size || has_negative_weights(g)) return false;
+
+  bool visited[g->size];
+  for (unsigned v = 0; v < g->size; v++) {
+    visited[v] = false;
+    if (dist) dist[v] = INFINITY;
+    if (prev) prev[v] = UINT_MAX;
+    if (count) count[v] = 0;
+  }
+
+  double local_dist[g->size];
+  for (unsigned v = 0; v < g->size; v++) local_dist[v] = INFINITY;
+  local_dist[source] = 0.0;
+
+  if (dist) dist[source] = 0.0;
+  if (count) count[source] = 1;
+
+  for (unsigned step = 0; step < g->size; step++) {
+    unsigned u = g->size;
+    double best = INFINITY;
+    for (unsigned v = 0; v < g->size; v++)
+      if (!visited[v] && local_dist[v] < best) {
+        best = local_dist[v];
+        u = v;
+      }
+
+    if (u == g->size) break;
+    visited[u] = true;
+
+    for (Edge *e = g->edges[u]; e; e = e->next) {
+      unsigned v = e->destination;
+      double candidate = local_dist[u] + e->weight;
+      if (candidate < local_dist[v]) {
+        local_dist[v] = candidate;
+        if (dist) dist[v] = candidate;
+        if (prev) prev[v] = u;
+        if (count) count[v] = count[u];
+      } else if (count && candidate == local_dist[v]) {
+        count[v] += count[u];
+      }
+    }
+  }
+
+  return true;
+}
+
+bool floyd_warshall_with_paths(const Graph *g, unsigned n, double dist[n][n], unsigned next[n][n]) {
+  if (!is_valid(g) || n != g->size || !dist) return false;
+
+  for (unsigned u = 0; u < n; u++)
+    for (unsigned v = 0; v < n; v++) {
+      dist[u][v] = (u == v) ? 0.0 : INFINITY;
+      if (next) next[u][v] = (u == v) ? v : UINT_MAX;
+    }
+
+  for (unsigned u = 0; u < n; u++)
+    for (Edge *e = g->edges[u]; e; e = e->next)
+      if (e->weight < dist[u][e->destination]) {
+        dist[u][e->destination] = e->weight;
+        if (next) next[u][e->destination] = e->destination;
+      }
+
+  for (unsigned w = 0; w < n; w++)
+    for (unsigned u = 0; u < n; u++)
+      for (unsigned v = 0; v < n; v++)
+        if (isfinite(dist[u][w]) && isfinite(dist[w][v]) && dist[u][w] + dist[w][v] < dist[u][v]) {
+          dist[u][v] = dist[u][w] + dist[w][v];
+          if (next) next[u][v] = next[u][w];
+        }
+
+  for (unsigned v = 0; v < n; v++)
+    if (dist[v][v] < 0.0)
+      return false;
+
+  return true;
+}
+
 bool is_clique(const Graph *g, const bool *set) {
   if (!g) return false;
   if (g->size == 0) return true;
@@ -2562,7 +2626,6 @@ bool is_fractional_vertex_cover(const Graph *g, const double *cover) {
   }
   return true;
 }
-
 
 bool is_spanning_subgraph(const Graph *subgraph, const Graph *g) {
   if (!is_valid(subgraph) || !is_valid(g) || subgraph->size != g->size) return false;
@@ -3611,7 +3674,7 @@ static void graph_to_canonical_string_recursive(const Graph *g, unsigned *permut
   return g2;
 }
 
-[[nodiscard]] Graph *get_minimum_spanning_tree_by_kruskal(const Graph *g) {
+[[nodiscard]] Graph *find_minimum_spanning_tree_by_kruskal(const Graph *g) {
   if (!g || (g->size > 0 && !g->edges)) return nullptr;
   Graph *tree = create_graph(g->size);
   if (!tree || g->size == 0) return tree;
@@ -3644,7 +3707,7 @@ static void graph_to_canonical_string_recursive(const Graph *g, unsigned *permut
   return tree;
 }
 
-[[nodiscard]] Graph *get_minimum_spanning_tree_by_prim(const Graph *g) {
+[[nodiscard]] Graph *find_minimum_spanning_tree_by_prim(const Graph *g) {
   if (!g || (g->size > 0 && !g->edges)) return nullptr;
   Graph *tree = create_graph(g->size);
   if (!tree || g->size == 0) return tree;
@@ -3665,6 +3728,65 @@ static void graph_to_canonical_string_recursive(const Graph *g, unsigned *permut
     visited[target] = true;
     add_weighted_undirected_edge(tree, source, target, minimum);
   }
+  return tree;
+}
+
+[[nodiscard]] Graph *find_minimum_spanning_forest(const Graph *g) {
+  if (!is_valid(g) || !is_undirected(g)) return nullptr;
+  Graph *forest = create_graph(g->size);
+  if (!forest || g->size == 0) return forest;
+
+  unsigned parent[g->size];
+  for (unsigned v = 0; v < g->size; v++) parent[v] = v;
+
+  while (true) {
+    unsigned best_u = g->size, best_v = g->size;
+    double min_weight = INFINITY;
+
+    for (unsigned u = 0; u < g->size; u++)
+      for (Edge *e = g->edges[u]; e; e = e->next)
+        if (u < e->destination && uf_find(parent, u) != uf_find(parent, e->destination) && e->weight < min_weight) {
+          best_u = u;
+          best_v = e->destination;
+          min_weight = e->weight;
+        }
+
+    if (best_u == g->size) break;
+    uf_union(parent, best_u, best_v);
+    add_weighted_undirected_edge(forest, best_u, best_v, min_weight);
+  }
+
+  return forest;
+}
+
+[[nodiscard]] Graph *find_maximum_spanning_tree(const Graph *g) {
+  if (!is_valid(g) || !is_undirected(g)) return nullptr;
+  if (g->size == 0) return create_graph(0);
+  if (!is_weakly_connected(g)) return nullptr;
+
+  Graph *tree = create_graph(g->size);
+  if (!tree) return nullptr;
+
+  unsigned parent[g->size];
+  for (unsigned v = 0; v < g->size; v++) parent[v] = v;
+
+  while (true) {
+    unsigned best_u = g->size, best_v = g->size;
+    double max_weight = -INFINITY;
+
+    for (unsigned u = 0; u < g->size; u++)
+      for (Edge *e = g->edges[u]; e; e = e->next)
+        if (u < e->destination && uf_find(parent, u) != uf_find(parent, e->destination) && e->weight > max_weight) {
+          best_u = u;
+          best_v = e->destination;
+          max_weight = e->weight;
+        }
+
+    if (best_u == g->size) break;
+    uf_union(parent, best_u, best_v);
+    add_weighted_undirected_edge(tree, best_u, best_v, max_weight);
+  }
+
   return tree;
 }
 
@@ -6742,52 +6864,6 @@ static void tarjan_dfs(
   return nullptr;
 }
 
-[[nodiscard]] unsigned *find_maximum_bipartite_matching(const Graph *g) {
-  if (!is_valid(g) || g->size == 0 || !isBipartite(g)) return nullptr;
-  unsigned *match = malloc(g->size * sizeof(unsigned));
-  if (!match) return nullptr;
-  for (unsigned v = 0; v < g->size; v++) match[v] = UINT_MAX;
-  unsigned m = 0;
-  for (unsigned u = 0; u < g->size; u++)
-    for (unsigned v = u + 1; v < g->size; v++)
-      if (has_directed_edge(g, u, v))
-        m++;
-  if (m == 0) return match;
-  unsigned eu[m] = {}, ev[m] = {};
-  for (unsigned u = 0, idx = 0; u < g->size; u++)
-    for (unsigned v = u + 1; v < g->size; v++)
-      if (has_directed_edge(g, u, v)) {
-        eu[idx] = u;
-        ev[idx++] = v;
-      }
-  bool sub[m] = {};
-  unsigned bestSize = 0;
-  while (next_subset(m, sub)) {
-    bool used[g->size] = {};
-    unsigned size = 0;
-    bool valid = true;
-    for (unsigned i = 0; i < m; i++) {
-      if (!sub[i]) continue;
-      if (used[eu[i]] || used[ev[i]]) {
-        valid = false;
-        break;
-      }
-      used[eu[i]] = used[ev[i]] = true;
-      size++;
-    }
-    if (valid && size > bestSize) {
-      bestSize = size;
-      for (unsigned v = 0; v < g->size; v++) match[v] = UINT_MAX;
-      for (unsigned i = 0; i < m; i++)
-        if (sub[i]) {
-          match[eu[i]] = ev[i];
-          match[ev[i]] = eu[i];
-        }
-    }
-  }
-  return match;
-}
-
 [[nodiscard]] unsigned *find_maximum_unweighted_matching(const Graph *g) {
   if (!g || (g->size > 0 && !g->edges)) return nullptr;
   unsigned *match = malloc(g->size * sizeof(unsigned));
@@ -6860,6 +6936,11 @@ static void tarjan_dfs(
     }
   }
   return match;
+}
+
+[[nodiscard]] unsigned *find_maximum_bipartite_matching(const Graph *g) {
+  if (!isBipartite(g)) return nullptr;
+  return find_maximum_unweighted_matching(g);
 }
 
 [[nodiscard]] unsigned *find_minimum_edge_cover(const Graph *g) {
@@ -8556,7 +8637,7 @@ double calculatePathWeight(const Graph *g, const unsigned *path, unsigned length
 }
 
 [[nodiscard]] double *calculateBetweennessCentrality(const Graph *g) {
-  if (!is_valid(g) || hasNegativeWeights(g)) return nullptr;
+  if (!is_valid(g) || has_negative_weights(g)) return nullptr;
   unsigned n = g->size;
   double *c = calloc(n, sizeof(double));
   if (!c || !n) return c;
