@@ -25,19 +25,24 @@ typedef struct {
     float m[4][4];
 } Matriz4;
 
-constexpr size_t MÁX_PLATAFORMAS   = 16; // Aumentado para comportar as novas plataformas cíclicas
-constexpr size_t MÁX_COLECIONÁVEIS = 16;
-
 typedef enum {
-    PLATAFORMA_NORMAL = 0,  // Padrão (azul-escuro ou verde-água)
-    PLATAFORMA_ELÁSTICA,    // Trampolim: impulsiona o jogador para cima ao aterrar
-    PLATAFORMA_FRÁGIL,      // Treme ao ser pisada, cai após 0.8s e regenera-se após 3.0s
-    PLATAFORMA_GELO,        // Superfície escorregadia com atrito horizontal reduzido
-    PLATAFORMA_CÍCLICA,     // Alterna entre visível e invisível num ciclo contínuo
-    PLATAFORMA_INTERRUPTOR, // Só fica sólida enquanto o interruptor correspondente estiver ativo
+    PLATAFORMA_NORMAL = 0,
+    PLATAFORMA_ELÁSTICA,
+    PLATAFORMA_FRÁGIL,
+    PLATAFORMA_GELO,
+    PLATAFORMA_CÍCLICA,
+    PLATAFORMA_INTERRUPTOR,
+    PLATAFORMA_FECHADURA,   // Bloqueia o caminho até ser aberta com a chave correspondente
 } TipoPlataforma;
 
-constexpr size_t MÁX_VENTOINHAS = 6;
+typedef struct {
+    Vetor3 posição;
+    Vetor3 posição_base;
+    Vetor3 rotação;
+    int canal_fechadura;
+    uint32_t cor;
+    bool coletada;
+} Chave;
 
 typedef struct {
     Vetor3 posição;
@@ -85,6 +90,7 @@ typedef struct {
     float duração_oculta;
     float desfasamento_ciclo;
     int canal_interruptor;     // > 0: controlada por um interruptor com este canal
+    int canal_fechadura;       // > 0: aberta permanentemente pela chave com este canal
 
     float temporizador_coyote;
     float temporizador_buffer_salto;
@@ -92,8 +98,6 @@ typedef struct {
     Vetor3 velocidade_angular;
     Vetor3 normal_chão;
 } Entidade;
-
-constexpr size_t MÁX_INIMIGOS = 8;
 
 typedef struct {
     Vetor3 posição;
@@ -106,8 +110,6 @@ typedef struct {
     int direção;
     bool derrotado;
 } Inimigo;
-
-constexpr size_t MÁX_INTERRUPTORES = 4;
 
 typedef struct {
     Vetor3 posição;
@@ -127,10 +129,6 @@ typedef struct {
     uint32_t cor;
     bool ativa;
 } Partícula;
-
-constexpr size_t MÁX_PARTÍCULAS = 32;
-constexpr size_t MÁX_CANHÕES = 8;
-constexpr size_t MÁX_PROJÉTEIS = 32;
 
 typedef struct {
     Vetor3 posição;
@@ -186,7 +184,6 @@ typedef struct {
 } Tela;
 
 constexpr int TAXA_AMOSTRAGEM_ÁUDIO = 44100;
-constexpr size_t MÁX_CANAIS_ÁUDIO   = 8;
 
 typedef enum {
     SOM_SALTO = 0,
@@ -202,6 +199,8 @@ typedef enum {
     SOM_INTERRUPTOR,
     SOM_PONTO_CONTROLO,
     SOM_DISPARO_CANHÃO,
+    SOM_CHAVE,
+    SOM_FECHADURA,
 } TipoSom;
 
 typedef enum {
@@ -228,6 +227,8 @@ typedef struct {
     float duração;
 } NotaMusical;
 
+constexpr size_t MÁX_CANAIS_ÁUDIO   = 8;
+
 typedef struct {
     SDL_AudioStream* fluxo;
     CanalÁudio canais[MÁX_CANAIS_ÁUDIO];
@@ -239,13 +240,22 @@ typedef struct {
     bool música_ativa;
 } SistemaÁudio;
 
-constexpr size_t MÁX_PONTOS_CONTROLO = 4;
-
 typedef struct {
     Vetor3 posição;
     Vetor3 posição_renascimento;
     bool ativado;
 } PontoControlo;
+
+constexpr size_t MÁX_PLATAFORMAS   = 16;
+constexpr size_t MÁX_PONTOS_CONTROLO = 4;
+constexpr size_t MÁX_COLECIONÁVEIS = 16;
+constexpr size_t MÁX_INIMIGOS = 8;
+constexpr size_t MÁX_VENTOINHAS = 6;
+constexpr size_t MÁX_INTERRUPTORES = 4;
+constexpr size_t MÁX_CANHÕES = 8;
+constexpr size_t MÁX_CHAVES = 4;
+constexpr size_t MÁX_PARTÍCULAS = 32;
+constexpr size_t MÁX_PROJÉTEIS = 32;
 
 typedef struct {
     Vetor3 posição_inicial;
@@ -272,6 +282,9 @@ typedef struct {
 
     Canhão canhões[MÁX_CANHÕES];
     size_t total_canhões;
+
+    Chave chaves[MÁX_CHAVES];
+    size_t total_chaves;
 } DefiniçãoNível;
 
 typedef struct {
@@ -300,6 +313,11 @@ typedef struct {
     size_t total_pontos_controlo;
     bool colecionáveis_guardados[MÁX_COLECIONÁVEIS];
     int pontuação_guardada;
+    Chave chaves[MÁX_CHAVES];
+    size_t total_chaves;
+    bool chaves_guardadas[MÁX_CHAVES];
+    bool fechaduras_abertas[MÁX_PLATAFORMAS];
+    bool fechaduras_guardadas[MÁX_PLATAFORMAS];
 
     int total_coletados;
     Partícula partículas[MÁX_PARTÍCULAS];
@@ -1876,6 +1894,16 @@ void tocar_som(SistemaÁudio* áudio, TipoSom tipo) {
             novo.freq_inicial = 160.0f; novo.freq_final = 45.0f;
             novo.volume = 0.10f; novo.duração = 0.22f;
             break;
+        case SOM_CHAVE:
+            novo.onda = ONDA_SENO;
+            novo.freq_inicial = 783.99f; novo.freq_final = 1174.66f;
+            novo.volume = 0.45f; novo.duração = 0.20f;
+            break;
+        case SOM_FECHADURA:
+            novo.onda = ONDA_QUADRADA;
+            novo.freq_inicial = 330.0f; novo.freq_final = 660.0f;
+            novo.volume = 0.22f; novo.duração = 0.28f;
+            break;
     }
 
     for (size_t i = 0; i < MÁX_CANAIS_ÁUDIO; i++) {
@@ -2224,7 +2252,7 @@ static DefiniçãoNível obter_definição_nível_3(void) {
         .posição_inicial  = { 0.0f, 2.0f, 0.0f },
         .posição_objetivo = { 0.0f, 16.5f, 36.0f },
         .cor_céu          = 0x2B2D42FF,
-        .total_plataformas = 9,
+        .total_plataformas = 10,
         .plataformas = {
             { .posição = { 0.0f, -0.5f, 0.0f }, .tamanho = { 2.8f, 0.5f, 2.8f }, .cor = 0x3D5A80FF },
             { .posição = { 0.0f, 1.0f, 7.5f }, .tamanho = { 3.5f, 0.4f, 1.4f }, .velocidade_angular = { 0.0f, 1.5f, 0.0f }, .cor = 0xE76F51FF },
@@ -2234,7 +2262,12 @@ static DefiniçãoNível obter_definição_nível_3(void) {
             { .posição = { -3.2f, 8.5f, 29.0f }, .tamanho = { 0.6f, 4.0f, 2.0f }, .cor = 0x2A9D8FFF },
             { .posição = {  3.2f, 10.5f, 29.0f }, .tamanho = { 0.6f, 4.0f, 2.0f }, .cor = 0x2A9D8FFF },
             { .tipo = PLATAFORMA_CÍCLICA, .posição = { 0.0f, 12.5f, 31.5f }, .posição_base = { 0.0f, 12.5f, 31.5f }, .tamanho = { 1.8f, 0.4f, 1.8f }, .cor = 0x9B5DE5FF, .duração_visível = 2.0f, .duração_oculta = 1.5f, .desfasamento_ciclo = 0.0f },
-            { .posição = { 0.0f, 14.0f, 36.0f }, .tamanho = { 3.0f, 0.5f, 3.0f }, .cor = 0x1D3557FF }
+            { .posição = { 0.0f, 14.0f, 36.0f }, .tamanho = { 3.0f, 0.5f, 3.0f }, .cor = 0x1D3557FF },
+            { .tipo = PLATAFORMA_FECHADURA, .canal_fechadura = 1, .posição = { 0.0f, 16.0f, 34.2f }, .tamanho = { 2.8f, 1.5f, 0.35f }, .cor = 0xFFD166FF }
+        },
+        .total_chaves = 1,
+        .chaves = {
+            { .posição_base = { 3.2f, 15.2f, 29.0f }, .canal_fechadura = 1, .cor = 0xFFD166FF }
         },
         .total_colecionáveis = 5,
         .colecionáveis = {
@@ -2399,11 +2432,17 @@ static void renderizar_hud(Tela* tela, const EstadoJogo* jogo) {
 
     desenhar_número_2d(tela, jogo->pontuação, 28, 45, 3, 0xFFD166FF);
 
+    // Ícones das chaves possuídas no canto inferior do painel esquerdo
+    for (size_t i = 0; i < jogo->total_chaves; i++) {
+        uint32_t cor_chave = jogo->chaves[i].coletada ? jogo->chaves[i].cor : 0x3A506BFF;
+        desenhar_retângulo_2d(tela, 148 + (int)i * 22, 46, 14, 14, cor_chave);
+    }
+
     // Indicador de nível atual (canto superior direito)
     int x_painel = tela->largura - 88;
     desenhar_retângulo_2d(tela, x_painel, 16, 72, 36, 0x1D3557FF);
     desenhar_retângulo_2d(tela, x_painel + 2, 18, 68, 32, 0x0B132BFF);
-    desenhar_retângulo_2d(tela, x_painel + 12, 26, 12, 16, 0xFFD166FF); // Ícone de bandeira/nível
+    desenhar_retângulo_2d(tela, x_painel + 12, 26, 12, 16, 0xFFD166FF);
     desenhar_número_2d(tela, (int)jogo->nível_atual + 1, x_painel + 34, 26, 3, 0xF1FAEEFF);
 }
 
@@ -2428,8 +2467,20 @@ static void reiniciar_entidades_nível(EstadoJogo* jogo, bool restaurar_colecion
             jogo->colecionáveis[i] = def.colecionáveis[i];
             jogo->colecionáveis[i].posição = def.colecionáveis[i].posição_base;
             jogo->colecionáveis[i].coletado = jogo->colecionáveis_guardados[i];
-            if (jogo->colecionáveis[i].coletado) {
-                jogo->total_coletados++;
+            if (jogo->colecionáveis[i].coletado) jogo->total_coletados++;
+        }
+
+        jogo->total_chaves = def.total_chaves;
+        for (size_t i = 0; i < def.total_chaves; i++) {
+            jogo->chaves[i] = def.chaves[i];
+            jogo->chaves[i].posição = def.chaves[i].posição_base;
+            jogo->chaves[i].coletada = jogo->chaves_guardadas[i];
+        }
+
+        for (size_t i = 0; i < jogo->total_plataformas; i++) {
+            if (jogo->plataformas[i].tipo == PLATAFORMA_FECHADURA) {
+                jogo->fechaduras_abertas[i] = jogo->fechaduras_guardadas[i];
+                jogo->plataformas[i].destruída = jogo->fechaduras_abertas[i];
             }
         }
     }
@@ -2681,6 +2732,82 @@ static void renderizar_interruptores(
     }
 }
 
+static bool jogador_possui_chave(const EstadoJogo* jogo, int canal) {
+    for (size_t i = 0; i < jogo->total_chaves; i++) {
+        if (jogo->chaves[i].coletada && jogo->chaves[i].canal_fechadura == canal) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void atualizar_chaves_e_fechaduras(EstadoJogo* jogo, SistemaÁudio* áudio, float delta_tempo) {
+    constexpr Vetor3 TAMANHO_CHAVE = { 0.32f, 0.32f, 0.32f };
+
+    for (size_t i = 0; i < jogo->total_chaves; i++) {
+        Chave* chave = &jogo->chaves[i];
+        if (chave->coletada) continue;
+
+        chave->rotação.y = matemática_normalizar_ângulo(chave->rotação.y + 2.4f * delta_tempo);
+        chave->posição.y = chave->posição_base.y + 0.16f * matemática_seno(jogo->tempo_decorrido * 3.2f + (float)i);
+
+        Entidade hitbox = { .posição = chave->posição, .tamanho = TAMANHO_CHAVE };
+        if (verificar_colisão_aabb(jogo->jogador, hitbox)) {
+            chave->coletada = true;
+            emitir_partículas(jogo, chave->posição, (Vetor3){ 0.0f, 2.5f, 0.0f }, 12, chave->cor);
+            tocar_som(áudio, SOM_CHAVE);
+        }
+    }
+
+    for (size_t i = 0; i < jogo->total_plataformas; i++) {
+        Entidade* plat = &jogo->plataformas[i];
+        if (plat->tipo != PLATAFORMA_FECHADURA || jogo->fechaduras_abertas[i]) continue;
+
+        if (!jogador_possui_chave(jogo, plat->canal_fechadura)) continue;
+
+        Entidade zona_abertura = {
+            .posição = plat->posição,
+            .tamanho = { plat->tamanho.x + 0.65f, plat->tamanho.y + 0.65f, plat->tamanho.z + 0.65f }
+        };
+
+        if (verificar_colisão_aabb(jogo->jogador, zona_abertura)) {
+            plat->destruída = true;
+            jogo->fechaduras_abertas[i] = true;
+            emitir_partículas(jogo, plat->posição, (Vetor3){ 0.0f, 3.0f, 0.0f }, 18, plat->cor);
+            tocar_som(áudio, SOM_FECHADURA);
+        }
+    }
+}
+
+static void renderizar_chaves(
+    Tela* tela,
+    const EstadoJogo* jogo,
+    Matriz4 vista_projeção,
+    Vetor3 direção_luz
+) {
+    for (size_t i = 0; i < jogo->total_chaves; i++) {
+        const Chave* chave = &jogo->chaves[i];
+        if (chave->coletada) continue;
+
+        Entidade anel = {
+            .posição = { chave->posição.x, chave->posição.y + 0.14f, chave->posição.z },
+            .tamanho = { 0.18f, 0.18f, 0.07f },
+            .rotação = chave->rotação,
+            .cor     = chave->cor
+        };
+        desenhar_sombra_projetada(tela, anel, jogo->plataformas, jogo->total_plataformas, vista_projeção);
+        desenhar_caixa(tela, anel, vista_projeção, direção_luz, TEXTURA_NENHUMA, 0.0f);
+
+        Entidade haste = {
+            .posição = { chave->posição.x, chave->posição.y - 0.12f, chave->posição.z },
+            .tamanho = { 0.06f, 0.16f, 0.06f },
+            .rotação = chave->rotação,
+            .cor     = chave->cor
+        };
+        desenhar_caixa(tela, haste, vista_projeção, direção_luz, TEXTURA_NENHUMA, 0.0f);
+    }
+}
+
 static void atualizar_pontos_controlo(EstadoJogo* jogo, SistemaÁudio* áudio) {
     constexpr Vetor3 TAMANHO_ZONA = { 0.85f, 1.3f, 0.85f };
 
@@ -2699,6 +2826,12 @@ static void atualizar_pontos_controlo(EstadoJogo* jogo, SistemaÁudio* áudio) {
             jogo->pontuação_guardada = jogo->pontuação;
             for (size_t c = 0; c < jogo->total_colecionáveis; c++) {
                 jogo->colecionáveis_guardados[c] = jogo->colecionáveis[c].coletado;
+            }
+            for (size_t k = 0; k < jogo->total_chaves; k++) {
+                jogo->chaves_guardadas[k] = jogo->chaves[k].coletada;
+            }
+            for (size_t p = 0; p < jogo->total_plataformas; p++) {
+                jogo->fechaduras_guardadas[p] = jogo->fechaduras_abertas[p];
             }
             emitir_partículas(jogo, hitbox.posição, (Vetor3){ 0.0f, 2.5f, 0.0f }, 14, 0x06D6A0FF);
             tocar_som(áudio, SOM_PONTO_CONTROLO);
@@ -2883,6 +3016,13 @@ void carregar_nível(EstadoJogo* jogo, size_t índice_nível) {
     for (size_t i = 0; i < MÁX_COLECIONÁVEIS; i++) {
         jogo->colecionáveis_guardados[i] = false;
     }
+    for (size_t i = 0; i < MÁX_CHAVES; i++) {
+        jogo->chaves_guardadas[i] = false;
+    }
+    for (size_t i = 0; i < MÁX_PLATAFORMAS; i++) {
+        jogo->fechaduras_abertas[i] = false;
+        jogo->fechaduras_guardadas[i] = false;
+    }
 
     jogo->total_pontos_controlo = def.total_pontos_controlo;
     for (size_t i = 0; i < def.total_pontos_controlo; i++) {
@@ -2978,6 +3118,7 @@ void atualizar_jogo(
     }
 
     atualizar_pontos_controlo(jogo, áudio);
+    atualizar_chaves_e_fechaduras(jogo, áudio, delta_tempo);
     atualizar_colecionáveis(jogo, áudio, delta_tempo);
     atualizar_inimigos(jogo, áudio, delta_tempo);
     atualizar_canhões_e_projéteis(jogo, áudio, delta_tempo);
@@ -3034,6 +3175,7 @@ void renderizar_jogo(Tela* tela, const EstadoJogo* jogo) {
     desenhar_caixa(tela, jogo->objetivo, vista_projeção, DIREÇÃO_LUZ, TEXTURA_NENHUMA, 0.0f);
     renderizar_pontos_controlo(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
     renderizar_colecionáveis(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
+    renderizar_chaves(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
     renderizar_inimigos(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
     renderizar_canhões_e_projéteis(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
     renderizar_ventoinhas(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
