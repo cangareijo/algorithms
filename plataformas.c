@@ -2250,7 +2250,7 @@ static DefiniçãoNível obter_definição_nível_2(void) {
 static DefiniçãoNível obter_definição_nível_3(void) {
     return (DefiniçãoNível){
         .posição_inicial  = { 0.0f, 2.0f, 0.0f },
-        .posição_objetivo = { 0.0f, 16.5f, 36.0f },
+        .posição_objetivo = { 0.0f, 16.5f, 41.2f },
         .cor_céu          = 0x2B2D42FF,
         .total_plataformas = 10,
         .plataformas = {
@@ -2262,8 +2262,8 @@ static DefiniçãoNível obter_definição_nível_3(void) {
             { .posição = { -3.2f, 8.5f, 29.0f }, .tamanho = { 0.6f, 4.0f, 2.0f }, .cor = 0x2A9D8FFF },
             { .posição = {  3.2f, 10.5f, 29.0f }, .tamanho = { 0.6f, 4.0f, 2.0f }, .cor = 0x2A9D8FFF },
             { .tipo = PLATAFORMA_CÍCLICA, .posição = { 0.0f, 12.5f, 31.5f }, .posição_base = { 0.0f, 12.5f, 31.5f }, .tamanho = { 1.8f, 0.4f, 1.8f }, .cor = 0x9B5DE5FF, .duração_visível = 2.0f, .duração_oculta = 1.5f, .desfasamento_ciclo = 0.0f },
-            { .posição = { 0.0f, 14.0f, 36.0f }, .tamanho = { 3.0f, 0.5f, 3.0f }, .cor = 0x1D3557FF },
-            { .tipo = PLATAFORMA_FECHADURA, .canal_fechadura = 1, .posição = { 0.0f, 16.0f, 34.2f }, .tamanho = { 2.8f, 1.5f, 0.35f }, .cor = 0xFFD166FF }
+            { .posição = { 0.0f, 14.0f, 38.0f }, .tamanho = { 3.2f, 0.5f, 4.8f }, .cor = 0x1D3557FF },
+            { .tipo = PLATAFORMA_FECHADURA, .canal_fechadura = 1, .posição = { 0.0f, 16.0f, 35.6f }, .tamanho = { 3.0f, 1.5f, 0.35f }, .cor = 0xFFD166FF }
         },
         .total_chaves = 1,
         .chaves = {
@@ -2275,12 +2275,12 @@ static DefiniçãoNível obter_definição_nível_3(void) {
             { .posição_base = { 0.0f, 3.5f, 14.5f }, .valor_pontos = 200, .fase_flutuação = 1.0f },
             { .posição_base = { 0.0f, 4.7f, 19.5f }, .valor_pontos = 200, .fase_flutuação = 2.0f },
             { .posição_base = { 0.0f, 9.5f, 25.0f }, .valor_pontos = 300, .fase_flutuação = 3.0f },
-            { .posição_base = { 0.0f, 15.2f, 34.0f }, .valor_pontos = 400, .fase_flutuação = 4.0f }
+            { .posição_base = { 0.0f, 15.2f, 38.8f }, .valor_pontos = 400, .fase_flutuação = 4.0f }
         },
         .total_inimigos = 2,
         .inimigos = {
             { .ponto_inicial = { -2.0f, 5.45f, 25.0f }, .ponto_final = { 2.0f, 5.45f, 25.0f }, .tamanho = { 0.45f, 0.45f, 0.45f }, .velocidade = 1.4f, .direção = 1 },
-            { .ponto_inicial = { -2.2f, 14.95f, 35.0f }, .ponto_final = { 2.2f, 14.95f, 35.0f }, .tamanho = { 0.45f, 0.45f, 0.45f }, .velocidade = 1.5f, .direção = -1 }
+            { .ponto_inicial = { -2.4f, 14.95f, 38.2f }, .ponto_final = { 2.4f, 14.95f, 38.2f }, .tamanho = { 0.45f, 0.45f, 0.45f }, .velocidade = 1.5f, .direção = -1 }
         },
         .total_ventoinhas = 1,
         .ventoinhas = {
