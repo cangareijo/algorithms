@@ -155,11 +155,35 @@ typedef struct Tela {
     uint32_t altura;
 } Tela;
 
+typedef enum Pincel_Escultura : uint8_t {
+    PINCEL_INSUFLAR = 0,
+    PINCEL_SUAVIZAR,
+    PINCEL_AGARRAR,
+} Pincel_Escultura;
+
+typedef struct {
+    Pincel_Escultura pincel;
+    float raio;
+    float força;
+    bool inverter;
+    bool traço_ativo;
+    bool centro_válido;
+    Vetor3 centro_mundo;
+    Vetor3 normal_mundo;
+    Vetor3 centro_local_início;
+    Vetor3 plano_agarrar_ponto;
+    Vetor3 plano_agarrar_normal;
+    Vetor3 *posições_iniciais;
+    float *pesos_agarrar;
+    size_t contagem_capturada;
+} Estado_Escultura;
+
 typedef enum Modo_Edição : uint8_t {
     MODO_OBJETO,
     MODO_VÉRTICE,
     MODO_FACE,
-    MODO_ARESTA
+    MODO_ARESTA,
+    MODO_ESCULTURA,
 } Modo_Edição;
 
 typedef enum Ferramenta : uint8_t {
@@ -167,7 +191,7 @@ typedef enum Ferramenta : uint8_t {
     FERRAMENTA_MOVER,
     FERRAMENTA_RODAR,
     FERRAMENTA_ESCALAR,
-    FERRAMENTA_EXTRUDIR
+    FERRAMENTA_EXTRUDIR,
 } Ferramenta;
 
 typedef struct Estado_Rato {
@@ -230,6 +254,7 @@ typedef struct {
     Estado_Gizmo gizmo;
     Caixa_Seleção caixa_seleção;
     Configuração_Espelho espelho;
+    Estado_Escultura escultura;
     Modo_Edição modo;
     Modo_Visualização modo_visualização;
     Ferramenta ferramenta;
@@ -251,6 +276,7 @@ typedef enum Ação_Barra : uint8_t {
     AÇÃO_MODO_FACE,
     AÇÃO_MODO_VÉRTICE,
     AÇÃO_MODO_ARESTA,
+    AÇÃO_MODO_ESCULTURA,
     AÇÃO_FERRAMENTA_MOVER,
     AÇÃO_FERRAMENTA_RODAR,
     AÇÃO_FERRAMENTA_ESCALAR,
@@ -259,7 +285,7 @@ typedef enum Ação_Barra : uint8_t {
     AÇÃO_ADICIONAR_CUBO,
     AÇÃO_ADICIONAR_PLANO,
     AÇÃO_ADICIONAR_CILINDRO,
-    AÇÃO_ADICIONAR_ESFERA
+    AÇÃO_ADICIONAR_ESFERA,
 } Ação_Barra;
 
 typedef struct {
@@ -278,6 +304,7 @@ typedef struct {
     Modelador modelador;
     Histórico_Ações histórico;
     Eixo_Gizmo eixo_gizmo_anterior;
+    bool traço_escultura_anterior;
     Entrada_Numérica entrada_numérica;
 } Aplicação;
 
@@ -3786,7 +3813,8 @@ static size_t barra_superior_obter_botões(const Modelador *mod, Botão_Barra bo
         { "OBJETO",       AÇÃO_MODO_OBJETO,        mod->modo == MODO_OBJETO,          false },
         { "FACE",         AÇÃO_MODO_FACE,          mod->modo == MODO_FACE,            false },
         { "VÉRTICE",      AÇÃO_MODO_VÉRTICE,       mod->modo == MODO_VÉRTICE,         false },
-        { "ARESTA",       AÇÃO_MODO_ARESTA,        mod->modo == MODO_ARESTA,          true  },
+        { "ARESTA",       AÇÃO_MODO_ARESTA,        mod->modo == MODO_ARESTA,          false },
+        { "ESCULTURA",    AÇÃO_MODO_ESCULTURA,     mod->modo == MODO_ESCULTURA,       true  },
         { "MOVER",        AÇÃO_FERRAMENTA_MOVER,   mod->ferramenta == FERRAMENTA_MOVER,   false },
         { "RODAR",        AÇÃO_FERRAMENTA_RODAR,   mod->ferramenta == FERRAMENTA_RODAR,   false },
         { "ESCALAR",      AÇÃO_FERRAMENTA_ESCALAR, mod->ferramenta == FERRAMENTA_ESCALAR, true  },
@@ -4059,6 +4087,38 @@ static bool modelador_juntar_objetos_selecionados(Modelador *mod) {
     return true;
 }
 
+static void renderizar_pincel_escultura(Tela *tela, const Modelador *modelador, Matriz4 vp) {
+    const Estado_Escultura *esc = &modelador->escultura;
+    if (modelador->modo != MODO_ESCULTURA || !esc->centro_válido) {
+        return;
+    }
+
+    Vetor3 n = vetor3_normalizar(esc->normal_mundo);
+    Vetor3 ref = (matemática_absoluto(n.y) < 0.9f) ? (Vetor3){ 0.0f, 1.0f, 0.0f } : (Vetor3){ 1.0f, 0.0f, 0.0f };
+    Vetor3 tangente = vetor3_normalizar(vetor3_produto_vetorial(ref, n));
+    Vetor3 bitangente = vetor3_produto_vetorial(n, tangente);
+    Vetor3 centro_elevado = vetor3_somar(esc->centro_mundo, vetor3_escalar(n, 0.008f));
+
+    Cor_RGBA cor_anel = { .r = 80, .g = 210, .b = 255, .a = 255 };
+    if (esc->pincel == PINCEL_SUAVIZAR) cor_anel = (Cor_RGBA){ .r = 110, .g = 235, .b = 140, .a = 255 };
+    else if (esc->pincel == PINCEL_AGARRAR) cor_anel = (Cor_RGBA){ .r = 255, .g = 190, .b = 70, .a = 255 };
+
+    const uint32_t segmentos = 32;
+    Vetor3 anterior = { 0 };
+    for (uint32_t i = 0; i <= segmentos; ++i) {
+        float ang = (2.0f * (float)PI * (float)i) / (float)segmentos;
+        Vetor3 desl = vetor3_somar(
+            vetor3_escalar(tangente, matemática_cosseno(ang) * esc->raio),
+            vetor3_escalar(bitangente, matemática_seno(ang) * esc->raio)
+        );
+        Vetor3 atual = vetor3_somar(centro_elevado, desl);
+        if (i > 0) {
+            tela_desenhar_segmento_3d(tela, vp, modelador->câmara.plano_próximo, anterior, atual, cor_anel);
+        }
+        anterior = atual;
+    }
+}
+
 void modelador_renderizar_cena(Modelador *modelador) {
     Tela *tela = &modelador->tela;
     tela_limpar(tela, (Cor_RGBA){ .r = 32, .g = 35, .b = 40, .a = 255 });
@@ -4076,6 +4136,7 @@ void modelador_renderizar_cena(Modelador *modelador) {
         renderizar_normais_malha(tela, modelador, vp);
     }
     renderizar_sobreposição_edição(tela, modelador, vp);
+    renderizar_pincel_escultura(tela, modelador, vp);
     renderizar_gizmo(tela, modelador, vp);
 
     if (modelador->caixa_seleção.ativa) {
@@ -4445,6 +4506,244 @@ static bool modelador_selecionar_elemento(Modelador *modelador, Raio raio, bool 
     return false;
 }
 
+static void escultura_libertar(Estado_Escultura *esc) {
+    free(esc->posições_iniciais);
+    free(esc->pesos_agarrar);
+    esc->posições_iniciais = nullptr;
+    esc->pesos_agarrar = nullptr;
+    esc->contagem_capturada = 0;
+    esc->traço_ativo = false;
+}
+
+static bool raio_interseta_plano(Raio raio, Vetor3 ponto_plano, Vetor3 normal_plano, Vetor3 *ponto_saída) {
+    float denom = vetor3_produto_escalar(normal_plano, raio.direção);
+    if (matemática_absoluto(denom) < ÉPSILON) {
+        return false;
+    }
+    float t = vetor3_produto_escalar(vetor3_subtrair(ponto_plano, raio.origem), normal_plano) / denom;
+    if (t < 0.0f) {
+        return false;
+    }
+    if (ponto_saída) {
+        *ponto_saída = vetor3_somar(raio.origem, vetor3_escalar(raio.direção, t));
+    }
+    return true;
+}
+
+static Vetor3 transformar_ponto_inverso_objeto(const Objeto_3D *obj, Vetor3 ponto_mundo) {
+    Vetor3 rel = vetor3_subtrair(ponto_mundo, obj->posição);
+    Matriz4 rz = matriz4_rotação_z(-obj->rotação_rad.z);
+    Matriz4 ry = matriz4_rotação_y(-obj->rotação_rad.y);
+    Matriz4 rx = matriz4_rotação_x(-obj->rotação_rad.x);
+    Matriz4 rot_inv = matriz4_multiplicar(matriz4_multiplicar(rz, ry), rx);
+    Vetor3 sem_rot = transformar_ponto(rot_inv, rel);
+
+    return (Vetor3){
+        .x = (matemática_absoluto(obj->escala.x) > ÉPSILON) ? (sem_rot.x / obj->escala.x) : 0.0f,
+        .y = (matemática_absoluto(obj->escala.y) > ÉPSILON) ? (sem_rot.y / obj->escala.y) : 0.0f,
+        .z = (matemática_absoluto(obj->escala.z) > ÉPSILON) ? (sem_rot.z / obj->escala.z) : 0.0f
+    };
+}
+
+static void escultura_aplicar_agarrar(Estado_Escultura *esc, Objeto_3D *obj, Raio raio, Configuração_Espelho espelho) {
+    if (!esc->posições_iniciais || !esc->pesos_agarrar || esc->contagem_capturada != obj->malha.contagem_vértices) {
+        return;
+    }
+
+    Vetor3 ponto_plano = { 0.0f, 0.0f, 0.0f };
+    if (!raio_interseta_plano(raio, esc->plano_agarrar_ponto, esc->plano_agarrar_normal, &ponto_plano)) {
+        return;
+    }
+
+    Vetor3 centro_local_atual = transformar_ponto_inverso_objeto(obj, ponto_plano);
+    Vetor3 delta_local = vetor3_subtrair(centro_local_atual, esc->centro_local_início);
+    esc->centro_mundo = ponto_plano;
+
+    for (size_t i = 0; i < obj->malha.contagem_vértices; ++i) {
+        float peso = esc->pesos_agarrar[i];
+        if (peso <= 0.0f) continue;
+
+        Vetor3 pos_orig = esc->posições_iniciais[i];
+        Vetor3 pos_nova = vetor3_somar(pos_orig, vetor3_escalar(delta_local, peso));
+        obj->malha.vértices[i].posição = aplicar_recorte_espelho(pos_orig, pos_nova, espelho);
+    }
+    malha_recalcular_normais(&obj->malha);
+}
+
+static bool escultura_encontrar_impacto_superfície(const Objeto_3D *obj, Raio raio, Vetor3 *ponto_mundo, Vetor3 *normal_mundo) {
+    if (!obj || !obj->visível || obj->malha.contagem_triângulos == 0) {
+        return false;
+    }
+
+    Matriz4 mat_modelo = objeto_matriz_modelo(obj);
+    Matriz4 mat_rot = objeto_matriz_rotação(obj);
+    float menor_dist = 1e30f;
+    bool acertou = false;
+
+    for (size_t i = 0; i < obj->malha.contagem_triângulos; ++i) {
+        Triângulo tri = obj->malha.triângulos[i];
+        Vetor3 v0 = transformar_ponto(mat_modelo, obj->malha.vértices[tri.índices[0]].posição);
+        Vetor3 v1 = transformar_ponto(mat_modelo, obj->malha.vértices[tri.índices[1]].posição);
+        Vetor3 v2 = transformar_ponto(mat_modelo, obj->malha.vértices[tri.índices[2]].posição);
+
+        float dist = 0.0f;
+        if (raio_interseta_triângulo(raio, v0, v1, v2, &dist) && dist < menor_dist) {
+            menor_dist = dist;
+            *ponto_mundo = vetor3_somar(raio.origem, vetor3_escalar(raio.direção, dist));
+            *normal_mundo = transformar_direção(mat_rot, tri.normal_face);
+            acertou = true;
+        }
+    }
+    return acertou;
+}
+
+static float escultura_calcular_atenuação(float distância, float raio) {
+    if (raio <= ÉPSILON || distância >= raio) {
+        return 0.0f;
+    }
+    float t = 1.0f - (distância / raio);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+static bool escultura_iniciar_agarrar(Estado_Escultura *esc, const Objeto_3D *obj, Vetor3 centro_local, Vetor3 dir_câmara) {
+    size_t n = obj->malha.contagem_vértices;
+    if (n == 0) return false;
+
+    escultura_libertar(esc);
+    esc->posições_iniciais = malloc(n * sizeof(Vetor3));
+    esc->pesos_agarrar = malloc(n * sizeof(float));
+    if (!esc->posições_iniciais || !esc->pesos_agarrar) {
+        escultura_libertar(esc);
+        return false;
+    }
+
+    esc->contagem_capturada = n;
+    esc->centro_local_início = centro_local;
+    esc->plano_agarrar_ponto = esc->centro_mundo;
+    esc->plano_agarrar_normal = vetor3_normalizar(dir_câmara);
+
+    for (size_t i = 0; i < n; ++i) {
+        Vetor3 p = obj->malha.vértices[i].posição;
+        esc->posições_iniciais[i] = p;
+        float d = vetor3_comprimento(vetor3_subtrair(p, centro_local));
+        esc->pesos_agarrar[i] = escultura_calcular_atenuação(d, esc->raio);
+    }
+    return true;
+}
+
+static void escultura_aplicar_suavizar(const Estado_Escultura *esc, Malha *malha, Vetor3 centro_local, Configuração_Espelho espelho) {
+    size_t n_v = malha->contagem_vértices;
+    if (n_v == 0) return;
+
+    Vetor3 *soma_vizinhos = calloc(n_v, sizeof(Vetor3));
+    uint32_t *contagem = calloc(n_v, sizeof(uint32_t));
+    if (!soma_vizinhos || !contagem) {
+        free(soma_vizinhos);
+        free(contagem);
+        return;
+    }
+
+    for (size_t i = 0; i < malha->contagem_arestas; ++i) {
+        uint32_t a = malha->arestas[i].v0;
+        uint32_t b = malha->arestas[i].v1;
+        soma_vizinhos[a] = vetor3_somar(soma_vizinhos[a], malha->vértices[b].posição);
+        contagem[a]++;
+        soma_vizinhos[b] = vetor3_somar(soma_vizinhos[b], malha->vértices[a].posição);
+        contagem[b]++;
+    }
+
+    float fator = matemática_limitar(esc->força * 0.65f, 0.05f, 0.95f);
+    bool alterou = false;
+
+    for (size_t i = 0; i < n_v; ++i) {
+        if (contagem[i] == 0) continue;
+        Vetor3 pos = malha->vértices[i].posição;
+        float dist = vetor3_comprimento(vetor3_subtrair(pos, centro_local));
+        float peso = escultura_calcular_atenuação(dist, esc->raio);
+        if (peso <= 0.0f) continue;
+
+        Vetor3 média = vetor3_escalar(soma_vizinhos[i], 1.0f / (float)contagem[i]);
+        Vetor3 pos_nova = vetor3_somar(pos, vetor3_escalar(vetor3_subtrair(média, pos), fator * peso));
+        malha->vértices[i].posição = aplicar_recorte_espelho(pos, pos_nova, espelho);
+        alterou = true;
+    }
+
+    free(soma_vizinhos);
+    free(contagem);
+    if (alterou) {
+        malha_recalcular_normais(malha);
+    }
+}
+
+static void escultura_aplicar_insuflar(const Estado_Escultura *esc, Malha *malha, Vetor3 centro_local, Configuração_Espelho espelho) {
+    float sinal = esc->inverter ? -1.0f : 1.0f;
+    float amplitude = esc->força * esc->raio * 0.18f * sinal;
+    bool alterou = false;
+
+    for (size_t i = 0; i < malha->contagem_vértices; ++i) {
+        Vetor3 pos = malha->vértices[i].posição;
+        float dist = vetor3_comprimento(vetor3_subtrair(pos, centro_local));
+        float peso = escultura_calcular_atenuação(dist, esc->raio);
+        if (peso <= 0.0f) continue;
+
+        Vetor3 deslocamento = vetor3_escalar(malha->vértices[i].normal, amplitude * peso);
+        Vetor3 pos_nova = vetor3_somar(pos, deslocamento);
+        malha->vértices[i].posição = aplicar_recorte_espelho(pos, pos_nova, espelho);
+        alterou = true;
+    }
+
+    if (alterou) {
+        malha_recalcular_normais(malha);
+    }
+}
+
+static void modelador_processar_escultura(Modelador *modelador, bool clique_novo, bool soltou_botão) {
+    Estado_Escultura *esc = &modelador->escultura;
+    Objeto_3D *ativo = modelador_objeto_ativo(modelador);
+    esc->inverter = (SDL_GetModState() & SDL_KMOD_CTRL) != 0;
+
+    if (!ativo || modelador->rato.botão_direito || modelador->rato.botão_meio) {
+        esc->centro_válido = false;
+        if (soltou_botão) escultura_libertar(esc);
+        return;
+    }
+
+    Raio raio = câmara_gerar_raio(&modelador->câmara, (float)modelador->rato.x, (float)modelador->rato.y, modelador->tela.largura, modelador->tela.altura);
+
+    if (soltou_botão && esc->traço_ativo) {
+        escultura_libertar(esc);
+    }
+
+    if (esc->traço_ativo && esc->pincel == PINCEL_AGARRAR && modelador->rato.botão_esquerdo) {
+        escultura_aplicar_agarrar(esc, ativo, raio, modelador->espelho);
+        return;
+    }
+
+    esc->centro_válido = escultura_encontrar_impacto_superfície(ativo, raio, &esc->centro_mundo, &esc->normal_mundo);
+    if (!esc->centro_válido || !modelador->rato.botão_esquerdo) {
+        return;
+    }
+
+    Vetor3 centro_local = transformar_ponto_inverso_objeto(ativo, esc->centro_mundo);
+
+    if (clique_novo) {
+        esc->traço_ativo = true;
+        if (esc->pincel == PINCEL_AGARRAR) {
+            Vetor3 dir_câmara = vetor3_subtrair(modelador->câmara.posição, modelador->câmara.alvo);
+            escultura_iniciar_agarrar(esc, ativo, centro_local, dir_câmara);
+            return;
+        }
+    }
+
+    if (!esc->traço_ativo) return;
+
+    if (esc->pincel == PINCEL_SUAVIZAR || modelador->rato.shift_pressionado) {
+        escultura_aplicar_suavizar(esc, &ativo->malha, centro_local, modelador->espelho);
+    } else {
+        escultura_aplicar_insuflar(esc, &ativo->malha, centro_local, modelador->espelho);
+    }
+}
+
 void modelador_processar_interação(Modelador *modelador) {
     static bool botão_esquerdo_anterior = false;
     bool clique_novo = modelador->rato.botão_esquerdo && !botão_esquerdo_anterior;
@@ -4453,6 +4752,14 @@ void modelador_processar_interação(Modelador *modelador) {
 
     câmara_atualizar_órbita(&modelador->câmara, modelador->rato);
     Estado_Gizmo *gizmo = &modelador->gizmo;
+
+    if (modelador->modo == MODO_ESCULTURA) {
+        gizmo->visível = false;
+        gizmo->eixo_ativo = EIXO_NENHUM;
+        gizmo->eixo_sob_rato = EIXO_NENHUM;
+        modelador_processar_escultura(modelador, clique_novo, soltou_botão);
+        return;
+    }
 
     gizmo->visível = modelador_calcular_centro_gizmo(modelador, &gizmo->origem);
     if (gizmo->visível) {
@@ -4541,11 +4848,18 @@ static void janela_atualizar_título(const Aplicação *app) {
     if (mod->modo == MODO_FACE) nome_modo = "Face";
     else if (mod->modo == MODO_VÉRTICE) nome_modo = "Vértice";
     else if (mod->modo == MODO_ARESTA) nome_modo = "Aresta";
+    else if (mod->modo == MODO_ESCULTURA) nome_modo = "Escultura";
 
     const char *nome_ferramenta = "Selecionar";
-    if (mod->ferramenta == FERRAMENTA_MOVER) nome_ferramenta = "Mover";
-    else if (mod->ferramenta == FERRAMENTA_RODAR) nome_ferramenta = "Rodar";
-    else if (mod->ferramenta == FERRAMENTA_ESCALAR) nome_ferramenta = "Escalar";
+    if (mod->modo == MODO_ESCULTURA) {
+        if (mod->escultura.pincel == PINCEL_INSUFLAR) nome_ferramenta = "Insuflar [Q]";
+        else if (mod->escultura.pincel == PINCEL_SUAVIZAR) nome_ferramenta = "Suavizar [W]";
+        else if (mod->escultura.pincel == PINCEL_AGARRAR) nome_ferramenta = "Agarrar [H]";
+    } else {
+        if (mod->ferramenta == FERRAMENTA_MOVER) nome_ferramenta = "Mover";
+        else if (mod->ferramenta == FERRAMENTA_RODAR) nome_ferramenta = "Rodar";
+        else if (mod->ferramenta == FERRAMENTA_ESCALAR) nome_ferramenta = "Escalar";
+    }
 
     char título[256];
     size_t pos = 0;
@@ -4611,7 +4925,8 @@ static bool aplicação_inicializar(Aplicação *app, uint32_t largura, uint32_t
         .modo = MODO_OBJETO,
         .ferramenta = FERRAMENTA_MOVER,
         .em_execução = true,
-        .espelho = { .ativo = false, .eixo = EIXO_X, .recorte_central = true, .tolerância_fusão = 0.02f }
+        .espelho = { .ativo = false, .eixo = EIXO_X, .recorte_central = true, .tolerância_fusão = 0.02f },
+        .escultura = { .pincel = PINCEL_INSUFLAR, .raio = 0.45f, .força = 0.35f }
     };
 
     if (!tela_inicializar(&app->modelador.tela, largura, altura)) {
@@ -4626,6 +4941,33 @@ static bool aplicação_inicializar(Aplicação *app, uint32_t largura, uint32_t
     }
 
     return true;
+}
+
+static bool aplicação_processar_tecla_escultura(Modelador *mod, SDL_Keycode tecla) {
+    if (mod->modo != MODO_ESCULTURA) {
+        return false;
+    }
+
+    Estado_Escultura *esc = &mod->escultura;
+    switch (tecla) {
+        case SDLK_Q: esc->pincel = PINCEL_INSUFLAR; return true;
+        case SDLK_W: esc->pincel = PINCEL_SUAVIZAR; return true;
+        case SDLK_H: esc->pincel = PINCEL_AGARRAR;  return true;
+        case SDLK_LEFTBRACKET:
+            esc->raio = matemática_limitar(esc->raio - 0.05f, 0.05f, 5.0f);
+            return true;
+        case SDLK_RIGHTBRACKET:
+            esc->raio = matemática_limitar(esc->raio + 0.05f, 0.05f, 5.0f);
+            return true;
+        case SDLK_MINUS: case SDLK_KP_MINUS:
+            esc->força = matemática_limitar(esc->força - 0.05f, 0.05f, 1.0f);
+            return true;
+        case SDLK_EQUALS: case SDLK_KP_PLUS:
+            esc->força = matemática_limitar(esc->força + 0.05f, 0.05f, 1.0f);
+            return true;
+        default:
+            return false;
+    }
 }
 
 static void aplicação_executar_fusão_teclado(Aplicação *app) {
@@ -4694,6 +5036,7 @@ static void aplicação_executar_ação_barra(Aplicação *app, Ação_Barra aç
         case AÇÃO_MODO_FACE:          mod->modo = MODO_FACE; break;
         case AÇÃO_MODO_VÉRTICE:       mod->modo = MODO_VÉRTICE; break;
         case AÇÃO_MODO_ARESTA:        mod->modo = MODO_ARESTA; break;
+        case AÇÃO_MODO_ESCULTURA:     mod->modo = MODO_ESCULTURA; break;
         case AÇÃO_FERRAMENTA_MOVER:   mod->ferramenta = FERRAMENTA_MOVER; break;
         case AÇÃO_FERRAMENTA_RODAR:   mod->ferramenta = FERRAMENTA_RODAR; break;
         case AÇÃO_FERRAMENTA_ESCALAR: mod->ferramenta = FERRAMENTA_ESCALAR; break;
@@ -5590,6 +5933,10 @@ static void aplicação_processar_teclado(Aplicação *app, SDL_KeyboardEvent te
         return;
     }
 
+    if (aplicação_processar_tecla_escultura(mod, tecla.key)) {
+        return;
+    }
+
     if (ctrl && tecla.key == SDLK_J && mod->modo == MODO_OBJETO) {
         if (modelador_juntar_objetos_selecionados(mod) && (ativo = modelador_objeto_ativo(mod))) {
             histórico_libertar(&app->histórico);
@@ -5630,6 +5977,7 @@ static void aplicação_processar_teclado(Aplicação *app, SDL_KeyboardEvent te
         case SDLK_2: mod->modo = MODO_VÉRTICE; break;
         case SDLK_3: mod->modo = MODO_ARESTA; break;
         case SDLK_4: mod->modo = MODO_OBJETO; break;
+        case SDLK_5: mod->modo = MODO_ESCULTURA; break;
         case SDLK_V: mod->modo_visualização = (Modo_Visualização)((mod->modo_visualização + 1) % VISTA_CONTAGEM); break;
         case SDLK_G:
             entrada_numérica_iniciar(app, FERRAMENTA_MOVER, EIXO_X);
@@ -5817,6 +6165,12 @@ static void aplicação_atualizar_e_renderizar(Aplicação *app) {
     }
     app->eixo_gizmo_anterior = mod->gizmo.eixo_ativo;
 
+    if (ativo && mod->modo == MODO_ESCULTURA &&
+        app->traço_escultura_anterior && !mod->escultura.traço_ativo) {
+        histórico_registar(&app->histórico, &ativo->malha);
+    }
+    app->traço_escultura_anterior = mod->escultura.traço_ativo;
+
     janela_atualizar_título(app);
     modelador_renderizar_cena(mod);
 
@@ -5830,6 +6184,7 @@ static void aplicação_atualizar_e_renderizar(Aplicação *app) {
 }
 
 static void aplicação_libertar(Aplicação *app) {
+    escultura_libertar(&app->modelador.escultura);
     histórico_libertar(&app->histórico);
     modelador_libertar_objetos(&app->modelador);
     tela_libertar(&app->modelador.tela);
@@ -5884,14 +6239,25 @@ int main(int argc, char *argv[]) {
  *   - Arrastar no Vazio         : Seleção por Caixa (retângulo 2D no ecrã)
  *   - Shift + Caixa             : Acumular elementos/objetos da caixa na seleção atual
  *
- * MODOS DE EDIÇÃO E VISUALIZAÇÃO (Teclado):
+ * MODOS DE EDIÇÃO E VISUALIZAÇÃO (Teclado / Barra Superior):
  *   - [Tab] : Alternar entre Modo Objeto e Modo Face
  *   - [1]   : Modo Face
  *   - [2]   : Modo Vértice
  *   - [3]   : Modo Aresta
  *   - [4]   : Modo Objeto
+ *   - [5]   : Modo Escultura
  *   - [V]   : Alternar Modo de Visualização (Sólido+Arame / Sólido / Arame / Raio-X / Normais)
  *   - [N]   : Alternar entre sombreamento suave e plano
+ *
+ * MODO ESCULTURA (Objeto Ativo):
+ *   - Botão Esquerdo (arrastar) : Aplicar pincel ativo na superfície da malha
+ *   - [Q]                       : Pincel Insuflar (desloca vértices ao longo da normal)
+ *   - [W]                       : Pincel Suavizar (média laplaciana dos vizinhos)
+ *   - [H]                       : Pincel Agarrar (arrasta área no plano da câmara)
+ *   - Ctrl + Botão Esquerdo     : Inverter direção do pincel Insuflar (esculpir para dentro)
+ *   - Shift + Botão Esquerdo    : Suavização rápida temporária durante o traço
+ *   - [[] / []]                 : Diminuir / Aumentar raio do pincel
+ *   - [-] / [+]                 : Diminuir / Aumentar força do pincel
  *
  * FERRAMENTAS DO GIZMO E ENTRADA NUMÉRICA MODAL:
  *   - [G] : Ferramenta Mover (Translação) e inicia modo numérico
