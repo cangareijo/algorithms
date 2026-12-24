@@ -184,6 +184,8 @@ typedef struct {
 } Tela;
 
 constexpr int TAXA_AMOSTRAGEM_ÁUDIO = 44100;
+constexpr int VIDAS_INICIAIS = 3;
+constexpr float DURAÇÃO_INVULNERABILIDADE = 1.6f;
 
 typedef enum {
     SOM_SALTO = 0,
@@ -201,6 +203,7 @@ typedef enum {
     SOM_DISPARO_CANHÃO,
     SOM_CHAVE,
     SOM_FECHADURA,
+    SOM_DANO,
 } TipoSom;
 
 typedef enum {
@@ -309,6 +312,10 @@ typedef struct {
     Projétil projéteis[MÁX_PROJÉTEIS];
 
     int pontuação;
+    int vidas;
+    float tempo_invulnerável;
+    float tempo_nível;
+
     PontoControlo pontos_controlo[MÁX_PONTOS_CONTROLO];
     size_t total_pontos_controlo;
     bool colecionáveis_guardados[MÁX_COLECIONÁVEIS];
@@ -1904,6 +1911,11 @@ void tocar_som(SistemaÁudio* áudio, TipoSom tipo) {
             novo.freq_inicial = 330.0f; novo.freq_final = 660.0f;
             novo.volume = 0.22f; novo.duração = 0.28f;
             break;
+        case SOM_DANO:
+            novo.onda = ONDA_QUADRADA;
+            novo.freq_inicial = 210.0f; novo.freq_final = 85.0f;
+            novo.volume = 0.26f; novo.duração = 0.24f;
+            break;
     }
 
     for (size_t i = 0; i < MÁX_CANAIS_ÁUDIO; i++) {
@@ -2513,26 +2525,48 @@ static void desenhar_número_2d(Tela* tela, int número, int x, int y, int escal
     }
 }
 
-static void renderizar_hud(Tela* tela, const EstadoJogo* jogo) {
-    // Painel de pontuação e colecionáveis (canto superior esquerdo)
-    desenhar_retângulo_2d(tela, 16, 16, 196, 54, 0x1D3557FF);
-    desenhar_retângulo_2d(tela, 18, 18, 192, 50, 0x0B132BFF);
+static void desenhar_dois_dígitos_2d(Tela* tela, int valor, int x, int y, int escala, uint32_t cor) {
+    int v = (valor < 0) ? 0 : (valor > 99 ? 99 : valor);
+    desenhar_dígito_2d(tela, v / 10, x, y, escala, cor);
+    desenhar_dígito_2d(tela, v % 10, x + 4 * escala, y, escala, cor);
+}
 
-    desenhar_retângulo_2d(tela, 28, 26, 12, 12, 0x06D6A0FF);
+static void renderizar_hud(Tela* tela, const EstadoJogo* jogo) {
+    // Painel esquerdo: vidas, colecionáveis, pontuação e chaves
+    desenhar_retângulo_2d(tela, 16, 16, 206, 76, 0x1D3557FF);
+    desenhar_retângulo_2d(tela, 18, 18, 202, 72, 0x0B132BFF);
+
+    for (int v = 0; v < VIDAS_INICIAIS; v++) {
+        uint32_t cor_vida = (v < jogo->vidas) ? 0xE63946FF : 0x3A506BFF;
+        desenhar_retângulo_2d(tela, 28 + v * 22, 25, 16, 14, cor_vida);
+    }
+
     for (size_t i = 0; i < jogo->total_colecionáveis; i++) {
         uint32_t cor_slot = jogo->colecionáveis[i].coletado ? 0x06D6A0FF : 0x3A506BFF;
-        desenhar_retângulo_2d(tela, 48 + (int)i * 18, 28, 13, 8, cor_slot);
+        desenhar_retângulo_2d(tela, 28 + (int)i * 22, 46, 16, 8, cor_slot);
     }
 
-    desenhar_número_2d(tela, jogo->pontuação, 28, 45, 3, 0xFFD166FF);
+    desenhar_número_2d(tela, jogo->pontuação, 28, 62, 3, 0xFFD166FF);
 
-    // Ícones das chaves possuídas no canto inferior do painel esquerdo
     for (size_t i = 0; i < jogo->total_chaves; i++) {
         uint32_t cor_chave = jogo->chaves[i].coletada ? jogo->chaves[i].cor : 0x3A506BFF;
-        desenhar_retângulo_2d(tela, 148 + (int)i * 22, 46, 14, 14, cor_chave);
+        desenhar_retângulo_2d(tela, 156 + (int)i * 22, 62, 14, 14, cor_chave);
     }
 
-    // Indicador de nível atual (canto superior direito)
+    // Painel central superior: cronómetro do nível (MM:SS)
+    int segundos_totais = (int)jogo->tempo_nível;
+    int minutos  = segundos_totais / 60;
+    int segundos = segundos_totais % 60;
+    int x_crono  = (tela->largura - 116) / 2;
+
+    desenhar_retângulo_2d(tela, x_crono, 16, 116, 36, 0x1D3557FF);
+    desenhar_retângulo_2d(tela, x_crono + 2, 18, 112, 32, 0x0B132BFF);
+    desenhar_dois_dígitos_2d(tela, minutos, x_crono + 14, 26, 3, 0xF1FAEEFF);
+    desenhar_retângulo_2d(tela, x_crono + 56, 29, 3, 3, 0xFFD166FF);
+    desenhar_retângulo_2d(tela, x_crono + 56, 36, 3, 3, 0xFFD166FF);
+    desenhar_dois_dígitos_2d(tela, segundos, x_crono + 66, 26, 3, 0xF1FAEEFF);
+
+    // Painel direito: indicador de nível atual
     int x_painel = tela->largura - 88;
     desenhar_retângulo_2d(tela, x_painel, 16, 72, 36, 0x1D3557FF);
     desenhar_retângulo_2d(tela, x_painel + 2, 18, 68, 32, 0x0B132BFF);
@@ -2604,6 +2638,49 @@ static void reiniciar_entidades_nível(EstadoJogo* jogo, bool restaurar_colecion
     }
 }
 
+static void aplicar_dano_jogador(
+    EstadoJogo* jogo,
+    SistemaÁudio* áudio,
+    Vetor3 origem_perigo,
+    bool queda_abismo
+) {
+    if (!queda_abismo && jogo->tempo_invulnerável > 0.0f) return;
+
+    jogo->vidas--;
+    emitir_partículas(jogo, jogo->jogador.posição, (Vetor3){ 0.0f, 2.5f, 0.0f }, 16, 0xE63946FF);
+
+    if (jogo->vidas <= 0) {
+        tocar_som(áudio, SOM_QUEDA);
+        jogo->pontuação = (jogo->pontuação >= 300) ? (jogo->pontuação - 300) : 0;
+        carregar_nível(jogo, jogo->nível_atual);
+        return;
+    }
+
+    if (queda_abismo) {
+        tocar_som(áudio, SOM_QUEDA);
+        reiniciar_entidades_nível(jogo, true);
+        jogo->jogador.posição          = jogo->posição_inicial_jogador;
+        jogo->jogador.velocidade       = (Vetor3){ 0.0f, 0.0f, 0.0f };
+        jogo->jogador.saltos_restantes = 1;
+        jogo->jogador.a_planar         = false;
+        jogo->tempo_invulnerável       = DURAÇÃO_INVULNERABILIDADE;
+        return;
+    }
+
+    tocar_som(áudio, SOM_DANO);
+    jogo->tempo_invulnerável = DURAÇÃO_INVULNERABILIDADE;
+
+    Vetor3 recuo = vetor3_subtrair(jogo->jogador.posição, origem_perigo);
+    recuo.y = 0.0f;
+    recuo = vetor3_normalizar(recuo);
+
+    jogo->jogador.velocidade.x = recuo.x * 6.5f;
+    jogo->jogador.velocidade.y = 7.5f;
+    jogo->jogador.velocidade.z = recuo.z * 6.5f;
+    jogo->jogador.no_chão      = false;
+    jogo->jogador.a_planar     = false;
+}
+
 static void atualizar_inimigos(EstadoJogo* jogo, SistemaÁudio* áudio, float delta_tempo) {
     constexpr float IMPULSO_PISAR = 13.5f;
     constexpr int PONTOS_INIMIGO  = 250;
@@ -2641,13 +2718,7 @@ static void atualizar_inimigos(EstadoJogo* jogo, SistemaÁudio* áudio, float de
             emitir_partículas(jogo, inimigo->posição, (Vetor3){ 0.0f, 2.5f, 0.0f }, 14, 0xD90429FF);
             tocar_som(áudio, SOM_DERROTAR_INIMIGO);
         } else {
-            emitir_partículas(jogo, jogo->jogador.posição, (Vetor3){ 0.0f, 2.0f, 0.0f }, 16, 0xE63946FF);
-            tocar_som(áudio, SOM_QUEDA);
-            reiniciar_entidades_nível(jogo, true);
-            jogo->jogador.posição = jogo->posição_inicial_jogador;
-            jogo->jogador.velocidade = (Vetor3){ 0.0f, 0.0f, 0.0f };
-            jogo->jogador.saltos_restantes = 1;
-            jogo->jogador.a_planar = false;
+            aplicar_dano_jogador(jogo, áudio, inimigo->posição, false);
             return;
         }
     }
@@ -3020,13 +3091,8 @@ static void atualizar_canhões_e_projéteis(EstadoJogo* jogo, SistemaÁudio* áu
         }
 
         if (p->ativo && verificar_colisão_aabb(jogo->jogador, hitbox)) {
-            tocar_som(áudio, SOM_QUEDA);
-            emitir_partículas(jogo, jogo->jogador.posição, (Vetor3){ 0.0f, 2.5f, 0.0f }, 14, 0xE63946FF);
-            reiniciar_entidades_nível(jogo, true);
-            jogo->jogador.posição          = jogo->posição_inicial_jogador;
-            jogo->jogador.velocidade       = (Vetor3){ 0.0f, 0.0f, 0.0f };
-            jogo->jogador.saltos_restantes = 1;
-            jogo->jogador.a_planar         = false;
+            p->ativo = false;
+            aplicar_dano_jogador(jogo, áudio, p->posição, false);
             return;
         }
     }
@@ -3107,6 +3173,9 @@ void carregar_nível(EstadoJogo* jogo, size_t índice_nível) {
     jogo->posição_inicial_jogador = def.posição_inicial;
     jogo->cor_céu = def.cor_céu;
     jogo->pontuação_guardada = jogo->pontuação;
+    jogo->vidas = VIDAS_INICIAIS;
+    jogo->tempo_invulnerável = 0.0f;
+    jogo->tempo_nível = 0.0f;
 
     for (size_t i = 0; i < MÁX_COLECIONÁVEIS; i++) {
         jogo->colecionáveis_guardados[i] = false;
@@ -3162,11 +3231,15 @@ void atualizar_jogo(
     float delta_tempo
 ) {
     jogo->tempo_decorrido += delta_tempo;
+    jogo->tempo_nível     += delta_tempo;
+    if (jogo->tempo_invulnerável > 0.0f) {
+        jogo->tempo_invulnerável = máximo(0.0f, jogo->tempo_invulnerável - delta_tempo);
+    }
 
-    bool estava_no_chão        = jogo->jogador.no_chão;
-    bool estava_na_parede      = jogo->jogador.na_parede;
-    int saltos_antes           = jogo->jogador.saltos_restantes;
-    float velocidade_y_antes   = jogo->jogador.velocidade.y;
+    bool estava_no_chão      = jogo->jogador.no_chão;
+    bool estava_na_parede    = jogo->jogador.na_parede;
+    int saltos_antes         = jogo->jogador.saltos_restantes;
+    float velocidade_y_antes = jogo->jogador.velocidade.y;
 
     atualizar_interruptores(jogo, áudio, delta_tempo);
     atualizar_plataformas(jogo->plataformas, jogo->total_plataformas, jogo->tempo_decorrido, delta_tempo);
@@ -3175,41 +3248,23 @@ void atualizar_jogo(
     resolver_colisões_jogador(&jogo->jogador, jogo->plataformas, jogo->total_plataformas, áudio, delta_tempo);
 
     if (saltos_antes > 0 && jogo->jogador.saltos_restantes == 0 && !jogo->jogador.no_chão) {
-        Vetor3 pés = {
-            jogo->jogador.posição.x,
-            jogo->jogador.posição.y - jogo->jogador.tamanho.y,
-            jogo->jogador.posição.z
-        };
+        Vetor3 pés = { jogo->jogador.posição.x, jogo->jogador.posição.y - jogo->jogador.tamanho.y, jogo->jogador.posição.z };
         emitir_partículas(jogo, pés, (Vetor3){ 0.0f, -1.5f, 0.0f }, 8, 0x00F5D4FF);
     }
 
     if (jogo->jogador.a_planar) {
-        Vetor3 pés = {
-            jogo->jogador.posição.x,
-            jogo->jogador.posição.y - jogo->jogador.tamanho.y,
-            jogo->jogador.posição.z
-        };
+        Vetor3 pés = { jogo->jogador.posição.x, jogo->jogador.posição.y - jogo->jogador.tamanho.y, jogo->jogador.posição.z };
         emitir_partículas(jogo, pés, (Vetor3){ 0.0f, -0.5f, 0.0f }, 1, 0xF1FAEEFF);
     }
 
     if (!estava_no_chão && jogo->jogador.no_chão && velocidade_y_antes < -3.5f) {
-        Vetor3 pés = {
-            jogo->jogador.posição.x,
-            jogo->jogador.posição.y - jogo->jogador.tamanho.y,
-            jogo->jogador.posição.z
-        };
+        Vetor3 pés = { jogo->jogador.posição.x, jogo->jogador.posição.y - jogo->jogador.tamanho.y, jogo->jogador.posição.z };
         emitir_partículas(jogo, pés, (Vetor3){ 0.0f, 0.5f, 0.0f }, 8, 0xF1FAEEFF);
         tocar_som(áudio, SOM_ATERRAGEM);
     }
 
     if (estava_na_parede && !jogo->jogador.na_parede && jogo->jogador.tempo_salto_parede > 0.15f) {
-        emitir_partículas(
-            jogo,
-            jogo->jogador.posição,
-            vetor3_escalar(jogo->jogador.normal_parede, 2.0f),
-            6,
-            0xA8DADCFF
-        );
+        emitir_partículas(jogo, jogo->jogador.posição, vetor3_escalar(jogo->jogador.normal_parede, 2.0f), 6, 0xA8DADCFF);
     }
 
     atualizar_pontos_controlo(jogo, áudio);
@@ -3224,17 +3279,13 @@ void atualizar_jogo(
     jogo->objetivo.rotação.x = matemática_normalizar_ângulo(jogo->objetivo.rotação.x + 0.9f * delta_tempo);
 
     if (verificar_colisão_aabb(jogo->jogador, jogo->objetivo)) {
-        jogo->pontuação += 500;
+        int bónus_tempo = (jogo->tempo_nível < 60.0f) ? (int)((60.0f - jogo->tempo_nível) * 10.0f) : 0;
+        jogo->pontuação += 500 + bónus_tempo;
         tocar_som(áudio, SOM_OBJETIVO);
         carregar_nível(jogo, jogo->nível_atual + 1);
         emitir_partículas(jogo, jogo->jogador.posição, (Vetor3){ 0.0f, 3.0f, 0.0f }, 20, 0xFFD166FF);
     } else if (jogo->jogador.posição.y < -15.0f) {
-        tocar_som(áudio, SOM_QUEDA);
-        reiniciar_entidades_nível(jogo, true);
-        jogo->jogador.posição          = jogo->posição_inicial_jogador;
-        jogo->jogador.velocidade       = (Vetor3){ 0.0f, 0.0f, 0.0f };
-        jogo->jogador.saltos_restantes = 1;
-        jogo->jogador.a_planar         = false;
+        aplicar_dano_jogador(jogo, áudio, jogo->jogador.posição, true);
     }
 }
 
@@ -3275,7 +3326,13 @@ void renderizar_jogo(Tela* tela, const EstadoJogo* jogo) {
     renderizar_canhões_e_projéteis(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
     renderizar_ventoinhas(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
     renderizar_interruptores(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
-    desenhar_caixa(tela, jogo->jogador, vista_projeção, DIREÇÃO_LUZ, TEXTURA_NENHUMA, 0.0f);
+
+    bool jogador_visível = (jogo->tempo_invulnerável <= 0.0f) ||
+                           (matemática_seno(jogo->tempo_decorrido * 38.0f) > 0.0f);
+    if (jogador_visível) {
+        desenhar_caixa(tela, jogo->jogador, vista_projeção, DIREÇÃO_LUZ, TEXTURA_NENHUMA, 0.0f);
+    }
+
     renderizar_partículas(tela, jogo->partículas, MÁX_PARTÍCULAS, vista_projeção, DIREÇÃO_LUZ);
 
     for (size_t i = 0; i < jogo->total_plataformas; i++) {
