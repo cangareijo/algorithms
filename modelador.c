@@ -245,6 +245,32 @@ typedef struct {
     size_t comprimento;
 } Entrada_Numérica;
 
+typedef enum Ação_Barra : uint8_t {
+    AÇÃO_NENHUMA = 0,
+    AÇÃO_MODO_OBJETO,
+    AÇÃO_MODO_FACE,
+    AÇÃO_MODO_VÉRTICE,
+    AÇÃO_MODO_ARESTA,
+    AÇÃO_FERRAMENTA_MOVER,
+    AÇÃO_FERRAMENTA_RODAR,
+    AÇÃO_FERRAMENTA_ESCALAR,
+    AÇÃO_ALTERNAR_VISTA,
+    AÇÃO_ALTERNAR_ESPELHO,
+    AÇÃO_ADICIONAR_CUBO,
+    AÇÃO_ADICIONAR_PLANO,
+    AÇÃO_ADICIONAR_CILINDRO,
+    AÇÃO_ADICIONAR_ESFERA
+} Ação_Barra;
+
+typedef struct {
+    int32_t x, y, largura, altura;
+    const char *rótulo;
+    Ação_Barra ação;
+    bool ativo;
+} Botão_Barra;
+
+constexpr int32_t ALTURA_BARRA_SUPERIOR = 32;
+
 typedef struct {
     SDL_Window *janela;
     SDL_Renderer *renderizador_sdl;
@@ -2727,6 +2753,60 @@ void histórico_libertar(Histórico_Ações *histórico) {
     histórico->atual = 0;
 }
 
+static void obter_glifo_5x7(uint32_t código, uint8_t linhas[7]) {
+    const uint8_t espaço[7] = { 0, 0, 0, 0, 0, 0, 0 };
+    memória_copiar(linhas, espaço, 7);
+
+    switch (código) {
+        case 'A': case 0xC1: case 0xC0: case 0xC2: case 0xC3: {
+            const uint8_t g[7] = { 0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11 };
+            memória_copiar(linhas, g, 7); break;
+        }
+        case 'B': { const uint8_t g[7] = { 0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E }; memória_copiar(linhas, g, 7); break; }
+        case 'C': case 0xC7: { const uint8_t g[7] = { 0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E }; memória_copiar(linhas, g, 7); break; }
+        case 'D': { const uint8_t g[7] = { 0x1C, 0x12, 0x11, 0x11, 0x11, 0x12, 0x1C }; memória_copiar(linhas, g, 7); break; }
+        case 'E': case 0xC9: case 0xCA: { const uint8_t g[7] = { 0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F }; memória_copiar(linhas, g, 7); break; }
+        case 'F': { const uint8_t g[7] = { 0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10 }; memória_copiar(linhas, g, 7); break; }
+        case 'G': { const uint8_t g[7] = { 0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F }; memória_copiar(linhas, g, 7); break; }
+        case 'H': { const uint8_t g[7] = { 0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11 }; memória_copiar(linhas, g, 7); break; }
+        case 'I': case 0xCD: { const uint8_t g[7] = { 0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E }; memória_copiar(linhas, g, 7); break; }
+        case 'J': { const uint8_t g[7] = { 0x07, 0x02, 0x02, 0x02, 0x02, 0x12, 0x0C }; memória_copiar(linhas, g, 7); break; }
+        case 'L': { const uint8_t g[7] = { 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F }; memória_copiar(linhas, g, 7); break; }
+        case 'M': { const uint8_t g[7] = { 0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11 }; memória_copiar(linhas, g, 7); break; }
+        case 'N': { const uint8_t g[7] = { 0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11 }; memória_copiar(linhas, g, 7); break; }
+        case 'O': case 0xD3: case 0xD4: case 0xD5: { const uint8_t g[7] = { 0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E }; memória_copiar(linhas, g, 7); break; }
+        case 'P': { const uint8_t g[7] = { 0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10 }; memória_copiar(linhas, g, 7); break; }
+        case 'R': { const uint8_t g[7] = { 0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11 }; memória_copiar(linhas, g, 7); break; }
+        case 'S': { const uint8_t g[7] = { 0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E }; memória_copiar(linhas, g, 7); break; }
+        case 'T': { const uint8_t g[7] = { 0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04 }; memória_copiar(linhas, g, 7); break; }
+        case 'U': case 0xDA: { const uint8_t g[7] = { 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E }; memória_copiar(linhas, g, 7); break; }
+        case 'V': { const uint8_t g[7] = { 0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04 }; memória_copiar(linhas, g, 7); break; }
+        case 'X': { const uint8_t g[7] = { 0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11 }; memória_copiar(linhas, g, 7); break; }
+        case 'Y': { const uint8_t g[7] = { 0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04 }; memória_copiar(linhas, g, 7); break; }
+        case 'Z': { const uint8_t g[7] = { 0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F }; memória_copiar(linhas, g, 7); break; }
+        case '+': { const uint8_t g[7] = { 0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00 }; memória_copiar(linhas, g, 7); break; }
+        case '-': { const uint8_t g[7] = { 0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00 }; memória_copiar(linhas, g, 7); break; }
+        case ':': { const uint8_t g[7] = { 0x00, 0x04, 0x04, 0x00, 0x04, 0x04, 0x00 }; memória_copiar(linhas, g, 7); break; }
+        default: break;
+    }
+}
+
+static uint32_t ler_próximo_código_utf8(const char **cursor) {
+    const uint8_t *p = (const uint8_t *)(*cursor);
+    if (*p == 0) return 0;
+
+    uint32_t código = *p++;
+    if ((código & 0xE0) == 0xC0 && (*p & 0xC0) == 0x80) {
+        código = ((código & 0x1F) << 6) | (*p++ & 0x3F);
+    }
+
+    if (código >= 'a' && código <= 'z') código -= 32;
+    else if (código >= 0xE0 && código <= 0xFE) código -= 32;
+
+    *cursor = (const char *)p;
+    return código;
+}
+
 /* ============================================================================
  * SECÇÃO 4: RENDERIZADOR POR SOFTWARE
  * ============================================================================ */
@@ -3353,6 +3433,66 @@ void tela_desenhar_triângulo_transparente(
     }
 }
 
+static void tela_desenhar_retângulo_preenchido(Tela *tela, int32_t x, int32_t y, int32_t largura, int32_t altura, Cor_RGBA cor) {
+    int32_t x0 = x < 0 ? 0 : x;
+    int32_t y0 = y < 0 ? 0 : y;
+    int32_t x1 = (x + largura > (int32_t)tela->largura) ? (int32_t)tela->largura : (x + largura);
+    int32_t y1 = (y + altura > (int32_t)tela->altura) ? (int32_t)tela->altura : (y + altura);
+
+    for (int32_t py = y0; py < y1; ++py) {
+        size_t linha = (size_t)py * (size_t)tela->largura;
+        for (int32_t px = x0; px < x1; ++px) {
+            tela->píxeis[linha + (size_t)px] = cor.valor;
+        }
+    }
+}
+
+static void tela_desenhar_contorno_retângulo(Tela *tela, int32_t x, int32_t y, int32_t largura, int32_t altura, Cor_RGBA cor) {
+    if (largura <= 0 || altura <= 0) return;
+    tela_desenhar_linha(tela, x, y, x + largura - 1, y, cor);
+    tela_desenhar_linha(tela, x, y + altura - 1, x + largura - 1, y + altura - 1, cor);
+    tela_desenhar_linha(tela, x, y, x, y + altura - 1, cor);
+    tela_desenhar_linha(tela, x + largura - 1, y, x + largura - 1, y + altura - 1, cor);
+}
+
+static void tela_desenhar_texto(Tela *tela, int32_t x, int32_t y, const char *texto, Cor_RGBA cor, int32_t escala) {
+    int32_t cursor_x = x;
+    const char *p = texto;
+
+    while (*p != '\0') {
+        uint32_t código = ler_próximo_código_utf8(&p);
+        uint8_t glifo[7];
+        obter_glifo_5x7(código, glifo);
+
+        for (int32_t linha = 0; linha < 7; ++linha) {
+            for (int32_t col = 0; col < 5; ++col) {
+                if ((glifo[linha] >> (4 - col)) & 1U) {
+                    tela_desenhar_retângulo_preenchido(
+                        tela,
+                        cursor_x + col * escala,
+                        y + linha * escala,
+                        escala,
+                        escala,
+                        cor
+                    );
+                }
+            }
+        }
+        cursor_x += 6 * escala;
+    }
+}
+
+static int32_t texto_largura_píxeis(const char *texto, int32_t escala) {
+    int32_t contagem = 0;
+    const char *p = texto;
+    while (*p != '\0') {
+        ler_próximo_código_utf8(&p);
+        contagem++;
+    }
+    return contagem > 0 ? (contagem * 6 - 1) * escala : 0;
+}
+
+
 static const Objeto_3D *modelador_objeto_ativo_const(const Modelador *mod) {
     if (!mod || mod->contagem_objetos == 0 || mod->índice_ativo >= mod->contagem_objetos) {
         return nullptr;
@@ -3629,6 +3769,100 @@ static void renderizar_gizmo(Tela *tela, const Modelador *modelador, Matriz4 vp)
     }
 }
 
+static size_t barra_superior_obter_botões(const Modelador *mod, Botão_Barra botões[16]) {
+    const char *rótulo_vista = "VISTA: SOL+AR";
+    if (mod->modo_visualização == VISTA_SÓLIDO)       rótulo_vista = "VISTA: SOLIDO";
+    else if (mod->modo_visualização == VISTA_ARAME)   rótulo_vista = "VISTA: ARAME";
+    else if (mod->modo_visualização == VISTA_RAIO_X)  rótulo_vista = "VISTA: RAIO-X";
+    else if (mod->modo_visualização == VISTA_NORMAIS) rótulo_vista = "VISTA: NORMAIS";
+
+    const char *rótulo_espelho = "ESPELHO: OFF";
+    if (mod->espelho.ativo) {
+        rótulo_espelho = (mod->espelho.eixo == EIXO_X) ? "ESPELHO: X"
+                       : (mod->espelho.eixo == EIXO_Y ? "ESPELHO: Y" : "ESPELHO: Z");
+    }
+
+    const struct { const char *rótulo; Ação_Barra ação; bool ativo; bool separador; } itens[] = {
+        { "OBJETO",       AÇÃO_MODO_OBJETO,        mod->modo == MODO_OBJETO,          false },
+        { "FACE",         AÇÃO_MODO_FACE,          mod->modo == MODO_FACE,            false },
+        { "VÉRTICE",      AÇÃO_MODO_VÉRTICE,       mod->modo == MODO_VÉRTICE,         false },
+        { "ARESTA",       AÇÃO_MODO_ARESTA,        mod->modo == MODO_ARESTA,          true  },
+        { "MOVER",        AÇÃO_FERRAMENTA_MOVER,   mod->ferramenta == FERRAMENTA_MOVER,   false },
+        { "RODAR",        AÇÃO_FERRAMENTA_RODAR,   mod->ferramenta == FERRAMENTA_RODAR,   false },
+        { "ESCALAR",      AÇÃO_FERRAMENTA_ESCALAR, mod->ferramenta == FERRAMENTA_ESCALAR, true  },
+        { rótulo_vista,   AÇÃO_ALTERNAR_VISTA,     false,                             false },
+        { rótulo_espelho, AÇÃO_ALTERNAR_ESPELHO,   mod->espelho.ativo,                true  },
+        { "+CUBO",        AÇÃO_ADICIONAR_CUBO,     false,                             false },
+        { "+PLANO",       AÇÃO_ADICIONAR_PLANO,    false,                             false },
+        { "+CILINDRO",    AÇÃO_ADICIONAR_CILINDRO, false,                             false },
+        { "+ESFERA",      AÇÃO_ADICIONAR_ESFERA,   false,                             false }
+    };
+
+    size_t contagem = sizeof(itens) / sizeof(itens[0]);
+    int32_t cursor_x = 8;
+
+    for (size_t i = 0; i < contagem; ++i) {
+        int32_t larg_texto = texto_largura_píxeis(itens[i].rótulo, 1);
+        int32_t larg_botão = larg_texto + 14;
+
+        botões[i] = (Botão_Barra){
+            .x = cursor_x,
+            .y = 4,
+            .largura = larg_botão,
+            .altura = ALTURA_BARRA_SUPERIOR - 8,
+            .rótulo = itens[i].rótulo,
+            .ação = itens[i].ação,
+            .ativo = itens[i].ativo
+        };
+        cursor_x += larg_botão + (itens[i].separador ? 12 : 4);
+    }
+    return contagem;
+}
+
+static void renderizar_barra_superior(Tela *tela, const Modelador *mod) {
+    tela_desenhar_retângulo_preenchido(tela, 0, 0, (int32_t)tela->largura, ALTURA_BARRA_SUPERIOR, (Cor_RGBA){ .r = 24, .g = 26, .b = 30, .a = 255 });
+    tela_desenhar_linha(tela, 0, ALTURA_BARRA_SUPERIOR - 1, (int32_t)tela->largura - 1, ALTURA_BARRA_SUPERIOR - 1, (Cor_RGBA){ .r = 65, .g = 70, .b = 78, .a = 255 });
+
+    Botão_Barra botões[16];
+    size_t contagem = barra_superior_obter_botões(mod, botões);
+
+    for (size_t i = 0; i < contagem; ++i) {
+        Botão_Barra b = botões[i];
+        bool sob_rato = ponto_dentro_caixa(mod->rato.x, mod->rato.y, b.x, b.y, b.x + b.largura - 1, b.y + b.altura - 1);
+
+        Cor_RGBA fundo = b.ativo
+            ? (Cor_RGBA){ .r = 215, .g = 120, .b = 35, .a = 255 }
+            : (sob_rato ? (Cor_RGBA){ .r = 68, .g = 74, .b = 84, .a = 255 } : (Cor_RGBA){ .r = 44, .g = 48, .b = 55, .a = 255 });
+        Cor_RGBA borda = b.ativo
+            ? (Cor_RGBA){ .r = 255, .g = 185, .b = 80, .a = 255 }
+            : (Cor_RGBA){ .r = 75, .g = 80, .b = 90, .a = 255 };
+        Cor_RGBA cor_texto = b.ativo
+            ? (Cor_RGBA){ .r = 255, .g = 255, .b = 255, .a = 255 }
+            : (Cor_RGBA){ .r = 220, .g = 224, .b = 230, .a = 255 };
+
+        tela_desenhar_retângulo_preenchido(tela, b.x, b.y, b.largura, b.altura, fundo);
+        tela_desenhar_contorno_retângulo(tela, b.x, b.y, b.largura, b.altura, borda);
+        tela_desenhar_texto(tela, b.x + 7, b.y + (b.altura - 7) / 2, b.rótulo, cor_texto, 1);
+    }
+}
+
+static Ação_Barra barra_superior_verificar_clique(const Modelador *mod) {
+    if (mod->rato.y < 0 || mod->rato.y >= ALTURA_BARRA_SUPERIOR) {
+        return AÇÃO_NENHUMA;
+    }
+
+    Botão_Barra botões[16];
+    size_t contagem = barra_superior_obter_botões(mod, botões);
+
+    for (size_t i = 0; i < contagem; ++i) {
+        Botão_Barra b = botões[i];
+        if (ponto_dentro_caixa(mod->rato.x, mod->rato.y, b.x, b.y, b.x + b.largura - 1, b.y + b.altura - 1)) {
+            return b.ação;
+        }
+    }
+    return AÇÃO_NENHUMA;
+}
+
 static Objeto_3D *modelador_objeto_ativo(Modelador *mod) {
     if (!mod || mod->contagem_objetos == 0 || mod->índice_ativo >= mod->contagem_objetos) {
         return nullptr;
@@ -3854,6 +4088,8 @@ void modelador_renderizar_cena(Modelador *modelador) {
             (Cor_RGBA){ .r = 255, .g = 200, .b = 60, .a = 255 }
         );
     }
+
+    renderizar_barra_superior(tela, modelador);
 }
 
 static bool malha_calcular_centro_seleção(Malha *malha, Vetor3 *centro_saída) {
@@ -4447,6 +4683,38 @@ static void aplicação_adicionar_primitiva(Aplicação *app, SDL_Keycode tecla)
     if (novo) {
         histórico_libertar(&app->histórico);
         histórico_registar(&app->histórico, &novo->malha);
+    }
+}
+
+static void aplicação_executar_ação_barra(Aplicação *app, Ação_Barra ação) {
+    Modelador *mod = &app->modelador;
+
+    switch (ação) {
+        case AÇÃO_MODO_OBJETO:        mod->modo = MODO_OBJETO; break;
+        case AÇÃO_MODO_FACE:          mod->modo = MODO_FACE; break;
+        case AÇÃO_MODO_VÉRTICE:       mod->modo = MODO_VÉRTICE; break;
+        case AÇÃO_MODO_ARESTA:        mod->modo = MODO_ARESTA; break;
+        case AÇÃO_FERRAMENTA_MOVER:   mod->ferramenta = FERRAMENTA_MOVER; break;
+        case AÇÃO_FERRAMENTA_RODAR:   mod->ferramenta = FERRAMENTA_RODAR; break;
+        case AÇÃO_FERRAMENTA_ESCALAR: mod->ferramenta = FERRAMENTA_ESCALAR; break;
+        case AÇÃO_ALTERNAR_VISTA:     mod->modo_visualização = (Modo_Visualização)((mod->modo_visualização + 1) % VISTA_CONTAGEM); break;
+        case AÇÃO_ALTERNAR_ESPELHO:
+            if (!mod->espelho.ativo) {
+                mod->espelho.ativo = true;
+                mod->espelho.eixo = EIXO_X;
+            } else if (mod->espelho.eixo == EIXO_X) {
+                mod->espelho.eixo = EIXO_Y;
+            } else if (mod->espelho.eixo == EIXO_Y) {
+                mod->espelho.eixo = EIXO_Z;
+            } else {
+                mod->espelho.ativo = false;
+            }
+            break;
+        case AÇÃO_ADICIONAR_CUBO:     aplicação_adicionar_primitiva(app, SDLK_F1); break;
+        case AÇÃO_ADICIONAR_PLANO:    aplicação_adicionar_primitiva(app, SDLK_F2); break;
+        case AÇÃO_ADICIONAR_CILINDRO: aplicação_adicionar_primitiva(app, SDLK_F3); break;
+        case AÇÃO_ADICIONAR_ESFERA:   aplicação_adicionar_primitiva(app, SDLK_F4); break;
+        default: break;
     }
 }
 
@@ -5501,7 +5769,18 @@ static void aplicação_processar_eventos(Aplicação *app) {
                 break;
 
             case SDL_EVENT_MOUSE_BUTTON_DOWN:
-                if (evento.button.button == SDL_BUTTON_LEFT)   mod->rato.botão_esquerdo = true;
+                if (evento.button.button == SDL_BUTTON_LEFT) {
+                    mod->rato.x = (int32_t)evento.button.x;
+                    mod->rato.y = (int32_t)evento.button.y;
+                    if (mod->rato.y < ALTURA_BARRA_SUPERIOR) {
+                        Ação_Barra ação = barra_superior_verificar_clique(mod);
+                        if (ação != AÇÃO_NENHUMA) {
+                            aplicação_executar_ação_barra(app, ação);
+                        }
+                    } else {
+                        mod->rato.botão_esquerdo = true;
+                    }
+                }
                 if (evento.button.button == SDL_BUTTON_RIGHT)  mod->rato.botão_direito = true;
                 if (evento.button.button == SDL_BUTTON_MIDDLE) mod->rato.botão_meio = true;
                 break;
