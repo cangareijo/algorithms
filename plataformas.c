@@ -397,15 +397,7 @@ Matriz4 matriz4_projeção_perspetiva(float fov_rad, float aspeto, float próxim
 void tela_limpar(Tela* tela, uint32_t cor_fundo);
 void tela_desenhar_píxel(Tela* tela, int x, int y, float z, uint32_t cor);
 void rasterizar_triângulo(Tela* tela, VérticeProjeção v0, VérticeProjeção v1, VérticeProjeção v2, uint32_t cor, TipoTextura textura, float tempo);
-
-void desenhar_caixa(
-    Tela* tela,
-    Entidade caixa,
-    Matriz4 vista_projeção,
-    Vetor3 direção_luz,
-    TipoTextura textura,
-    float tempo
-);
+void desenhar_caixa(Tela* tela, Entidade caixa, Matriz4 vista_projeção, Vetor3 posição_câmara, Vetor3 direção_luz, TipoTextura textura, float tempo);
 
 void desenhar_sombra_projetada(
     Tela* tela,
@@ -1107,6 +1099,7 @@ void desenhar_caixa(
     Tela* tela,
     Entidade caixa,
     Matriz4 vista_projeção,
+    Vetor3 posição_câmara,
     Vetor3 direção_luz,
     TipoTextura textura,
     float tempo
@@ -1144,11 +1137,23 @@ void desenhar_caixa(
     };
 
     Vetor3 luz_norm = vetor3_normalizar(direção_luz);
+    bool opaca = (caixa.cor & 0xFFu) == 255u;
 
     for (int i = 0; i < 6; i++) {
-        Vetor4 n_local  = { faces[i].normal.x, faces[i].normal.y, faces[i].normal.z, 0.0f };
-        Vetor4 n_rodada = matriz4_transformar_vetor4(n_local, rotação);
-        Vetor3 normal_mundo = { n_rodada.x, n_rodada.y, n_rodada.z };
+        Vetor3 normal_mundo = rodar_local_para_mundo(faces[i].normal, rotação);
+
+        if (opaca) {
+            Vetor3 deslocamento_local = {
+                faces[i].normal.x * caixa.tamanho.x,
+                faces[i].normal.y * caixa.tamanho.y,
+                faces[i].normal.z * caixa.tamanho.z
+            };
+            Vetor3 centro_face = vetor3_somar(caixa.posição, rodar_local_para_mundo(deslocamento_local, rotação));
+            Vetor3 para_câmara = vetor3_subtrair(posição_câmara, centro_face);
+            if (vetor3_produto_interno(normal_mundo, para_câmara) <= 0.0f) {
+                continue;
+            }
+        }
 
         float intensidade = vetor3_produto_interno(normal_mundo, luz_norm);
         uint32_t cor_face = aplicar_iluminação_rgba(caixa.cor, intensidade);
@@ -1727,6 +1732,7 @@ static void renderizar_partículas(
     const Partícula* partículas,
     size_t total,
     Matriz4 vista_projeção,
+    Vetor3 posição_câmara,
     Vetor3 direção_luz
 ) {
     for (size_t i = 0; i < total; i++) {
@@ -1734,7 +1740,6 @@ static void renderizar_partículas(
             continue;
         }
 
-        // Encolhe suavemente até desaparecer
         float proporção = limitar(partículas[i].tempo_vida / partículas[i].duração_total, 0.0f, 1.0f);
         float escala    = partículas[i].tamanho_inicial * proporção;
 
@@ -1745,7 +1750,7 @@ static void renderizar_partículas(
             .cor     = partículas[i].cor
         };
 
-        desenhar_caixa(tela, cubo_partícula, vista_projeção, direção_luz, TEXTURA_NENHUMA, 0.0f);
+        desenhar_caixa(tela, cubo_partícula, vista_projeção, posição_câmara, direção_luz, TEXTURA_NENHUMA, 0.0f);
     }
 }
 
@@ -2141,6 +2146,88 @@ void atualizar_física(
 
 static DefiniçãoNível obter_definição_nível_1(void) {
     return (DefiniçãoNível){
+        .posição_inicial  = { 0.0f, 1.5f, 0.0f },
+        .posição_objetivo = { 0.0f, 19.2f, 43.5f },
+        .cor_céu          = 0x6D597AFF,
+        .total_plataformas = 16,
+        .plataformas = {
+            // Base inicial e rampa de aceleração
+            { .posição = { 0.0f, -0.5f, 0.0f }, .tamanho = { 3.0f, 0.5f, 3.0f }, .cor = 0x355070FF },
+            { .posição = { 0.0f, 0.9f, 6.5f }, .tamanho = { 2.0f, 0.4f, 3.8f }, .rotação = { -0.32f, 0.0f, 0.0f }, .cor = 0x4A6FA5FF },
+
+            // Chaminé de saltos na parede e patamar da Chave 1 (Dourada)
+            { .posição = { -2.6f, 5.2f, 12.0f }, .tamanho = { 0.6f, 3.5f, 2.2f }, .cor = 0x2A9D8FFF },
+            { .posição = {  2.6f, 6.8f, 12.0f }, .tamanho = { 0.6f, 3.5f, 2.2f }, .cor = 0x2A9D8FFF },
+            { .posição = { -5.8f, 8.2f, 12.0f }, .tamanho = { 2.0f, 0.5f, 2.0f }, .cor = 0xE76F51FF },
+
+            // Plataforma giratória e trampolim para a secção intermédia
+            { .posição = { 0.0f, 7.8f, 18.0f }, .tamanho = { 3.4f, 0.4f, 1.4f }, .velocidade_angular = { 0.0f, 1.45f, 0.0f }, .cor = 0xE76F51FF },
+            { .tipo = PLATAFORMA_ELÁSTICA, .posição = { 0.0f, 7.8f, 23.5f }, .tamanho = { 1.7f, 0.5f, 1.7f }, .cor = 0xF77F00FF },
+
+            // Plataformas cíclicas alternadas antes da torre central
+            { .tipo = PLATAFORMA_CÍCLICA, .posição = { -2.4f, 12.2f, 27.5f }, .posição_base = { -2.4f, 12.2f, 27.5f }, .tamanho = { 1.5f, 0.4f, 1.5f }, .cor = 0x9B5DE5FF, .duração_visível = 2.2f, .duração_oculta = 1.5f, .desfasamento_ciclo = 0.0f },
+            { .tipo = PLATAFORMA_CÍCLICA, .posição = {  2.4f, 13.0f, 27.5f }, .posição_base = {  2.4f, 13.0f, 27.5f }, .tamanho = { 1.5f, 0.4f, 1.5f }, .cor = 0x9B5DE5FF, .duração_visível = 2.2f, .duração_oculta = 1.5f, .desfasamento_ciclo = 1.85f },
+
+            // Torre central (Ponto de Controlo, Interruptor e Chave 2 - Ciano)
+            { .posição = { 0.0f, 13.6f, 32.0f }, .tamanho = { 3.2f, 0.5f, 2.6f }, .cor = 0x355070FF },
+            { .tipo = PLATAFORMA_FRÁGIL, .posição = { 5.8f, 14.2f, 32.0f }, .posição_base = { 5.8f, 14.2f, 32.0f }, .tamanho = { 1.7f, 0.4f, 1.7f }, .cor = 0xBC6C25FF },
+
+            // Ponte temporizada por interruptor
+            { .tipo = PLATAFORMA_INTERRUPTOR, .canal_interruptor = 1, .destruída = true, .posição = { 0.0f, 14.6f, 36.2f }, .posição_base = { 0.0f, 14.6f, 36.2f }, .tamanho = { 1.8f, 0.4f, 1.6f }, .cor = 0x00F5D4FF },
+
+            // Santuário final com duas fechaduras e torre lateral para canhão
+            { .posição = { 0.0f, 15.8f, 41.5f }, .tamanho = { 3.4f, 0.5f, 4.6f }, .cor = 0x1D3557FF },
+            { .tipo = PLATAFORMA_FECHADURA, .canal_fechadura = 1, .posição = { 0.0f, 17.8f, 39.2f }, .tamanho = { 3.2f, 1.5f, 0.35f }, .cor = 0xFFD166FF },
+            { .tipo = PLATAFORMA_FECHADURA, .canal_fechadura = 2, .posição = { 0.0f, 17.8f, 41.4f }, .tamanho = { 3.2f, 1.5f, 0.35f }, .cor = 0x00F5D4FF },
+            { .posição = { -4.8f, 16.2f, 36.2f }, .tamanho = { 0.8f, 0.8f, 0.8f }, .cor = 0x2B2D42FF }
+        },
+        .total_chaves = 2,
+        .chaves = {
+            { .posição_base = { -5.8f, 9.5f, 12.0f }, .canal_fechadura = 1, .cor = 0xFFD166FF },
+            { .posição_base = {  5.8f, 15.5f, 32.0f }, .canal_fechadura = 2, .cor = 0x00F5D4FF }
+        },
+        .total_colecionáveis = 6,
+        .colecionáveis = {
+            { .posição_base = {  0.0f, 2.6f,  7.5f }, .valor_pontos = 200, .fase_flutuação = 0.0f },
+            { .posição_base = {  0.0f, 8.8f, 12.0f }, .valor_pontos = 300, .fase_flutuação = 1.0f },
+            { .posição_base = { -5.8f, 10.6f, 12.0f }, .valor_pontos = 350, .fase_flutuação = 2.0f },
+            { .posição_base = {  0.0f, 11.2f, 23.5f }, .valor_pontos = 250, .fase_flutuação = 3.0f },
+            { .posição_base = {  5.8f, 16.6f, 32.0f }, .valor_pontos = 350, .fase_flutuação = 4.0f },
+            { .posição_base = {  0.0f, 17.0f, 40.3f }, .valor_pontos = 500, .fase_flutuação = 5.0f }
+        },
+        .total_inimigos = 2,
+        .inimigos = {
+            { .ponto_inicial = { -2.4f, 14.55f, 31.2f }, .ponto_final = { 2.4f, 14.55f, 31.2f }, .tamanho = { 0.45f, 0.45f, 0.45f }, .velocidade = 1.6f, .direção = 1 },
+            { .ponto_inicial = { -2.5f, 16.75f, 42.8f }, .ponto_final = { 2.5f, 16.75f, 42.8f }, .tamanho = { 0.48f, 0.48f, 0.48f }, .velocidade = 1.8f, .direção = -1 }
+        },
+        .total_ventoinhas = 1,
+        .ventoinhas = {
+            { .posição = { 0.0f, 8.55f, 23.5f }, .tamanho_base = { 1.3f, 0.25f, 1.3f }, .altura_corrente = 5.5f, .força_ascendente = 44.0f }
+        },
+        .total_interruptores = 1,
+        .interruptores = {
+            { .posição = { 0.0f, 14.25f, 33.2f }, .tamanho_base = { 0.85f, 0.15f, 0.85f }, .canal_alvo = 1, .duração_ativa = 6.5f }
+        },
+        .total_pontos_controlo = 1,
+        .pontos_controlo = {
+            { .posição = { -2.2f, 14.22f, 33.4f }, .posição_renascimento = { -1.5f, 15.5f, 32.5f } }
+        },
+        .total_canhões = 1,
+        .canhões = {
+            {
+                .posição = { -4.8f, 17.45f, 36.2f },
+                .direção_disparo = { 1.0f, 0.0f, 0.0f },
+                .intervalo_disparo = 2.1f,
+                .desfasamento_inicial = 0.6f,
+                .velocidade_projétil = 7.2f,
+                .duração_projétil = 1.5f
+            }
+        }
+    };
+}
+
+static DefiniçãoNível obter_definição_nível_2(void) {
+    return (DefiniçãoNível){
         .posição_inicial  = { 0.0f, 2.0f, 0.0f },
         .posição_objetivo = { 0.0f, 13.0f, 40.0f },
         .cor_céu          = 0x8ECAE6FF,
@@ -2205,7 +2292,7 @@ static DefiniçãoNível obter_definição_nível_1(void) {
     };
 }
 
-static DefiniçãoNível obter_definição_nível_2(void) {
+static DefiniçãoNível obter_definição_nível_3(void) {
     return (DefiniçãoNível){
         .posição_inicial  = { 0.0f, 2.0f, 0.0f },
         .posição_objetivo = { 0.0f, 11.5f, 44.0f },
@@ -2259,7 +2346,7 @@ static DefiniçãoNível obter_definição_nível_2(void) {
     };
 }
 
-static DefiniçãoNível obter_definição_nível_3(void) {
+static DefiniçãoNível obter_definição_nível_4(void) {
     return (DefiniçãoNível){
         .posição_inicial  = { 0.0f, 2.0f, 0.0f },
         .posição_objetivo = { 0.0f, 16.5f, 41.2f },
@@ -2325,7 +2412,7 @@ static DefiniçãoNível obter_definição_nível_3(void) {
     };
 }
 
-static DefiniçãoNível obter_definição_nível_4(void) {
+static DefiniçãoNível obter_definição_nível_5(void) {
     return (DefiniçãoNível){
         .posição_inicial  = { 0.0f, 1.5f, 0.0f },
         .posição_objetivo = { 0.0f, 10.5f, 44.5f },
@@ -2464,7 +2551,7 @@ static void renderizar_colecionáveis(
         };
 
         desenhar_sombra_projetada(tela, cubo, jogo->plataformas, jogo->total_plataformas, vista_projeção);
-        desenhar_caixa(tela, cubo, vista_projeção, direção_luz, TEXTURA_NENHUMA, 0.0f);
+        desenhar_caixa(tela, cubo, vista_projeção, jogo->câmara.posição, direção_luz, TEXTURA_NENHUMA, 0.0f);
     }
 }
 
@@ -2581,7 +2668,8 @@ static DefiniçãoNível obter_definição_nível(size_t índice) {
         case 0:  return obter_definição_nível_1();
         case 1:  return obter_definição_nível_2();
         case 2:  return obter_definição_nível_3();
-        default: return obter_definição_nível_4();
+        case 3:  return obter_definição_nível_4();
+        default: return obter_definição_nível_5();
     }
 }
 
@@ -2742,7 +2830,7 @@ static void renderizar_inimigos(
         };
 
         desenhar_sombra_projetada(tela, cubo, jogo->plataformas, jogo->total_plataformas, vista_projeção);
-        desenhar_caixa(tela, cubo, vista_projeção, direção_luz, TEXTURA_NENHUMA, 0.0f);
+        desenhar_caixa(tela, cubo, vista_projeção, jogo->câmara.posição, direção_luz, TEXTURA_NENHUMA, 0.0f);
     }
 }
 
@@ -2793,7 +2881,7 @@ static void renderizar_colunas_ventoinhas(
             .tamanho = { v->tamanho_base.x * 0.9f, metade_altura, v->tamanho_base.z * 0.9f },
             .cor     = 0xCAF0F838u
         };
-        desenhar_caixa(tela, coluna_ar, vista_projeção, direção_luz, TEXTURA_CÍCLICA, jogo->tempo_decorrido);
+        desenhar_caixa(tela, coluna_ar, vista_projeção, jogo->câmara.posição, direção_luz, TEXTURA_CÍCLICA, jogo->tempo_decorrido);
     }
 }
 
@@ -2811,7 +2899,7 @@ static void renderizar_ventoinhas(
             .tamanho = v->tamanho_base,
             .cor     = 0x2B2D42FF
         };
-        desenhar_caixa(tela, base, vista_projeção, direção_luz, TEXTURA_NENHUMA, 0.0f);
+        desenhar_caixa(tela, base, vista_projeção, jogo->câmara.posição, direção_luz, TEXTURA_NENHUMA, 0.0f);
 
         for (int pá = 0; pá < 2; pá++) {
             float ângulo = matemática_normalizar_ângulo(v->rotação_hélices + (float)pá * (PI * 0.5f));
@@ -2821,7 +2909,7 @@ static void renderizar_ventoinhas(
                 .rotação = { 0.0f, ângulo, 0.0f },
                 .cor     = 0x8D99AEFF
             };
-            desenhar_caixa(tela, hélice, vista_projeção, direção_luz, TEXTURA_NENHUMA, 0.0f);
+            desenhar_caixa(tela, hélice, vista_projeção, jogo->câmara.posição, direção_luz, TEXTURA_NENHUMA, 0.0f);
         }
     }
 }
@@ -2886,7 +2974,7 @@ static void renderizar_interruptores(
             .tamanho = sw->tamanho_base,
             .cor     = 0x2B2D42FF
         };
-        desenhar_caixa(tela, base, vista_projeção, direção_luz, TEXTURA_NENHUMA, 0.0f);
+        desenhar_caixa(tela, base, vista_projeção, jogo->câmara.posição, direção_luz, TEXTURA_NENHUMA, 0.0f);
 
         float altura_botão = ativo ? 0.04f : 0.14f;
         Entidade botão = {
@@ -2894,7 +2982,7 @@ static void renderizar_interruptores(
             .tamanho = { sw->tamanho_base.x * 0.65f, altura_botão, sw->tamanho_base.z * 0.65f },
             .cor     = ativo ? 0x00F5D4FF : 0xEF476FFF
         };
-        desenhar_caixa(tela, botão, vista_projeção, direção_luz, TEXTURA_NENHUMA, 0.0f);
+        desenhar_caixa(tela, botão, vista_projeção, jogo->câmara.posição, direção_luz, TEXTURA_NENHUMA, 0.0f);
     }
 }
 
@@ -2962,7 +3050,7 @@ static void renderizar_chaves(
             .cor     = chave->cor
         };
         desenhar_sombra_projetada(tela, anel, jogo->plataformas, jogo->total_plataformas, vista_projeção);
-        desenhar_caixa(tela, anel, vista_projeção, direção_luz, TEXTURA_NENHUMA, 0.0f);
+        desenhar_caixa(tela, anel, vista_projeção, jogo->câmara.posição, direção_luz, TEXTURA_NENHUMA, 0.0f);
 
         Entidade haste = {
             .posição = { chave->posição.x, chave->posição.y - 0.12f, chave->posição.z },
@@ -2970,7 +3058,7 @@ static void renderizar_chaves(
             .rotação = chave->rotação,
             .cor     = chave->cor
         };
-        desenhar_caixa(tela, haste, vista_projeção, direção_luz, TEXTURA_NENHUMA, 0.0f);
+        desenhar_caixa(tela, haste, vista_projeção, jogo->câmara.posição, direção_luz, TEXTURA_NENHUMA, 0.0f);
     }
 }
 
@@ -3019,14 +3107,14 @@ static void renderizar_pontos_controlo(
             .tamanho = { 0.55f, 0.12f, 0.55f },
             .cor     = 0x2B2D42FF
         };
-        desenhar_caixa(tela, base, vista_projeção, direção_luz, TEXTURA_NENHUMA, 0.0f);
+        desenhar_caixa(tela, base, vista_projeção, jogo->câmara.posição, direção_luz, TEXTURA_NENHUMA, 0.0f);
 
         Entidade mastro = {
             .posição = { pc->posição.x, pc->posição.y + 0.85f, pc->posição.z },
             .tamanho = { 0.08f, 0.75f, 0.08f },
             .cor     = 0x8D99AEFF
         };
-        desenhar_caixa(tela, mastro, vista_projeção, direção_luz, TEXTURA_NENHUMA, 0.0f);
+        desenhar_caixa(tela, mastro, vista_projeção, jogo->câmara.posição, direção_luz, TEXTURA_NENHUMA, 0.0f);
 
         float ondulação = pc->ativado ? matemática_seno(jogo->tempo_decorrido * 5.0f) * 0.12f : 0.0f;
         Entidade bandeira = {
@@ -3035,7 +3123,7 @@ static void renderizar_pontos_controlo(
             .rotação = { 0.0f, ondulação, 0.0f },
             .cor     = pc->ativado ? 0x06D6A0FF : 0xEF476FFF
         };
-        desenhar_caixa(tela, bandeira, vista_projeção, direção_luz, TEXTURA_NENHUMA, 0.0f);
+        desenhar_caixa(tela, bandeira, vista_projeção, jogo->câmara.posição, direção_luz, TEXTURA_NENHUMA, 0.0f);
     }
 }
 
@@ -3114,7 +3202,7 @@ static void renderizar_canhões_e_projéteis(
             .tamanho = { 0.55f, 0.55f, 0.55f },
             .cor     = 0x2B2D42FF
         };
-        desenhar_caixa(tela, torre, vista_projeção, direção_luz, TEXTURA_NENHUMA, 0.0f);
+        desenhar_caixa(tela, torre, vista_projeção, jogo->câmara.posição, direção_luz, TEXTURA_NENHUMA, 0.0f);
 
         Entidade cano = {
             .posição = vetor3_somar(c->posição, vetor3_escalar(dir, 0.45f)),
@@ -3122,7 +3210,7 @@ static void renderizar_canhões_e_projéteis(
             .rotação = { 0.0f, guinada, 0.0f },
             .cor     = 0x5C677DFF
         };
-        desenhar_caixa(tela, cano, vista_projeção, direção_luz, TEXTURA_NENHUMA, 0.0f);
+        desenhar_caixa(tela, cano, vista_projeção, jogo->câmara.posição, direção_luz, TEXTURA_NENHUMA, 0.0f);
     }
 
     float rot = matemática_normalizar_ângulo(jogo->tempo_decorrido * 6.0f);
@@ -3136,7 +3224,7 @@ static void renderizar_canhões_e_projéteis(
             .rotação = { rot, rot, 0.0f },
             .cor     = 0xFF595EFF
         };
-        desenhar_caixa(tela, proj, vista_projeção, direção_luz, TEXTURA_NENHUMA, 0.0f);
+        desenhar_caixa(tela, proj, vista_projeção, jogo->câmara.posição, direção_luz, TEXTURA_NENHUMA, 0.0f);
     }
 }
 
@@ -3311,14 +3399,14 @@ void renderizar_jogo(Tela* tela, const EstadoJogo* jogo) {
         const Entidade* plat = &jogo->plataformas[i];
         if (!plat->destruída && (plat->cor & 0xFFu) == 255u) {
             TipoTextura tex_plat = obter_textura_plataforma(plat->tipo);
-            desenhar_caixa(tela, *plat, vista_projeção, DIREÇÃO_LUZ, tex_plat, jogo->tempo_decorrido);
+            desenhar_caixa(tela, *plat, vista_projeção, jogo->câmara.posição, DIREÇÃO_LUZ, tex_plat, jogo->tempo_decorrido);
         }
     }
 
     desenhar_sombra_projetada(tela, jogo->jogador, jogo->plataformas, jogo->total_plataformas, vista_projeção);
     desenhar_sombra_projetada(tela, jogo->objetivo, jogo->plataformas, jogo->total_plataformas, vista_projeção);
 
-    desenhar_caixa(tela, jogo->objetivo, vista_projeção, DIREÇÃO_LUZ, TEXTURA_NENHUMA, 0.0f);
+    desenhar_caixa(tela, jogo->objetivo, vista_projeção, jogo->câmara.posição, DIREÇÃO_LUZ, TEXTURA_NENHUMA, 0.0f);
     renderizar_pontos_controlo(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
     renderizar_colecionáveis(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
     renderizar_chaves(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
@@ -3330,16 +3418,16 @@ void renderizar_jogo(Tela* tela, const EstadoJogo* jogo) {
     bool jogador_visível = (jogo->tempo_invulnerável <= 0.0f) ||
                            (matemática_seno(jogo->tempo_decorrido * 38.0f) > 0.0f);
     if (jogador_visível) {
-        desenhar_caixa(tela, jogo->jogador, vista_projeção, DIREÇÃO_LUZ, TEXTURA_NENHUMA, 0.0f);
+        desenhar_caixa(tela, jogo->jogador, vista_projeção, jogo->câmara.posição, DIREÇÃO_LUZ, TEXTURA_NENHUMA, 0.0f);
     }
 
-    renderizar_partículas(tela, jogo->partículas, MÁX_PARTÍCULAS, vista_projeção, DIREÇÃO_LUZ);
+    renderizar_partículas(tela, jogo->partículas, MÁX_PARTÍCULAS, vista_projeção, jogo->câmara.posição, DIREÇÃO_LUZ);
 
     for (size_t i = 0; i < jogo->total_plataformas; i++) {
         const Entidade* plat = &jogo->plataformas[i];
         if (!plat->destruída && (plat->cor & 0xFFu) < 255u) {
             TipoTextura tex_plat = obter_textura_plataforma(plat->tipo);
-            desenhar_caixa(tela, *plat, vista_projeção, DIREÇÃO_LUZ, tex_plat, jogo->tempo_decorrido);
+            desenhar_caixa(tela, *plat, vista_projeção, jogo->câmara.posição, DIREÇÃO_LUZ, tex_plat, jogo->tempo_decorrido);
         }
     }
 
