@@ -249,6 +249,14 @@ typedef struct {
     bool ativado;
 } PontoControlo;
 
+typedef enum {
+    FASE_MENU = 0,
+    FASE_A_JOGAR,
+    FASE_PAUSA,
+    FASE_DERROTA,
+    FASE_VITÓRIA
+} FaseJogo;
+
 constexpr size_t MÁX_PLATAFORMAS   = 16;
 constexpr size_t MÁX_PONTOS_CONTROLO = 4;
 constexpr size_t MÁX_COLECIONÁVEIS = 16;
@@ -296,6 +304,7 @@ typedef struct {
     Vetor3 posição_inicial_jogador;
     uint32_t cor_céu;
     size_t nível_atual;
+    FaseJogo fase_atual;
 
     Entidade plataformas[MÁX_PLATAFORMAS];
     size_t total_plataformas;
@@ -2739,8 +2748,7 @@ static void aplicar_dano_jogador(
 
     if (jogo->vidas <= 0) {
         tocar_som(áudio, SOM_QUEDA);
-        jogo->pontuação = (jogo->pontuação >= 300) ? (jogo->pontuação - 300) : 0;
-        carregar_nível(jogo, jogo->nível_atual);
+        jogo->fase_atual = FASE_DERROTA;
         return;
     }
 
@@ -3231,6 +3239,7 @@ static void renderizar_canhões_e_projéteis(
 void inicializar_nível(EstadoJogo* jogo, int largura_tela, int altura_tela) {
     jogo->semente_aleatória = 0x9E3779B9u;
     jogo->pontuação = 0;
+    jogo->fase_atual = FASE_MENU;
 
     carregar_nível(jogo, 0);
 
@@ -3252,6 +3261,16 @@ void inicializar_nível(EstadoJogo* jogo, int largura_tela, int altura_tela) {
     );
 
     jogo->tempo_decorrido = 0.0f;
+}
+
+static void atualizar_cena_fundo(EstadoJogo* jogo, float delta_tempo) {
+    jogo->tempo_decorrido += delta_tempo;
+    if (jogo->fase_atual == FASE_MENU || jogo->fase_atual == FASE_VITÓRIA) {
+        jogo->câmara.guinada = matemática_normalizar_ângulo(jogo->câmara.guinada + 0.35f * delta_tempo);
+        atualizar_câmara(&jogo->câmara, jogo->jogador, delta_tempo);
+    }
+    jogo->objetivo.rotação.y = matemática_normalizar_ângulo(jogo->objetivo.rotação.y + 1.8f * delta_tempo);
+    jogo->objetivo.rotação.x = matemática_normalizar_ângulo(jogo->objetivo.rotação.x + 0.9f * delta_tempo);
 }
 
 void carregar_nível(EstadoJogo* jogo, size_t índice_nível) {
@@ -3318,6 +3337,11 @@ void atualizar_jogo(
     SistemaÁudio* áudio,
     float delta_tempo
 ) {
+    if (jogo->fase_atual != FASE_A_JOGAR) {
+        atualizar_cena_fundo(jogo, delta_tempo);
+        return;
+    }
+
     jogo->tempo_decorrido += delta_tempo;
     jogo->tempo_nível     += delta_tempo;
     if (jogo->tempo_invulnerável > 0.0f) {
@@ -3339,18 +3363,15 @@ void atualizar_jogo(
         Vetor3 pés = { jogo->jogador.posição.x, jogo->jogador.posição.y - jogo->jogador.tamanho.y, jogo->jogador.posição.z };
         emitir_partículas(jogo, pés, (Vetor3){ 0.0f, -1.5f, 0.0f }, 8, 0x00F5D4FF);
     }
-
     if (jogo->jogador.a_planar) {
         Vetor3 pés = { jogo->jogador.posição.x, jogo->jogador.posição.y - jogo->jogador.tamanho.y, jogo->jogador.posição.z };
         emitir_partículas(jogo, pés, (Vetor3){ 0.0f, -0.5f, 0.0f }, 1, 0xF1FAEEFF);
     }
-
     if (!estava_no_chão && jogo->jogador.no_chão && velocidade_y_antes < -3.5f) {
         Vetor3 pés = { jogo->jogador.posição.x, jogo->jogador.posição.y - jogo->jogador.tamanho.y, jogo->jogador.posição.z };
         emitir_partículas(jogo, pés, (Vetor3){ 0.0f, 0.5f, 0.0f }, 8, 0xF1FAEEFF);
         tocar_som(áudio, SOM_ATERRAGEM);
     }
-
     if (estava_na_parede && !jogo->jogador.na_parede && jogo->jogador.tempo_salto_parede > 0.15f) {
         emitir_partículas(jogo, jogo->jogador.posição, vetor3_escalar(jogo->jogador.normal_parede, 2.0f), 6, 0xA8DADCFF);
     }
@@ -3370,8 +3391,13 @@ void atualizar_jogo(
         int bónus_tempo = (jogo->tempo_nível < 60.0f) ? (int)((60.0f - jogo->tempo_nível) * 10.0f) : 0;
         jogo->pontuação += 500 + bónus_tempo;
         tocar_som(áudio, SOM_OBJETIVO);
-        carregar_nível(jogo, jogo->nível_atual + 1);
-        emitir_partículas(jogo, jogo->jogador.posição, (Vetor3){ 0.0f, 3.0f, 0.0f }, 20, 0xFFD166FF);
+        if (jogo->nível_atual + 1 >= TOTAL_NÍVEIS) {
+            jogo->fase_atual = FASE_VITÓRIA;
+            emitir_partículas(jogo, jogo->jogador.posição, (Vetor3){ 0.0f, 4.0f, 0.0f }, 28, 0xFFD166FF);
+        } else {
+            carregar_nível(jogo, jogo->nível_atual + 1);
+            emitir_partículas(jogo, jogo->jogador.posição, (Vetor3){ 0.0f, 3.0f, 0.0f }, 20, 0xFFD166FF);
+        }
     } else if (jogo->jogador.posição.y < -15.0f) {
         aplicar_dano_jogador(jogo, áudio, jogo->jogador.posição, true);
     }
@@ -3384,6 +3410,84 @@ static TipoTextura obter_textura_plataforma(TipoPlataforma tipo) {
         case PLATAFORMA_GELO:     return TEXTURA_GELO;
         case PLATAFORMA_CÍCLICA:  return TEXTURA_CÍCLICA;
         default:                  return TEXTURA_XADREZ;
+    }
+}
+
+static void escurecer_ecrã_2d(Tela* tela) {
+    size_t total_píxeis = (size_t)tela->largura * (size_t)tela->altura;
+    for (size_t i = 0; i < total_píxeis; i++) {
+        uint32_t c = tela->píxeis[i];
+        uint32_t r = ((c >> 24) & 0xFFu) >> 1;
+        uint32_t g = ((c >> 16) & 0xFFu) >> 1;
+        uint32_t b = ((c >>  8) & 0xFFu) >> 1;
+        tela->píxeis[i] = (r << 24) | (g << 16) | (b << 8) | 0xFFu;
+    }
+}
+
+static void desenhar_botão_play_2d(Tela* tela, int cx, int cy, int raio, uint32_t cor) {
+    for (int dy = -raio; dy <= raio; dy++) {
+        int largura_linha = raio - (dy < 0 ? -dy : dy);
+        desenhar_retângulo_2d(tela, cx - raio / 2, cy + dy, largura_linha * 2, 1, cor);
+    }
+}
+
+static void desenhar_ícone_pausa_2d(Tela* tela, int cx, int cy, uint32_t cor) {
+    desenhar_retângulo_2d(tela, cx - 18, cy - 22, 12, 44, cor);
+    desenhar_retângulo_2d(tela, cx + 6,  cy - 22, 12, 44, cor);
+}
+
+static void desenhar_ícone_troféu_2d(Tela* tela, int cx, int cy, uint32_t cor) {
+    desenhar_retângulo_2d(tela, cx - 20, cy - 22, 40, 22, cor);
+    desenhar_retângulo_2d(tela, cx - 12, cy,      24, 10, cor);
+    desenhar_retângulo_2d(tela, cx - 5,  cy + 10, 10, 12, cor);
+    desenhar_retângulo_2d(tela, cx - 18, cy + 22, 36, 6,  cor);
+}
+
+static void desenhar_ícone_cruz_2d(Tela* tela, int cx, int cy, uint32_t cor) {
+    for (int d = -18; d <= 18; d++) {
+        desenhar_retângulo_2d(tela, cx + d - 3, cy + d - 3, 7, 7, cor);
+        desenhar_retângulo_2d(tela, cx + d - 3, cy - d - 3, 7, 7, cor);
+    }
+}
+
+static void renderizar_sobreposição_estado(Tela* tela, const EstadoJogo* jogo) {
+    if (jogo->fase_atual == FASE_A_JOGAR) return;
+
+    escurecer_ecrã_2d(tela);
+
+    int largura_caixa = 340;
+    int altura_caixa  = 210;
+    int x0 = (tela->largura - largura_caixa) / 2;
+    int y0 = (tela->altura  - altura_caixa)  / 2;
+    int cx = tela->largura / 2;
+
+    uint32_t cor_destaque = 0x00F5D4FF;
+    if (jogo->fase_atual == FASE_PAUSA)   cor_destaque = 0xFFD166FF;
+    if (jogo->fase_atual == FASE_DERROTA) cor_destaque = 0xE63946FF;
+    if (jogo->fase_atual == FASE_VITÓRIA) cor_destaque = 0x06D6A0FF;
+
+    desenhar_retângulo_2d(tela, x0, y0, largura_caixa, altura_caixa, cor_destaque);
+    desenhar_retângulo_2d(tela, x0 + 4, y0 + 4, largura_caixa - 8, altura_caixa - 8, 0x0B132BFF);
+
+    if (jogo->fase_atual == FASE_MENU) {
+        desenhar_botão_play_2d(tela, cx, y0 + 75, 24, cor_destaque);
+        for (size_t i = 0; i < TOTAL_NÍVEIS; i++) {
+            desenhar_retângulo_2d(tela, cx - 68 + (int)i * 28, y0 + 135, 20, 12, 0x3A506BFF);
+        }
+    } else if (jogo->fase_atual == FASE_PAUSA) {
+        desenhar_ícone_pausa_2d(tela, cx, y0 + 75, cor_destaque);
+        desenhar_número_2d(tela, jogo->pontuação, cx - 45, y0 + 135, 4, 0xF1FAEEFF);
+    } else if (jogo->fase_atual == FASE_DERROTA) {
+        desenhar_ícone_cruz_2d(tela, cx, y0 + 75, cor_destaque);
+        desenhar_número_2d(tela, jogo->pontuação, cx - 45, y0 + 135, 4, 0xF1FAEEFF);
+    } else if (jogo->fase_atual == FASE_VITÓRIA) {
+        desenhar_ícone_troféu_2d(tela, cx, y0 + 72, cor_destaque);
+        desenhar_número_2d(tela, jogo->pontuação, cx - 55, y0 + 135, 4, 0xFFD166FF);
+    }
+
+    bool piscar = matemática_seno(jogo->tempo_decorrido * 6.0f) > 0.0f;
+    if (piscar) {
+        desenhar_retângulo_2d(tela, cx - 60, y0 + 178, 120, 8, cor_destaque);
     }
 }
 
@@ -3432,7 +3536,49 @@ void renderizar_jogo(Tela* tela, const EstadoJogo* jogo) {
     }
 
     renderizar_colunas_ventoinhas(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
-    renderizar_hud(tela, jogo);
+    if (jogo->fase_atual == FASE_A_JOGAR) {
+        renderizar_hud(tela, jogo);
+    }
+    renderizar_sobreposição_estado(tela, jogo);
+}
+
+static void processar_tecla_estado(
+    SDL_Scancode tecla,
+    EstadoJogo* jogo,
+    SistemaÁudio* áudio,
+    SDL_Window* janela,
+    bool* a_correr
+) {
+    if (tecla == SDL_SCANCODE_M) {
+        áudio->música_ativa = !áudio->música_ativa;
+    } else if (tecla == SDL_SCANCODE_Q) {
+        *a_correr = false;
+    } else if (tecla == SDL_SCANCODE_P || tecla == SDL_SCANCODE_ESCAPE) {
+        if (jogo->fase_atual == FASE_A_JOGAR) {
+            jogo->fase_atual = FASE_PAUSA;
+            SDL_SetWindowRelativeMouseMode(janela, false);
+        } else if (jogo->fase_atual == FASE_PAUSA) {
+            jogo->fase_atual = FASE_A_JOGAR;
+            SDL_SetWindowRelativeMouseMode(janela, true);
+        } else if (jogo->fase_atual == FASE_MENU) {
+            *a_correr = false;
+        }
+    } else if (tecla == SDL_SCANCODE_RETURN || tecla == SDL_SCANCODE_SPACE) {
+        if (jogo->fase_atual == FASE_MENU || jogo->fase_atual == FASE_VITÓRIA) {
+            jogo->pontuação = 0;
+            carregar_nível(jogo, 0);
+            jogo->câmara.guinada = 0.0f;
+            jogo->fase_atual = FASE_A_JOGAR;
+            SDL_SetWindowRelativeMouseMode(janela, true);
+            tocar_som(áudio, SOM_PONTO_CONTROLO);
+        } else if (jogo->fase_atual == FASE_DERROTA) {
+            jogo->pontuação = (jogo->pontuação >= 300) ? (jogo->pontuação - 300) : 0;
+            carregar_nível(jogo, jogo->nível_atual);
+            jogo->fase_atual = FASE_A_JOGAR;
+            SDL_SetWindowRelativeMouseMode(janela, true);
+            tocar_som(áudio, SOM_PONTO_CONTROLO);
+        }
+    }
 }
 
 int main(void) {
@@ -3445,7 +3591,6 @@ int main(void) {
     inicializar_áudio(&áudio);
 
     SDL_Window* janela = SDL_CreateWindow("Plataformas 3D - C23", LARGURA, ALTURA, 0);
-    SDL_SetWindowRelativeMouseMode(janela, true);
     SDL_Renderer* renderizador = janela ? SDL_CreateRenderer(janela, NULL) : NULL;
     SDL_Texture* textura = renderizador ? SDL_CreateTexture(
         renderizador, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_STREAMING, LARGURA, ALTURA
@@ -3484,18 +3629,17 @@ int main(void) {
 
         SDL_Event evento;
         while (SDL_PollEvent(&evento)) {
-            if (evento.type == SDL_EVENT_MOUSE_MOTION) {
+            if (evento.type == SDL_EVENT_MOUSE_MOTION && jogo.fase_atual == FASE_A_JOGAR) {
                 constexpr float SENSIBILIDADE_RATO = 0.003f;
                 jogo.câmara.guinada += evento.motion.xrel * SENSIBILIDADE_RATO;
                 jogo.câmara.arfagem -= evento.motion.yrel * SENSIBILIDADE_RATO;
                 jogo.câmara.arfagem = limitar(jogo.câmara.arfagem, -1.35f, 0.65f);
             }
-            if (evento.type == SDL_EVENT_QUIT ||
-                (evento.type == SDL_EVENT_KEY_DOWN && evento.key.scancode == SDL_SCANCODE_ESCAPE)) {
+            if (evento.type == SDL_EVENT_QUIT) {
                 a_correr = false;
             }
-            if (evento.type == SDL_EVENT_KEY_DOWN && evento.key.scancode == SDL_SCANCODE_M) {
-                áudio.música_ativa = !áudio.música_ativa;
+            if (evento.type == SDL_EVENT_KEY_DOWN && !evento.key.repeat) {
+                processar_tecla_estado(evento.key.scancode, &jogo, &áudio, janela, &a_correr);
             }
         }
 
