@@ -113,6 +113,7 @@ bool is_bridge_free(const Graph *g);
 bool is_dag(const Graph *g);
 bool is_line_graph(const Graph *g);
 bool is_series_parallel(const Graph *g);
+
 bool isKRegular(const Graph *g, unsigned k);
 bool is_k_connected(const Graph *g, unsigned k);
 bool is_proper_coloring(const Graph *g, const unsigned *coloring);
@@ -152,10 +153,13 @@ bool isIndependentSet(const Graph *g, const bool *set);
 bool isVertexCover(const Graph *g, const bool *set);
 bool is_dominating_set(const Graph *g, const bool *set);
 bool is_total_dominating_set(const Graph *g, const bool *set);
-bool is_roman_dominating_set(const Graph *g, const char *set);
+bool is_connected_dominating_set(const Graph *g, const bool *set);
+bool is_feedback_vertex_set(const Graph *g, const bool *set);
+bool is_vertex_cut(const Graph *g, const bool *set);
 bool is_dominated_vertex(const Graph *g, const bool *set, unsigned v);
 bool is_totally_dominated_vertex(const Graph *g, const bool *set, unsigned v);
 bool is_clique_extension(const Graph *g, const bool *set, unsigned v);
+bool is_roman_dominating_set(const Graph *g, const char *set);
 bool is_roman_dominated_vertex(const Graph *g, const char *set, unsigned v);
 bool is_topological_sort(const Graph *g, const unsigned *ordering);
 bool is_valid_matching(const Graph *g, const unsigned *matching);
@@ -233,6 +237,7 @@ Graph *createStar(unsigned n);
 Graph *createWheel(unsigned n);
 Graph *createComplete(unsigned n);
 Graph *create_hypercube(unsigned n);
+Graph *create_prism_graph(unsigned n);
 Graph *create_grid_graph(unsigned rows, unsigned cols);
 Graph *create_complete_bipartite(unsigned m, unsigned n);
 Graph *create_barabasi_albert(unsigned n, unsigned m);
@@ -374,6 +379,8 @@ unsigned calculate_arboricity(const Graph *g);
 unsigned count_bridges(const Graph *g);
 unsigned calculate_matching_number(const Graph *g);
 unsigned calculate_edge_cover_number(const Graph *g);
+unsigned calculate_graph_bandwidth(const Graph *g);
+
 unsigned countSelfLoopsAtVertex(const Graph *g, unsigned v);
 unsigned get_out_degree(const Graph *g, unsigned v);
 unsigned getInDegree(const Graph *g, unsigned v);
@@ -2375,18 +2382,58 @@ bool is_totally_dominated_vertex(const Graph *g, const bool *set, unsigned v) {
   return false;
 }
 
-bool is_roman_dominating_set(const Graph *g, const char *set) {
-  if (!g || (g->size > 0 && !set)) return false;
-  for (unsigned v = 0; v < g->size; v++)
-    if (set[v] < 0 || set[v] > 2 || !is_roman_dominated_vertex(g, set, v))
-      return false;
-  return true;
+bool is_connected_dominating_set(const Graph *g, const bool *set) {
+  if (!is_valid(g) || g->size == 0 || !set) return false;
+  if (count_subset_elements(g->size, set) == 0 || !is_dominating_set(g, set)) return false;
+
+  Graph *sub = create_induced_subgraph(g, set);
+  if (!sub) return false;
+
+  bool connected = is_weakly_connected(sub);
+  destroy_graph(sub);
+  return connected;
+}
+
+bool is_feedback_vertex_set(const Graph *g, const bool *set) {
+  if (!is_valid(g) || (g->size > 0 && !set)) return false;
+
+  bool kept[g->size];
+  for (unsigned v = 0; v < g->size; v++) kept[v] = !set[v];
+
+  Graph *subgraph = create_induced_subgraph(g, kept);
+  if (!subgraph) return false;
+
+  bool acyclic = !has_directed_cycle(subgraph);
+  destroy_graph(subgraph);
+  return acyclic;
+}
+
+bool is_vertex_cut(const Graph *g, const bool *set) {
+  if (!is_valid(g) || (g->size > 0 && !set)) return false;
+
+  bool kept[g->size];
+  for (unsigned v = 0; v < g->size; v++) kept[v] = !set[v];
+
+  Graph *sub = create_induced_subgraph(g, kept);
+  if (!sub) return false;
+
+  bool cut = sub->size > 1 && !is_weakly_connected(sub);
+  destroy_graph(sub);
+  return cut;
 }
 
 bool is_clique_extension(const Graph *g, const bool *set, unsigned v) {
   if (!g || !g->edges || !set || v >= g->size) return false;
   for (unsigned u = 0; u < g->size; u++)
     if (set[u] && !has_undirected_edge(g, u, v))
+      return false;
+  return true;
+}
+
+bool is_roman_dominating_set(const Graph *g, const char *set) {
+  if (!g || (g->size > 0 && !set)) return false;
+  for (unsigned v = 0; v < g->size; v++)
+    if (set[v] < 0 || set[v] > 2 || !is_roman_dominated_vertex(g, set, v))
       return false;
   return true;
 }
@@ -2857,24 +2904,7 @@ bool is_isomorphism(const Graph *g1, const Graph *g2, const unsigned *mapping) {
 }
 
 [[nodiscard]] bool *find_feedback_vertex_set(const Graph *g) {
-  if (!g || g->size == 0 || !g->edges) return nullptr;
-  bool *best = malloc(g->size * sizeof(bool));
-  if (!best) return nullptr;
-  bool kept[g->size] = {};
-  unsigned min_removed = g->size + 1;
-  do {
-    unsigned removed = g->size - count_subset_elements(g->size, kept);
-    if (removed < min_removed) {
-      Graph *subgraph = create_induced_subgraph(g, kept);
-      bool cyclic = subgraph && has_directed_cycle(subgraph);
-      destroy_graph(subgraph);
-      if (!cyclic) {
-        min_removed = removed;
-        for (unsigned v = 0; v < g->size; v++) best[v] = !kept[v];
-      }
-    }
-  } while (next_subset(g->size, kept));
-  return best;
+  return find_smallest_vertex_subset(g, is_feedback_vertex_set);
 }
 
 [[nodiscard]] bool *findVertexCut(const Graph *g) {
@@ -2899,26 +2929,7 @@ bool is_isomorphism(const Graph *g1, const Graph *g2, const unsigned *mapping) {
 }
 
 [[nodiscard]] bool *find_connected_dominating_set(const Graph *g) {
-  if (!g || g->size == 0 || !g->edges) return nullptr;
-  bool *best = malloc(g->size * sizeof(bool));
-  if (!best) return nullptr;
-  bool current[g->size] = {};
-  unsigned best_size = g->size + 1;
-  while (next_subset(g->size, current)) {
-    unsigned size = count_subset_elements(g->size, current);
-    if (size < best_size && is_dominating_set(g, current)) {
-      Graph *sub = create_induced_subgraph(g, current);
-      bool connected = sub && is_weakly_connected(sub);
-      destroy_graph(sub);
-      if (connected) {
-        best_size = size;
-        for (unsigned v = 0; v < g->size; v++) best[v] = current[v];
-      }
-    }
-  }
-  if (best_size <= g->size) return best;
-  free(best);
-  return nullptr;
+  return find_smallest_vertex_subset(g, is_connected_dominating_set);
 }
 
 [[nodiscard]] bool *findCriticalNodesAttack(const Graph *g, unsigned k) {
@@ -3438,6 +3449,22 @@ static void graph_to_canonical_string_recursive(const Graph *g, unsigned *permut
       if ((u / step) % 2 == 0)
         add_undirected_edge(g, u, u + step);
     step *= 2;
+  }
+
+  return g;
+}
+
+[[nodiscard]] Graph *create_prism_graph(unsigned n) {
+  if (n < 3) return nullptr;
+
+  Graph *g = create_graph(2 * n);
+  if (!g) return nullptr;
+
+  for (unsigned i = 0; i < n; i++) {
+    unsigned next = (i + 1) % n;
+    add_undirected_edge(g, i, next);
+    add_undirected_edge(g, n + i, n + next);
+    add_undirected_edge(g, i, n + i);
   }
 
   return g;
@@ -5555,19 +5582,14 @@ unsigned calculateDegeneracy(const Graph *g) {
 }
 
 unsigned calculate_vertex_connectivity(const Graph *g) {
-  if (!g || g->size <= 1 || !g->edges || !is_weakly_connected(g)) return 0;
-  if (isComplete(g)) return g->size - 1;
-  unsigned min_cut = g->size - 1;
-  bool kept[g->size] = {};
-  while (next_subset(g->size, kept)) {
-    unsigned removed = g->size - count_subset_elements(g->size, kept);
-    if (removed >= min_cut) continue;
-    Graph *sub = create_induced_subgraph(g, kept);
-    bool disconnected = !sub || !is_weakly_connected(sub);
-    destroy_graph(sub);
-    if (disconnected) min_cut = removed;
-  }
-  return min_cut;
+  if (!is_valid(g) || g->size <= 1) return 0;
+
+  bool *cut = find_smallest_vertex_subset(g, is_vertex_cut);
+  if (!cut) return g->size - 1;
+
+  unsigned k = count_subset_elements(g->size, cut);
+  free(cut);
+  return k;
 }
 
 unsigned calculate_edge_connectivity(const Graph *g) {
@@ -6113,6 +6135,20 @@ unsigned calculate_edge_cover_number(const Graph *g) {
   if (!is_valid(g) || !is_undirected(g) || g->size == 0 || has_isolated_vertices(g))
     return 0;
   return g->size - calculate_matching_number(g);
+}
+
+unsigned calculate_graph_bandwidth(const Graph *g) {
+  if (!is_valid(g) || g->size <= 1) return 0;
+
+  unsigned p[g->size];
+  for (unsigned v = 0; v < g->size; v++) p[v] = v;
+
+  unsigned best = UINT_MAX;
+  do {
+    best = unsignedMinimum(best, calculate_bandwidth(g, p));
+  } while (next_permutation(g->size, p));
+
+  return best;
 }
 
 unsigned countSelfLoopsAtVertex(const Graph *g, unsigned v) {
