@@ -92,6 +92,27 @@ typedef struct {
     uint32_t valência_fronteira;
 } Acumulador_Vértice_Suave;
 
+typedef struct Caixa_AABB {
+    Vetor3 mínimo;
+    Vetor3 máximo;
+} Caixa_AABB;
+
+typedef struct Nó_BVH {
+    Caixa_AABB caixa;
+    uint32_t esquerda;
+    uint32_t direita;
+    uint32_t início_triângulos;
+    uint32_t contagem_triângulos;
+} Nó_BVH;
+
+typedef struct Árvore_BVH {
+    Nó_BVH *nós;
+    size_t contagem_nós;
+    size_t capacidade_nós;
+    uint32_t *índices_triângulos;
+    size_t capacidade_índices;
+} Árvore_BVH;
+
 typedef struct Malha {
     Vértice *vértices;
     size_t contagem_vértices;
@@ -108,6 +129,9 @@ typedef struct Malha {
     /* Buffer reutilizável para evitar calloc/free a cada fotograma */
     bool *máscara_trabalho;
     size_t capacidade_máscara;
+
+    Árvore_BVH bvh;
+    bool bvh_suja;
 } Malha;
 
 typedef struct {
@@ -952,6 +976,307 @@ bool raio_interseta_esfera(Raio raio, Vetor3 centro, float raio_esfera, float *d
     return false;
 }
 
+static Caixa_AABB aabb_vazia(void) {
+    return (Caixa_AABB){
+        .mínimo = {  1e30f,  1e30f,  1e30f },
+        .máximo = { -1e30f, -1e30f, -1e30f }
+    };
+}
+
+static Caixa_AABB aabb_expandir_ponto(Caixa_AABB caixa, Vetor3 ponto) {
+    return (Caixa_AABB){
+        .mínimo = {
+            matemática_mínimo(caixa.mínimo.x, ponto.x),
+            matemática_mínimo(caixa.mínimo.y, ponto.y),
+            matemática_mínimo(caixa.mínimo.z, ponto.z)
+        },
+        .máximo = {
+            matemática_máximo(caixa.máximo.x, ponto.x),
+            matemática_máximo(caixa.máximo.y, ponto.y),
+            matemática_máximo(caixa.máximo.z, ponto.z)
+        }
+    };
+}
+
+static Caixa_AABB aabb_unir(Caixa_AABB a, Caixa_AABB b) {
+    return (Caixa_AABB){
+        .mínimo = {
+            matemática_mínimo(a.mínimo.x, b.mínimo.x),
+            matemática_mínimo(a.mínimo.y, b.mínimo.y),
+            matemática_mínimo(a.mínimo.z, b.mínimo.z)
+        },
+        .máximo = {
+            matemática_máximo(a.máximo.x, b.máximo.x),
+            matemática_máximo(a.máximo.y, b.máximo.y),
+            matemática_máximo(a.máximo.z, b.máximo.z)
+        }
+    };
+}
+
+static bool raio_interseta_aabb(Raio raio, Caixa_AABB caixa, float t_máx_atual) {
+    float t_mín = 0.0f;
+    float t_máx = t_máx_atual;
+
+    const float origens[3]   = { raio.origem.x, raio.origem.y, raio.origem.z };
+    const float direções[3]  = { raio.direção.x, raio.direção.y, raio.direção.z };
+    const float mínimos[3]   = { caixa.mínimo.x, caixa.mínimo.y, caixa.mínimo.z };
+    const float máximos[3]   = { caixa.máximo.x, caixa.máximo.y, caixa.máximo.z };
+
+    for (int i = 0; i < 3; ++i) {
+        if (matemática_absoluto(direções[i]) < ÉPSILON) {
+            if (origens[i] < mínimos[i] || origens[i] > máximos[i]) {
+                return false;
+            }
+        } else {
+            float inv_d = 1.0f / direções[i];
+            float t1 = (mínimos[i] - origens[i]) * inv_d;
+            float t2 = (máximos[i] - origens[i]) * inv_d;
+            if (t1 > t2) {
+                float temp = t1;
+                t1 = t2;
+                t2 = temp;
+            }
+            if (t1 > t_mín) t_mín = t1;
+            if (t2 < t_máx) t_máx = t2;
+            if (t_mín > t_máx) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+static void bvh_libertar(Árvore_BVH *bvh) {
+    free(bvh->nós);
+    free(bvh->índices_triângulos);
+    *bvh = (Árvore_BVH){ 0 };
+}
+
+static uint32_t bvh_alocar_nó(Árvore_BVH *bvh) {
+    if (bvh->contagem_nós >= bvh->capacidade_nós) {
+        size_t nova_cap = bvh->capacidade_nós == 0 ? 128 : bvh->capacidade_nós * 2;
+        size_t bytes = 0;
+        if (ckd_mul(&bytes, nova_cap, sizeof(Nó_BVH))) {
+            return UINT32_MAX;
+        }
+        Nó_BVH *novo_bloco = realloc(bvh->nós, bytes);
+        if (!novo_bloco) {
+            return UINT32_MAX;
+        }
+        bvh->nós = novo_bloco;
+        bvh->capacidade_nós = nova_cap;
+    }
+    uint32_t índice = (uint32_t)bvh->contagem_nós++;
+    bvh->nós[índice] = (Nó_BVH){ .esquerda = UINT32_MAX, .direita = UINT32_MAX };
+    return índice;
+}
+
+static uint32_t bvh_construir_recursivo(
+    Árvore_BVH *bvh,
+    const Caixa_AABB *caixas_tri,
+    const Vetor3 *centroides_tri,
+    uint32_t início,
+    uint32_t contagem,
+    uint32_t profundidade
+) {
+    uint32_t índice_nó = bvh_alocar_nó(bvh);
+    if (índice_nó == UINT32_MAX) {
+        return UINT32_MAX;
+    }
+
+    Caixa_AABB caixa_nó = aabb_vazia();
+    Caixa_AABB caixa_centroides = aabb_vazia();
+
+    for (uint32_t i = 0; i < contagem; ++i) {
+        uint32_t id_tri = bvh->índices_triângulos[início + i];
+        caixa_nó = aabb_unir(caixa_nó, caixas_tri[id_tri]);
+        caixa_centroides = aabb_expandir_ponto(caixa_centroides, centroides_tri[id_tri]);
+    }
+
+    bvh->nós[índice_nó].caixa = caixa_nó;
+
+    if (contagem <= 4 || profundidade >= 24) {
+        bvh->nós[índice_nó].início_triângulos = início;
+        bvh->nós[índice_nó].contagem_triângulos = contagem;
+        return índice_nó;
+    }
+
+    Vetor3 extensão = vetor3_subtrair(caixa_centroides.máximo, caixa_centroides.mínimo);
+    int eixo = 0;
+    if (extensão.y > extensão.x && extensão.y > extensão.z) eixo = 1;
+    else if (extensão.z > extensão.x) eixo = 2;
+
+    float min_c = (eixo == 0) ? caixa_centroides.mínimo.x : (eixo == 1 ? caixa_centroides.mínimo.y : caixa_centroides.mínimo.z);
+    float max_c = (eixo == 0) ? caixa_centroides.máximo.x : (eixo == 1 ? caixa_centroides.máximo.y : caixa_centroides.máximo.z);
+
+    if ((max_c - min_c) < ÉPSILON) {
+        bvh->nós[índice_nó].início_triângulos = início;
+        bvh->nós[índice_nó].contagem_triângulos = contagem;
+        return índice_nó;
+    }
+
+    float corte = 0.5f * (min_c + max_c);
+    uint32_t esq = início;
+    uint32_t dir = início + contagem - 1;
+
+    while (esq <= dir) {
+        uint32_t id_tri = bvh->índices_triângulos[esq];
+        float val = (eixo == 0) ? centroides_tri[id_tri].x : (eixo == 1 ? centroides_tri[id_tri].y : centroides_tri[id_tri].z);
+        if (val < corte) {
+            esq++;
+        } else {
+            uint32_t temp = bvh->índices_triângulos[esq];
+            bvh->índices_triângulos[esq] = bvh->índices_triângulos[dir];
+            bvh->índices_triângulos[dir] = temp;
+            if (dir == 0) break;
+            dir--;
+        }
+    }
+
+    uint32_t contagem_esq = esq - início;
+    if (contagem_esq == 0 || contagem_esq == contagem) {
+        contagem_esq = contagem / 2;
+    }
+
+    uint32_t filho_esq = bvh_construir_recursivo(bvh, caixas_tri, centroides_tri, início, contagem_esq, profundidade + 1);
+    uint32_t filho_dir = bvh_construir_recursivo(bvh, caixas_tri, centroides_tri, início + contagem_esq, contagem - contagem_esq, profundidade + 1);
+
+    bvh->nós[índice_nó].esquerda = filho_esq;
+    bvh->nós[índice_nó].direita = filho_dir;
+    return índice_nó;
+}
+
+static void malha_garantir_bvh(Malha *malha) {
+    if (!malha || !malha->bvh_suja) {
+        return;
+    }
+
+    size_t n_tri = malha->contagem_triângulos;
+    malha->bvh.contagem_nós = 0;
+
+    if (n_tri == 0) {
+        malha->bvh_suja = false;
+        return;
+    }
+
+    if (malha->bvh.capacidade_índices < n_tri) {
+        uint32_t *novos = realloc(malha->bvh.índices_triângulos, n_tri * sizeof(uint32_t));
+        if (!novos) return;
+        malha->bvh.índices_triângulos = novos;
+        malha->bvh.capacidade_índices = n_tri;
+    }
+
+    Caixa_AABB *caixas = malloc(n_tri * sizeof(Caixa_AABB));
+    Vetor3 *centroides = malloc(n_tri * sizeof(Vetor3));
+    if (!caixas || !centroides) {
+        free(caixas);
+        free(centroides);
+        return;
+    }
+
+    for (size_t i = 0; i < n_tri; ++i) {
+        malha->bvh.índices_triângulos[i] = (uint32_t)i;
+        Vetor3 v0 = malha->vértices[malha->triângulos[i].índices[0]].posição;
+        Vetor3 v1 = malha->vértices[malha->triângulos[i].índices[1]].posição;
+        Vetor3 v2 = malha->vértices[malha->triângulos[i].índices[2]].posição;
+
+        Caixa_AABB c = aabb_vazia();
+        c = aabb_expandir_ponto(c, v0);
+        c = aabb_expandir_ponto(c, v1);
+        c = aabb_expandir_ponto(c, v2);
+        caixas[i] = c;
+        centroides[i] = vetor3_escalar(vetor3_somar(vetor3_somar(v0, v1), v2), 1.0f / 3.0f);
+    }
+
+    bvh_construir_recursivo(&malha->bvh, caixas, centroides, 0, (uint32_t)n_tri, 0);
+
+    free(caixas);
+    free(centroides);
+    malha->bvh_suja = false;
+}
+
+static bool malha_intersetar_raio_bvh(
+    Malha *malha,
+    Raio raio_local,
+    float *menor_dist,
+    uint32_t *triângulo_atingido
+) {
+    malha_garantir_bvh(malha);
+    if (malha->bvh.contagem_nós == 0) {
+        return false;
+    }
+
+    uint32_t pilha[64];
+    size_t topo = 0;
+    pilha[topo++] = 0;
+
+    bool acertou = false;
+
+    while (topo > 0) {
+        uint32_t idx_nó = pilha[--topo];
+        const Nó_BVH *nó = &malha->bvh.nós[idx_nó];
+
+        if (!raio_interseta_aabb(raio_local, nó->caixa, *menor_dist)) {
+            continue;
+        }
+
+        if (nó->contagem_triângulos > 0) {
+            for (uint32_t i = 0; i < nó->contagem_triângulos; ++i) {
+                uint32_t id_tri = malha->bvh.índices_triângulos[nó->início_triângulos + i];
+                const Triângulo *tri = &malha->triângulos[id_tri];
+                Vetor3 v0 = malha->vértices[tri->índices[0]].posição;
+                Vetor3 v1 = malha->vértices[tri->índices[1]].posição;
+                Vetor3 v2 = malha->vértices[tri->índices[2]].posição;
+
+                float dist = 0.0f;
+                if (raio_interseta_triângulo(raio_local, v0, v1, v2, &dist) && dist < *menor_dist) {
+                    *menor_dist = dist;
+                    if (triângulo_atingido) {
+                        *triângulo_atingido = id_tri;
+                    }
+                    acertou = true;
+                }
+            }
+        } else {
+            if (nó->esquerda != UINT32_MAX && topo < 64) pilha[topo++] = nó->esquerda;
+            if (nó->direita != UINT32_MAX && topo < 64)  pilha[topo++] = nó->direita;
+        }
+    }
+
+    return acertou;
+}
+
+static Vetor3 transformar_ponto(Matriz4 m, Vetor3 p) {
+    Vetor4 r = matriz4_multiplicar_vetor4(m, (Vetor4){ p.x, p.y, p.z, 1.0f });
+    return (Vetor3){ r.x, r.y, r.z };
+}
+
+static Vetor3 transformar_ponto_inverso_objeto(const Objeto_3D *obj, Vetor3 ponto_mundo) {
+    Vetor3 rel = vetor3_subtrair(ponto_mundo, obj->posição);
+    Matriz4 rz = matriz4_rotação_z(-obj->rotação_rad.z);
+    Matriz4 ry = matriz4_rotação_y(-obj->rotação_rad.y);
+    Matriz4 rx = matriz4_rotação_x(-obj->rotação_rad.x);
+    Matriz4 rot_inv = matriz4_multiplicar(matriz4_multiplicar(rz, ry), rx);
+    Vetor3 sem_rot = transformar_ponto(rot_inv, rel);
+
+    return (Vetor3){
+        .x = (matemática_absoluto(obj->escala.x) > ÉPSILON) ? (sem_rot.x / obj->escala.x) : 0.0f,
+        .y = (matemática_absoluto(obj->escala.y) > ÉPSILON) ? (sem_rot.y / obj->escala.y) : 0.0f,
+        .z = (matemática_absoluto(obj->escala.z) > ÉPSILON) ? (sem_rot.z / obj->escala.z) : 0.0f
+    };
+}
+
+static Raio raio_para_espaço_local_objeto(const Objeto_3D *obj, Raio raio_mundo) {
+    Vetor3 origem_local = transformar_ponto_inverso_objeto(obj, raio_mundo.origem);
+    Vetor3 ponto_destino_mundo = vetor3_somar(raio_mundo.origem, raio_mundo.direção);
+    Vetor3 ponto_destino_local = transformar_ponto_inverso_objeto(obj, ponto_destino_mundo);
+
+    return (Raio){
+        .origem = origem_local,
+        .direção = vetor3_subtrair(ponto_destino_local, origem_local)
+    };
+}
+
 /* Calcula o parâmetro 't' na reta (origem_reta + t * dir_reta) mais próximo do raio */
 static float reta_ponto_mais_próximo_do_raio(Vetor3 origem_reta, Vetor3 dir_reta, Raio raio, float *distância_entre_retas) {
     Vetor3 w0 = vetor3_subtrair(origem_reta, raio.origem);
@@ -1007,6 +1332,7 @@ void malha_libertar(Malha *malha) {
     free(malha->arestas);
     free(malha->triângulos);
     free(malha->máscara_trabalho);
+    bvh_libertar(&malha->bvh);
     *malha = (Malha){ 0 };
 }
 
@@ -1062,12 +1388,12 @@ static bool malha_adicionar_triângulo(Malha *malha, Triângulo triângulo) {
 }
 
 void malha_recalcular_normais(Malha *malha) {
-    /* 1. Zerar as normais de todos os vértices antes de acumular */
+    malha->bvh_suja = true;
+
     for (size_t i = 0; i < malha->contagem_vértices; ++i) {
         malha->vértices[i].normal = (Vetor3){ 0.0f, 0.0f, 0.0f };
     }
 
-    /* 2. Calcular a normal de cada triângulo e acumulá-la nos seus 3 vértices */
     for (size_t i = 0; i < malha->contagem_triângulos; ++i) {
         Triângulo *tri = &malha->triângulos[i];
 
@@ -1082,17 +1408,14 @@ void malha_recalcular_normais(Malha *malha) {
         Vetor3 aresta1 = vetor3_subtrair(v1, v0);
         Vetor3 aresta2 = vetor3_subtrair(v2, v0);
 
-        /* Produto vetorial (regra da mão direita / ordem anti-horária) */
         Vetor3 normal_bruta = vetor3_produto_vetorial(aresta1, aresta2);
         tri->normal_face = vetor3_normalizar(normal_bruta);
 
-        /* Acumular a normal da face nos vértices partilhados */
         malha->vértices[i0].normal = vetor3_somar(malha->vértices[i0].normal, tri->normal_face);
         malha->vértices[i1].normal = vetor3_somar(malha->vértices[i1].normal, tri->normal_face);
         malha->vértices[i2].normal = vetor3_somar(malha->vértices[i2].normal, tri->normal_face);
     }
 
-    /* 3. Normalizar o vetor resultante em cada vértice */
     for (size_t i = 0; i < malha->contagem_vértices; ++i) {
         malha->vértices[i].normal = vetor3_normalizar(malha->vértices[i].normal);
     }
@@ -2733,11 +3056,6 @@ static Matriz4 objeto_matriz_rotação(const Objeto_3D *obj) {
     return matriz4_multiplicar(matriz4_multiplicar(rx, ry), rz);
 }
 
-static Vetor3 transformar_ponto(Matriz4 m, Vetor3 p) {
-    Vetor4 r = matriz4_multiplicar_vetor4(m, (Vetor4){ p.x, p.y, p.z, 1.0f });
-    return (Vetor3){ r.x, r.y, r.z };
-}
-
 static Vetor3 transformar_direção(Matriz4 m, Vetor3 d) {
     Vetor4 r = matriz4_multiplicar_vetor4(m, (Vetor4){ d.x, d.y, d.z, 0.0f });
     return vetor3_normalizar((Vetor3){ r.x, r.y, r.z });
@@ -4228,7 +4546,7 @@ static void renderizar_painel_lateral(Tela *tela, const Aplicação *app) {
     int32_t y = y0 + 8;
 
     /* 1. SECÇÃO: CENA (OUTLINER) */
-    tela_desenhar_texto(tela, x_in, y, "CENA [OBJETOS]", (Cor_RGBA){ .r = 255, .g = 180, .b = 70, .a = 255 }, 1);
+    tela_desenhar_texto(tela, x_in, y, "CENA (OBJETOS)", (Cor_RGBA){ .r = 255, .g = 180, .b = 70, .a = 255 }, 1);
     y += 14;
     int32_t alt_lista = 132;
     tela_desenhar_retângulo_preenchido(tela, x_in, y, LARGURA_PAINEL_LATERAL - 16, alt_lista, (Cor_RGBA){ .r = 21, .g = 23, .b = 27, .a = 255 });
@@ -4554,18 +4872,9 @@ static bool modelador_selecionar_objeto_raio(Modelador *mod, Raio raio, bool man
         Objeto_3D *obj = &mod->objetos[o];
         if (!obj->visível) continue;
 
-        Matriz4 mat = objeto_matriz_modelo(obj);
-        for (size_t t = 0; t < obj->malha.contagem_triângulos; ++t) {
-            Triângulo tri = obj->malha.triângulos[t];
-            Vetor3 v0 = transformar_ponto(mat, obj->malha.vértices[tri.índices[0]].posição);
-            Vetor3 v1 = transformar_ponto(mat, obj->malha.vértices[tri.índices[1]].posição);
-            Vetor3 v2 = transformar_ponto(mat, obj->malha.vértices[tri.índices[2]].posição);
-
-            float dist = 0.0f;
-            if (raio_interseta_triângulo(raio, v0, v1, v2, &dist) && dist < menor_dist) {
-                menor_dist = dist;
-                mais_próximo = o;
-            }
+        Raio raio_local = raio_para_espaço_local_objeto(obj, raio);
+        if (malha_intersetar_raio_bvh(&obj->malha, raio_local, &menor_dist, nullptr)) {
+            mais_próximo = o;
         }
     }
 
@@ -4825,21 +5134,12 @@ static bool modelador_selecionar_elemento(Modelador *modelador, Raio raio, bool 
             return true;
         }
     } else if (modelador->modo == MODO_FACE) {
-        size_t melhor = SIZE_MAX;
         float menor_dist = 1e30f;
-        for (size_t i = 0; i < malha->contagem_triângulos; ++i) {
-            Triângulo *tri = &malha->triângulos[i];
-            Vetor3 v0 = transformar_ponto(mat, malha->vértices[tri->índices[0]].posição);
-            Vetor3 v1 = transformar_ponto(mat, malha->vértices[tri->índices[1]].posição);
-            Vetor3 v2 = transformar_ponto(mat, malha->vértices[tri->índices[2]].posição);
-            float dist = 0.0f;
-            if (raio_interseta_triângulo(raio, v0, v1, v2, &dist) && dist < menor_dist) {
-                menor_dist = dist;
-                melhor = i;
-            }
-        }
-        if (melhor != SIZE_MAX) {
-            malha->triângulos[melhor].selecionado = manter_seleção ? !malha->triângulos[melhor].selecionado : true;
+        uint32_t melhor_tri = UINT32_MAX;
+        Raio raio_local = raio_para_espaço_local_objeto(ativo, raio);
+
+        if (malha_intersetar_raio_bvh(malha, raio_local, &menor_dist, &melhor_tri) && melhor_tri != UINT32_MAX) {
+            malha->triângulos[melhor_tri].selecionado = manter_seleção ? !malha->triângulos[melhor_tri].selecionado : true;
             return true;
         }
     }
@@ -4870,21 +5170,6 @@ static bool raio_interseta_plano(Raio raio, Vetor3 ponto_plano, Vetor3 normal_pl
     return true;
 }
 
-static Vetor3 transformar_ponto_inverso_objeto(const Objeto_3D *obj, Vetor3 ponto_mundo) {
-    Vetor3 rel = vetor3_subtrair(ponto_mundo, obj->posição);
-    Matriz4 rz = matriz4_rotação_z(-obj->rotação_rad.z);
-    Matriz4 ry = matriz4_rotação_y(-obj->rotação_rad.y);
-    Matriz4 rx = matriz4_rotação_x(-obj->rotação_rad.x);
-    Matriz4 rot_inv = matriz4_multiplicar(matriz4_multiplicar(rz, ry), rx);
-    Vetor3 sem_rot = transformar_ponto(rot_inv, rel);
-
-    return (Vetor3){
-        .x = (matemática_absoluto(obj->escala.x) > ÉPSILON) ? (sem_rot.x / obj->escala.x) : 0.0f,
-        .y = (matemática_absoluto(obj->escala.y) > ÉPSILON) ? (sem_rot.y / obj->escala.y) : 0.0f,
-        .z = (matemática_absoluto(obj->escala.z) > ÉPSILON) ? (sem_rot.z / obj->escala.z) : 0.0f
-    };
-}
-
 static void escultura_aplicar_agarrar(Estado_Escultura *esc, Objeto_3D *obj, Raio raio, Configuração_Espelho espelho) {
     if (!esc->posições_iniciais || !esc->pesos_agarrar || esc->contagem_capturada != obj->malha.contagem_vértices) {
         return;
@@ -4910,31 +5195,23 @@ static void escultura_aplicar_agarrar(Estado_Escultura *esc, Objeto_3D *obj, Rai
     malha_recalcular_normais(&obj->malha);
 }
 
-static bool escultura_encontrar_impacto_superfície(const Objeto_3D *obj, Raio raio, Vetor3 *ponto_mundo, Vetor3 *normal_mundo) {
+static bool escultura_encontrar_impacto_superfície(Objeto_3D *obj, Raio raio, Vetor3 *ponto_mundo, Vetor3 *normal_mundo) {
     if (!obj || !obj->visível || obj->malha.contagem_triângulos == 0) {
         return false;
     }
 
-    Matriz4 mat_modelo = objeto_matriz_modelo(obj);
-    Matriz4 mat_rot = objeto_matriz_rotação(obj);
     float menor_dist = 1e30f;
-    bool acertou = false;
+    uint32_t tri_atingido = UINT32_MAX;
+    Raio raio_local = raio_para_espaço_local_objeto(obj, raio);
 
-    for (size_t i = 0; i < obj->malha.contagem_triângulos; ++i) {
-        Triângulo tri = obj->malha.triângulos[i];
-        Vetor3 v0 = transformar_ponto(mat_modelo, obj->malha.vértices[tri.índices[0]].posição);
-        Vetor3 v1 = transformar_ponto(mat_modelo, obj->malha.vértices[tri.índices[1]].posição);
-        Vetor3 v2 = transformar_ponto(mat_modelo, obj->malha.vértices[tri.índices[2]].posição);
-
-        float dist = 0.0f;
-        if (raio_interseta_triângulo(raio, v0, v1, v2, &dist) && dist < menor_dist) {
-            menor_dist = dist;
-            *ponto_mundo = vetor3_somar(raio.origem, vetor3_escalar(raio.direção, dist));
-            *normal_mundo = transformar_direção(mat_rot, tri.normal_face);
-            acertou = true;
-        }
+    if (!malha_intersetar_raio_bvh(&obj->malha, raio_local, &menor_dist, &tri_atingido)) {
+        return false;
     }
-    return acertou;
+
+    Vetor3 ponto_local = vetor3_somar(raio_local.origem, vetor3_escalar(raio_local.direção, menor_dist));
+    *ponto_mundo = transformar_ponto(objeto_matriz_modelo(obj), ponto_local);
+    *normal_mundo = transformar_direção(objeto_matriz_rotação(obj), obj->malha.triângulos[tri_atingido].normal_face);
+    return true;
 }
 
 static float escultura_calcular_atenuação(float distância, float raio) {
