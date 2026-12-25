@@ -3613,10 +3613,187 @@ static void renderizar_sobreposição_estado(Tela* tela, const EstadoJogo* jogo)
     }
 }
 
+static float calcular_luminosidade_céu(uint32_t cor) {
+    float r = (float)((cor >> 24) & 0xFFu);
+    float g = (float)((cor >> 16) & 0xFFu);
+    float b = (float)((cor >>  8) & 0xFFu);
+    return (r * 0.299f + g * 0.587f + b * 0.114f) / 255.0f;
+}
+
+static void renderizar_gradiente_céu(
+    Tela* tela,
+    uint32_t cor_céu,
+    float arfagem,
+    float campo_visão
+) {
+    float luminosidade   = calcular_luminosidade_céu(cor_céu);
+    uint32_t cor_zénite  = misturar_cores_rgba(cor_céu, 0x090D16FF, 0.48f);
+    uint32_t cor_abismo  = misturar_cores_rgba(cor_céu, 0x0B132BFF, 0.78f);
+    uint32_t cor_horizonte = (luminosidade > 0.45f)
+        ? misturar_cores_rgba(cor_céu, 0xF1FAEEFF, 0.34f)
+        : misturar_cores_rgba(cor_céu, 0x457B9DFF, 0.36f);
+
+    float meio_fov = campo_visão * 0.5f;
+    float inv_altura = 1.0f / (float)tela->altura;
+
+    for (int y = 0; y < tela->altura; y++) {
+        float ny = 1.0f - 2.0f * ((float)y + 0.5f) * inv_altura;
+        float elevação = matemática_seno(arfagem + ny * meio_fov);
+
+        uint32_t cor_linha;
+        if (elevação >= 0.0f) {
+            float t = limitar(elevação * 1.35f, 0.0f, 1.0f);
+            t = t * (2.0f - t);
+            cor_linha = misturar_cores_rgba(cor_horizonte, cor_zénite, t);
+        } else {
+            float t = limitar(-elevação * 2.2f, 0.0f, 1.0f);
+            cor_linha = misturar_cores_rgba(cor_horizonte, cor_abismo, t);
+        }
+
+        size_t início_linha = (size_t)y * (size_t)tela->largura;
+        for (int x = 0; x < tela->largura; x++) {
+            tela->píxeis[início_linha + (size_t)x] = cor_linha;
+            tela->profundidade[início_linha + (size_t)x] = 1.0f;
+        }
+    }
+}
+
+static bool projetar_direção_céu(
+    Vetor3 direção,
+    Câmara câmara,
+    int largura,
+    int altura,
+    int* out_x,
+    int* out_y,
+    float* out_escala
+) {
+    float cos_arfagem = matemática_cosseno(câmara.arfagem);
+    Vetor3 frente = vetor3_normalizar((Vetor3){
+        matemática_seno(câmara.guinada) * cos_arfagem,
+        matemática_seno(câmara.arfagem),
+        matemática_cosseno(câmara.guinada) * cos_arfagem
+    });
+    Vetor3 direita = vetor3_normalizar(vetor3_produto_externo((Vetor3){ 0.0f, 1.0f, 0.0f }, frente));
+    Vetor3 cima    = vetor3_produto_externo(frente, direita);
+
+    float z_câmara = vetor3_produto_interno(direção, frente);
+    if (z_câmara <= 0.05f) return false;
+
+    float x_câmara = vetor3_produto_interno(direção, direita);
+    float y_câmara = vetor3_produto_interno(direção, cima);
+
+    float escala_y = 1.0f / matemática_tangente(câmara.campo_visão * 0.5f);
+    float escala_x = escala_y / ((float)largura / (float)altura);
+
+    float ndc_x = (x_câmara / z_câmara) * escala_x;
+    float ndc_y = (y_câmara / z_câmara) * escala_y;
+
+    *out_x = (int)((ndc_x + 1.0f) * 0.5f * (float)largura);
+    *out_y = (int)((1.0f - ndc_y) * 0.5f * (float)altura);
+    *out_escala = escala_y / z_câmara;
+    return true;
+}
+
+static void renderizar_estrelas_céu(
+    Tela* tela,
+    const EstadoJogo* jogo,
+    float luminosidade
+) {
+    if (luminosidade >= 0.52f) return;
+
+    float intensidade_noite = limitar((0.52f - luminosidade) / 0.35f, 0.0f, 1.0f);
+    uint32_t semente = 0x51A7BEEFu ^ (uint32_t)(jogo->nível_atual * 7919u);
+
+    for (int i = 0; i < 120; i++) {
+        float azimute  = (float)(próximo_aleatório_u32(&semente) & 0xFFFFu) / 65535.0f * DOIS_PI;
+        float sin_elev = 0.04f + (float)(próximo_aleatório_u32(&semente) & 0xFFFFu) / 65535.0f * 0.92f;
+        float cos_elev = raiz_quadrada(máximo(0.0f, 1.0f - sin_elev * sin_elev));
+        float fase     = (float)(próximo_aleatório_u32(&semente) & 0xFFFFu) / 65535.0f * DOIS_PI;
+        float freq     = 2.2f + (float)(próximo_aleatório_u32(&semente) & 0xFFu) / 255.0f * 3.5f;
+
+        Vetor3 dir = {
+            cos_elev * matemática_seno(azimute),
+            sin_elev,
+            cos_elev * matemática_cosseno(azimute)
+        };
+
+        int px = 0, py = 0;
+        float escala = 0.0f;
+        if (!projetar_direção_céu(dir, jogo->câmara, tela->largura, tela->altura, &px, &py, &escala)) {
+            continue;
+        }
+        if (px < 0 || px >= tela->largura - 1 || py < 0 || py >= tela->altura - 1) {
+            continue;
+        }
+
+        float brilho = (0.55f + 0.45f * matemática_seno(jogo->tempo_decorrido * freq + fase)) * intensidade_noite;
+        uint32_t cor_estrela = (i % 4 == 0) ? 0xFFD166FF : ((i % 3 == 0) ? 0xCAE9FFFF : 0xFFF8E7FF);
+        size_t idx = (size_t)py * (size_t)tela->largura + (size_t)px;
+
+        tela->píxeis[idx] = misturar_cores_rgba(tela->píxeis[idx], cor_estrela, brilho);
+        if (i % 5 == 0) {
+            tela->píxeis[idx + 1] = misturar_cores_rgba(tela->píxeis[idx + 1], cor_estrela, brilho * 0.65f);
+            tela->píxeis[idx + (size_t)tela->largura] = misturar_cores_rgba(
+                tela->píxeis[idx + (size_t)tela->largura], cor_estrela, brilho * 0.65f
+            );
+        }
+    }
+}
+
+static void renderizar_nuvens_céu(
+    Tela* tela,
+    const EstadoJogo* jogo,
+    float luminosidade
+) {
+    uint32_t cor_nuvem = (luminosidade > 0.45f)
+        ? misturar_cores_rgba(0xFFFFFFFF, jogo->cor_céu, 0.14f)
+        : misturar_cores_rgba(0x8D99AEFF, jogo->cor_céu, 0.45f);
+    uint32_t cor_sombra = misturar_cores_rgba(cor_nuvem, jogo->cor_céu, 0.38f);
+
+    uint32_t semente = 0xC10D5999u + (uint32_t)(jogo->nível_atual * 1301u);
+
+    for (int i = 0; i < 16; i++) {
+        float azimute_base = (float)(próximo_aleatório_u32(&semente) & 0xFFFFu) / 65535.0f * DOIS_PI;
+        float elevação     = 0.08f + (float)(próximo_aleatório_u32(&semente) & 0xFFFFu) / 65535.0f * 0.40f;
+        float vel_vento    = 0.012f + (float)(próximo_aleatório_u32(&semente) & 0xFFu) / 255.0f * 0.018f;
+        float fator_tam    = 0.75f + (float)(próximo_aleatório_u32(&semente) & 0xFFu) / 255.0f * 0.70f;
+
+        float azimute  = matemática_normalizar_ângulo(azimute_base + jogo->tempo_decorrido * vel_vento);
+        float cos_elev = matemática_cosseno(elevação);
+        Vetor3 dir = {
+            cos_elev * matemática_seno(azimute),
+            matemática_seno(elevação),
+            cos_elev * matemática_cosseno(azimute)
+        };
+
+        int cx = 0, cy = 0;
+        float escala = 0.0f;
+        if (!projetar_direção_céu(dir, jogo->câmara, tela->largura, tela->altura, &cx, &cy, &escala)) {
+            continue;
+        }
+
+        int larg = (int)(escala * 62.0f * fator_tam);
+        int alt  = (int)(escala * 16.0f * fator_tam);
+        if (larg < 8 || alt < 4) continue;
+
+        desenhar_retângulo_2d(tela, cx - larg / 2, cy, larg, alt / 2 + 2, cor_sombra);
+        desenhar_retângulo_2d(tela, cx - larg / 2, cy - alt / 2, larg, alt, cor_nuvem);
+        desenhar_retângulo_2d(tela, cx - larg / 3, cy - alt, (larg * 2) / 3, alt / 2 + 2, cor_nuvem);
+        desenhar_retângulo_2d(tela, cx - larg / 8, cy - (alt * 5) / 4, larg / 3, alt / 2, cor_nuvem);
+    }
+}
+
+static void renderizar_céu(Tela* tela, const EstadoJogo* jogo) {
+    float luminosidade = calcular_luminosidade_céu(jogo->cor_céu);
+    renderizar_gradiente_céu(tela, jogo->cor_céu, jogo->câmara.arfagem, jogo->câmara.campo_visão);
+    renderizar_estrelas_céu(tela, jogo, luminosidade);
+    renderizar_nuvens_céu(tela, jogo, luminosidade);
+}
+
 void renderizar_jogo(Tela* tela, const EstadoJogo* jogo) {
     constexpr Vetor3 DIREÇÃO_LUZ = { 0.4f, 0.8f, -0.5f };
 
-    tela_limpar(tela, jogo->cor_céu);
+    renderizar_céu(tela, jogo);
 
     Matriz4 vista = matriz4_vista(jogo->câmara);
     Matriz4 vista_projeção = matriz4_multiplicar(vista, jogo->projeção);
