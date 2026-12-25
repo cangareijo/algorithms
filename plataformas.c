@@ -228,9 +228,12 @@ typedef struct {
     float duração;
 } CanalÁudio;
 
+constexpr size_t MÁX_VOZES_ACORDE = 4;
+
 typedef struct {
     float freq_melodia;
     float freq_baixo;
+    float freqs_acorde[MÁX_VOZES_ACORDE];
     float duração;
 } NotaMusical;
 
@@ -244,6 +247,10 @@ typedef struct {
     float tempo_nota_música;
     float fase_melodia;
     float fase_baixo;
+    float fase_arpejo;
+    float fases_acorde[MÁX_VOZES_ACORDE];
+    float multiplicador_andamento;
+    size_t tema_musical;
     bool música_ativa;
 } SistemaÁudio;
 
@@ -1773,8 +1780,9 @@ static void renderizar_partículas(
 
 bool inicializar_áudio(SistemaÁudio* áudio) {
     *áudio = (SistemaÁudio){
-        .semente_ruído = 0x12345678u,
-        .música_ativa  = true
+        .semente_ruído           = 0x12345678u,
+        .multiplicador_andamento = 1.0f,
+        .música_ativa            = true
     };
 
     if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
@@ -1798,47 +1806,143 @@ bool inicializar_áudio(SistemaÁudio* áudio) {
     return true;
 }
 
+static float gerar_amostra_acorde(
+    SistemaÁudio* áudio,
+    const NotaMusical* nota,
+    float passo_tempo,
+    float envoltória
+) {
+    float soma = 0.0f;
+    size_t vozes_ativas = 0;
+
+    for (size_t v = 0; v < MÁX_VOZES_ACORDE; v++) {
+        float freq = nota->freqs_acorde[v];
+        if (freq <= 0.0f) continue;
+
+        áudio->fases_acorde[v] += freq * passo_tempo;
+        if (áudio->fases_acorde[v] >= 1.0f) {
+            áudio->fases_acorde[v] -= 1.0f;
+        }
+
+        float tri  = 4.0f * valor_absoluto(áudio->fases_acorde[v] - 0.5f) - 1.0f;
+        float seno = matemática_seno(áudio->fases_acorde[v] * DOIS_PI);
+        soma += (tri * 0.40f + seno * 0.60f);
+        vozes_ativas++;
+    }
+
+    if (vozes_ativas == 0) return 0.0f;
+    return (soma / (float)vozes_ativas) * envoltória * 0.142f;
+}
+
+static float gerar_amostra_arpejo(
+    SistemaÁudio* áudio,
+    const NotaMusical* nota,
+    float progresso_nota,
+    float passo_tempo
+) {
+    size_t subdivisões = (nota->duração > 0.60f) ? 4 : 2;
+    float pos_subdiv = progresso_nota * (float)subdivisões;
+    size_t índice = (size_t)pos_subdiv;
+    if (índice >= subdivisões) índice = subdivisões - 1;
+
+    size_t voz = (áudio->índice_nota_música + índice) % MÁX_VOZES_ACORDE;
+    float freq = nota->freqs_acorde[voz];
+    if (freq <= 0.0f) return 0.0f;
+
+    float fase_local = pos_subdiv - (float)índice;
+    float envoltória = (fase_local < 0.12f)
+        ? (fase_local / 0.12f)
+        : (1.0f - (fase_local - 0.12f) * 0.85f);
+
+    áudio->fase_arpejo += freq * passo_tempo;
+    if (áudio->fase_arpejo >= 1.0f) {
+        áudio->fase_arpejo -= 1.0f;
+    }
+
+    float tri = 4.0f * valor_absoluto(áudio->fase_arpejo - 0.5f) - 1.0f;
+    return tri * limitar(envoltória, 0.0f, 1.0f) * 0.122f;
+}
+
 static float gerar_amostra_música(SistemaÁudio* áudio, float passo_tempo) {
     if (!áudio->música_ativa) return 0.0f;
 
     static constexpr NotaMusical PARTITURA[] = {
-        // Compasso 1 (Dó Maior)
-        { 523.25f, 130.81f, 0.28f }, { 659.25f, 130.81f, 0.28f },
-        { 783.99f, 196.00f, 0.28f }, { 659.25f, 196.00f, 0.28f },
-        // Compasso 2 (Lá Menor)
-        { 587.33f, 110.00f, 0.28f }, { 523.25f, 110.00f, 0.28f },
-        { 440.00f, 164.81f, 0.28f }, { 523.25f, 164.81f, 0.28f },
-        // Compasso 3 (Fá Maior)
-        { 440.00f,  87.31f, 0.28f }, { 523.25f,  87.31f, 0.28f },
-        { 659.25f, 130.81f, 0.28f }, { 587.33f, 130.81f, 0.28f },
-        // Compasso 4 (Sol Maior)
-        { 392.00f,  98.00f, 0.28f }, { 493.88f,  98.00f, 0.28f },
-        { 587.33f, 146.83f, 0.28f }, { 493.88f, 146.83f, 0.28f }
+        { 523.25f, 130.81f, { 261.63f, 329.63f, 392.00f, 493.88f }, 0.48f },
+        { 659.25f, 130.81f, { 261.63f, 329.63f, 392.00f, 493.88f }, 0.48f },
+        { 783.99f, 196.00f, { 261.63f, 329.63f, 392.00f, 493.88f }, 0.48f },
+        { 659.25f, 196.00f, { 261.63f, 329.63f, 392.00f, 493.88f }, 0.48f },
+        { 587.33f, 110.00f, { 220.00f, 261.63f, 329.63f, 392.00f }, 0.48f },
+        { 523.25f, 110.00f, { 220.00f, 261.63f, 329.63f, 392.00f }, 0.48f },
+        { 493.88f, 164.81f, { 220.00f, 261.63f, 329.63f, 392.00f }, 0.96f },
+        { 440.00f,  87.31f, { 174.61f, 220.00f, 261.63f, 329.63f }, 0.48f },
+        { 523.25f,  87.31f, { 174.61f, 220.00f, 261.63f, 329.63f }, 0.48f },
+        { 659.25f, 130.81f, { 174.61f, 220.00f, 261.63f, 329.63f }, 0.48f },
+        { 587.33f, 130.81f, { 174.61f, 220.00f, 261.63f, 329.63f }, 0.48f },
+        { 392.00f,  98.00f, { 196.00f, 246.94f, 293.66f, 349.23f }, 0.48f },
+        { 493.88f,  98.00f, { 196.00f, 246.94f, 293.66f, 349.23f }, 0.48f },
+        { 523.25f, 130.81f, { 261.63f, 329.63f, 392.00f, 493.88f }, 0.96f },
+        { 659.25f, 130.81f, { 261.63f, 329.63f, 392.00f, 493.88f }, 0.48f },
+        { 783.99f, 130.81f, { 261.63f, 329.63f, 392.00f, 493.88f }, 0.48f },
+        { 880.00f, 174.61f, { 261.63f, 349.23f, 440.00f, 523.25f }, 0.48f },
+        { 783.99f, 174.61f, { 261.63f, 349.23f, 440.00f, 523.25f }, 0.48f },
+        { 659.25f, 110.00f, { 220.00f, 261.63f, 329.63f, 392.00f }, 0.48f },
+        { 587.33f, 110.00f, { 220.00f, 261.63f, 329.63f, 392.00f }, 0.48f },
+        { 523.25f, 164.81f, { 220.00f, 261.63f, 329.63f, 392.00f }, 0.96f },
+        { 587.33f,  98.00f, { 196.00f, 246.94f, 293.66f, 349.23f }, 0.48f },
+        { 659.25f,  98.00f, { 196.00f, 246.94f, 293.66f, 349.23f }, 0.48f },
+        { 587.33f, 146.83f, { 196.00f, 246.94f, 293.66f, 349.23f }, 0.48f },
+        { 493.88f, 146.83f, { 196.00f, 246.94f, 293.66f, 349.23f }, 0.48f },
+        { 523.25f, 130.81f, { 261.63f, 329.63f, 392.00f, 493.88f }, 0.96f }
     };
     constexpr size_t TOTAL_NOTAS = sizeof(PARTITURA) / sizeof(PARTITURA[0]);
+    static constexpr float TRANSPOSIÇÃO_TEMA[5] = { 1.0f, 0.94387f, 1.05946f, 0.89090f, 1.12246f };
 
-    const NotaMusical* nota = &PARTITURA[áudio->índice_nota_música];
-    áudio->tempo_nota_música += passo_tempo;
+    float escala_tom = TRANSPOSIÇÃO_TEMA[áudio->tema_musical % 5];
+    float andamento  = (áudio->multiplicador_andamento > 0.2f) ? áudio->multiplicador_andamento : 1.0f;
 
-    if (áudio->tempo_nota_música >= nota->duração) {
-        áudio->tempo_nota_música -= nota->duração;
-        áudio->índice_nota_música = (áudio->índice_nota_música + 1) % TOTAL_NOTAS;
-        nota = &PARTITURA[áudio->índice_nota_música];
+    if (áudio->índice_nota_música >= TOTAL_NOTAS) {
+        áudio->índice_nota_música = 0;
     }
 
-    float progresso   = áudio->tempo_nota_música / nota->duração;
-    float env_melodia = (progresso < 0.05f) ? (progresso / 0.05f) : (1.0f - (progresso - 0.05f) * 0.75f);
-    float env_baixo   = (progresso < 0.04f) ? (progresso / 0.04f) : (1.0f - (progresso - 0.04f) * 0.85f);
+    NotaMusical nota = PARTITURA[áudio->índice_nota_música];
+    nota.duração /= andamento;
+    áudio->tempo_nota_música += passo_tempo;
 
-    áudio->fase_melodia += nota->freq_melodia * passo_tempo;
+    if (áudio->tempo_nota_música >= nota.duração) {
+        áudio->tempo_nota_música -= nota.duração;
+        áudio->índice_nota_música = (áudio->índice_nota_música + 1) % TOTAL_NOTAS;
+        nota = PARTITURA[áudio->índice_nota_música];
+        nota.duração /= andamento;
+    }
+
+    nota.freq_melodia *= escala_tom;
+    nota.freq_baixo   *= escala_tom;
+    for (size_t v = 0; v < MÁX_VOZES_ACORDE; v++) {
+        nota.freqs_acorde[v] *= escala_tom;
+    }
+
+    float progresso   = limitar(áudio->tempo_nota_música / nota.duração, 0.0f, 1.0f);
+    float env_melodia = (progresso < 0.04f) ? (progresso / 0.04f) : (1.0f - (progresso - 0.04f) * 0.55f);
+    float env_baixo   = (progresso < 0.04f) ? (progresso / 0.04f) : (1.0f - (progresso - 0.04f) * 0.70f);
+    float env_acorde  = (progresso < 0.10f) ? (progresso / 0.10f) : (1.0f - (progresso - 0.10f) * 0.45f);
+
+    áudio->fase_melodia += nota.freq_melodia * passo_tempo;
     if (áudio->fase_melodia >= 1.0f) áudio->fase_melodia -= 1.0f;
-    float onda_melodia = 4.0f * valor_absoluto(áudio->fase_melodia - 0.5f) - 1.0f;
+    float tri_melodia  = 4.0f * valor_absoluto(áudio->fase_melodia - 0.5f) - 1.0f;
+    float seno_melodia = matemática_seno(áudio->fase_melodia * DOIS_PI);
+    float onda_melodia = tri_melodia * 0.70f + seno_melodia * 0.30f;
 
-    áudio->fase_baixo += nota->freq_baixo * passo_tempo;
+    áudio->fase_baixo += nota.freq_baixo * passo_tempo;
     if (áudio->fase_baixo >= 1.0f) áudio->fase_baixo -= 1.0f;
     float onda_baixo = matemática_seno(áudio->fase_baixo * DOIS_PI);
 
-    return (onda_melodia * env_melodia * 0.095f) + (onda_baixo * env_baixo * 0.105f);
+    float amostra_acorde = gerar_amostra_acorde(áudio, &nota, passo_tempo, env_acorde);
+    float amostra_arpejo = gerar_amostra_arpejo(áudio, &nota, progresso, passo_tempo);
+
+    return (onda_melodia * env_melodia * 0.125f) +
+           (onda_baixo   * env_baixo   * 0.195f) +
+           amostra_acorde +
+           amostra_arpejo;
 }
 
 void libertar_áudio(SistemaÁudio* áudio) {
@@ -3452,12 +3556,31 @@ static void renderizar_jogador(
     desenhar_caixa(tela, visor, vista_projeção, jogo->câmara.posição, direção_luz, TEXTURA_NENHUMA, 0.0f);
 }
 
+static void atualizar_parâmetros_música(const EstadoJogo* jogo, SistemaÁudio* áudio) {
+    if (!áudio) return;
+
+    áudio->tema_musical = jogo->nível_atual;
+    áudio->multiplicador_andamento = 1.0f;
+
+    for (size_t i = 0; i < jogo->total_interruptores; i++) {
+        float restante = jogo->interruptores[i].tempo_restante;
+        if (restante > 0.0f) {
+            float urgência = (restante < 2.0f) ? 1.32f : 1.15f;
+            if (urgência > áudio->multiplicador_andamento) {
+                áudio->multiplicador_andamento = urgência;
+            }
+        }
+    }
+}
+
 void atualizar_jogo(
     EstadoJogo* jogo,
     const bool* estado_teclado,
     SistemaÁudio* áudio,
     float delta_tempo
 ) {
+    atualizar_parâmetros_música(jogo, áudio);
+
     if (jogo->fase_atual != FASE_A_JOGAR) {
         atualizar_cena_fundo(jogo, delta_tempo);
         return;
