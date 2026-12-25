@@ -85,6 +85,13 @@ typedef struct {
     uint8_t contagem_faces;
 } Aresta_Suave;
 
+typedef struct Aresta_Adjacência {
+    uint32_t v_mín;
+    uint32_t v_máx;
+    uint32_t triângulo;
+    uint8_t sentido; /* 0 se v0->v1 é v_mín->v_máx, 1 se inverso */
+} Aresta_Adjacência;
+
 typedef struct {
     Vetor3 soma_vizinhos;
     Vetor3 soma_fronteira;
@@ -976,6 +983,13 @@ bool raio_interseta_esfera(Raio raio, Vetor3 centro, float raio_esfera, float *d
     return false;
 }
 
+static void triângulo_inverter_sentido(Triângulo *tri) {
+    uint32_t temp = tri->índices[1];
+    tri->índices[1] = tri->índices[2];
+    tri->índices[2] = temp;
+    tri->normal_face = vetor3_escalar(tri->normal_face, -1.0f);
+}
+
 static Caixa_AABB aabb_vazia(void) {
     return (Caixa_AABB){
         .mínimo = {  1e30f,  1e30f,  1e30f },
@@ -1144,6 +1158,179 @@ static uint32_t bvh_construir_recursivo(
     bvh->nós[índice_nó].esquerda = filho_esq;
     bvh->nós[índice_nó].direita = filho_dir;
     return índice_nó;
+}
+
+static size_t malha_contar_triângulos_selecionados(const Malha *malha) {
+    if (!malha) return 0;
+    size_t contagem = 0;
+    for (size_t i = 0; i < malha->contagem_triângulos; ++i) {
+        if (malha->triângulos[i].selecionado) {
+            contagem++;
+        }
+    }
+    return contagem;
+}
+
+static void malha_inverter_normais_seleção(Malha *malha, bool apenas_selecionados) {
+    if (!malha || malha->contagem_triângulos == 0) return;
+
+    bool alterou = false;
+    for (size_t i = 0; i < malha->contagem_triângulos; ++i) {
+        if (!apenas_selecionados || malha->triângulos[i].selecionado) {
+            triângulo_inverter_sentido(&malha->triângulos[i]);
+            alterou = true;
+        }
+    }
+
+    if (alterou) {
+        malha_recalcular_normais(malha);
+    }
+}
+
+static void ordenar_arestas_adjacência(Aresta_Adjacência *lista, size_t contagem) {
+    for (size_t i = 1; i < contagem; ++i) {
+        Aresta_Adjacência chave = lista[i];
+        size_t j = i;
+        while (j > 0 && (lista[j - 1].v_mín > chave.v_mín ||
+              (lista[j - 1].v_mín == chave.v_mín && lista[j - 1].v_máx > chave.v_máx))) {
+            lista[j] = lista[j - 1];
+            j--;
+        }
+        lista[j] = chave;
+    }
+}
+
+static void malha_construir_grafo_vizinhos(const Malha *malha, uint32_t *vizinhos, uint8_t *sentidos_relativos) {
+    size_t n_tri = malha->contagem_triângulos;
+    size_t n_itens = n_tri * 3;
+
+    for (size_t i = 0; i < n_itens; ++i) {
+        vizinhos[i] = UINT32_MAX;
+        sentidos_relativos[i] = 0;
+    }
+
+    Aresta_Adjacência *lista = malloc(n_itens * sizeof(Aresta_Adjacência));
+    if (!lista) return;
+
+    for (size_t t = 0; t < n_tri; ++t) {
+        for (int a = 0; a < 3; ++a) {
+            uint32_t va = malha->triângulos[t].índices[a];
+            uint32_t vb = malha->triângulos[t].índices[(a + 1) % 3];
+            size_t idx = t * 3 + (size_t)a;
+            if (va < vb) {
+                lista[idx] = (Aresta_Adjacência){ va, vb, (uint32_t)t, 0 };
+            } else {
+                lista[idx] = (Aresta_Adjacência){ vb, va, (uint32_t)t, 1 };
+            }
+        }
+    }
+
+    ordenar_arestas_adjacência(lista, n_itens);
+
+    size_t i = 0;
+    while (i < n_itens) {
+        size_t j = i + 1;
+        while (j < n_itens && lista[j].v_mín == lista[i].v_mín && lista[j].v_máx == lista[i].v_máx) {
+            j++;
+        }
+        if (j - i == 2) {
+            uint32_t t0 = lista[i].triângulo;
+            uint32_t t1 = lista[i + 1].triângulo;
+            uint8_t mesmo_sentido = (lista[i].sentido == lista[i + 1].sentido) ? 1 : 0;
+
+            for (int k = 0; k < 3; ++k) {
+                if (vizinhos[t0 * 3 + (size_t)k] == UINT32_MAX) {
+                    vizinhos[t0 * 3 + (size_t)k] = t1;
+                    sentidos_relativos[t0 * 3 + (size_t)k] = mesmo_sentido;
+                    break;
+                }
+            }
+            for (int k = 0; k < 3; ++k) {
+                if (vizinhos[t1 * 3 + (size_t)k] == UINT32_MAX) {
+                    vizinhos[t1 * 3 + (size_t)k] = t0;
+                    sentidos_relativos[t1 * 3 + (size_t)k] = mesmo_sentido;
+                    break;
+                }
+            }
+        }
+        i = j;
+    }
+
+    free(lista);
+}
+
+static float triângulo_volume_com_sinal(const Malha *malha, uint32_t idx_tri) {
+    Vetor3 v0 = malha->vértices[malha->triângulos[idx_tri].índices[0]].posição;
+    Vetor3 v1 = malha->vértices[malha->triângulos[idx_tri].índices[1]].posição;
+    Vetor3 v2 = malha->vértices[malha->triângulos[idx_tri].índices[2]].posição;
+    return vetor3_produto_escalar(v0, vetor3_produto_vetorial(v1, v2)) / 6.0f;
+}
+
+static void malha_recalcular_normais_exterior(Malha *malha) {
+    if (!malha || malha->contagem_triângulos == 0) return;
+
+    size_t n_tri = malha->contagem_triângulos;
+    uint32_t *vizinhos = malloc(n_tri * 3 * sizeof(uint32_t));
+    uint8_t *sentidos_rel = malloc(n_tri * 3 * sizeof(uint8_t));
+    uint8_t *estado = calloc(n_tri, sizeof(uint8_t)); /* 0: não visitado, 1: manter, 2: inverter */
+    uint32_t *fila = malloc(n_tri * sizeof(uint32_t));
+
+    if (!vizinhos || !sentidos_rel || !estado || !fila) {
+        free(vizinhos);
+        free(sentidos_rel);
+        free(estado);
+        free(fila);
+        return;
+    }
+
+    malha_construir_grafo_vizinhos(malha, vizinhos, sentidos_rel);
+
+    for (size_t início = 0; início < n_tri; ++início) {
+        if (estado[início] != 0) continue;
+
+        size_t cabeça = 0;
+        size_t cauda = 0;
+        estado[início] = 1;
+        fila[cauda++] = (uint32_t)início;
+
+        while (cabeça < cauda) {
+            uint32_t atual = fila[cabeça++];
+            bool atual_invertido = (estado[atual] == 2);
+
+            for (int k = 0; k < 3; ++k) {
+                uint32_t viz = vizinhos[atual * 3 + (size_t)k];
+                if (viz == UINT32_MAX || estado[viz] != 0) continue;
+
+                bool aresta_conflituosa = (sentidos_rel[atual * 3 + (size_t)k] == 1);
+                bool viz_deve_inverter = atual_invertido ^ aresta_conflituosa;
+
+                estado[viz] = viz_deve_inverter ? 2 : 1;
+                fila[cauda++] = viz;
+            }
+        }
+
+        float volume_componente = 0.0f;
+        for (size_t i = 0; i < cauda; ++i) {
+            uint32_t t = fila[i];
+            if (estado[t] == 2) {
+                triângulo_inverter_sentido(&malha->triângulos[t]);
+            }
+            volume_componente += triângulo_volume_com_sinal(malha, t);
+        }
+
+        if (volume_componente < 0.0f) {
+            for (size_t i = 0; i < cauda; ++i) {
+                triângulo_inverter_sentido(&malha->triângulos[fila[i]]);
+            }
+        }
+    }
+
+    free(vizinhos);
+    free(sentidos_rel);
+    free(estado);
+    free(fila);
+
+    malha_recalcular_normais(malha);
 }
 
 static void malha_garantir_bvh(Malha *malha) {
@@ -6550,6 +6737,7 @@ static void aplicação_processar_teclado(Aplicação *app, SDL_KeyboardEvent te
     Objeto_3D *ativo = modelador_objeto_ativo(mod);
     bool ctrl = (tecla.mod & SDL_KMOD_CTRL) != 0;
     bool shift = (tecla.mod & SDL_KMOD_SHIFT) != 0;
+    bool alt = (tecla.mod & SDL_KMOD_ALT) != 0;
 
     if (ctrl && (tecla.key == SDLK_Z || tecla.key == SDLK_Y) && ativo) {
         bool refazer = (tecla.key == SDLK_Y) || shift;
@@ -6614,7 +6802,18 @@ static void aplicação_processar_teclado(Aplicação *app, SDL_KeyboardEvent te
         case SDLK_X:
             entrada_numérica_iniciar(app, FERRAMENTA_ESCALAR, EIXO_X);
             break;
-        case SDLK_N: mod->sombreamento_suave = !mod->sombreamento_suave; break;
+        case SDLK_N:
+            if (ativo && shift) {
+                malha_recalcular_normais_exterior(&ativo->malha);
+                histórico_registar(&app->histórico, &ativo->malha);
+            } else if (ativo && alt) {
+                bool tem_seleção = malha_contar_triângulos_selecionados(&ativo->malha) > 0;
+                malha_inverter_normais_seleção(&ativo->malha, tem_seleção);
+                histórico_registar(&app->histórico, &ativo->malha);
+            } else {
+                mod->sombreamento_suave = !mod->sombreamento_suave;
+            }
+            break;
         case SDLK_F5: mod->espelho.ativo = !mod->espelho.ativo; break;
         case SDLK_F6:
             if (mod->espelho.ativo) {
@@ -6860,14 +7059,16 @@ int main(int argc, char *argv[]) {
  *   - Shift + Caixa             : Acumular elementos/objetos da caixa na seleção atual
  *
  * MODOS DE EDIÇÃO E VISUALIZAÇÃO (Teclado / Barra Superior):
- *   - [Tab] : Alternar entre Modo Objeto e Modo Face
- *   - [1]   : Modo Face
- *   - [2]   : Modo Vértice
- *   - [3]   : Modo Aresta
- *   - [4]   : Modo Objeto
- *   - [5]   : Modo Escultura
- *   - [V]   : Alternar Modo de Visualização (Sólido+Arame / Sólido / Arame / Raio-X / Normais)
- *   - [N]   : Alternar entre sombreamento suave e plano
+ *   - [Tab]       : Alternar entre Modo Objeto e Modo Face
+ *   - [1]         : Modo Face
+ *   - [2]         : Modo Vértice
+ *   - [3]         : Modo Aresta
+ *   - [4]         : Modo Objeto
+ *   - [5]         : Modo Escultura
+ *   - [V]         : Alternar Modo de Visualização (Sólido+Arame / Sólido / Arame / Raio-X / Normais)
+ *   - [N]         : Alternar entre sombreamento suave e plano
+ *   - [Shift + N] : Recalcular normais consistentemente para o exterior
+ *   - [Alt + N]   : Inverter normais das faces selecionadas (ou de toda a malha)
  *
  * MODO ESCULTURA (Objeto Ativo):
  *   - Botão Esquerdo (arrastar) : Aplicar pincel ativo na superfície da malha
