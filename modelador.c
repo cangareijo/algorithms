@@ -296,6 +296,22 @@ typedef struct {
 } Botão_Barra;
 
 constexpr int32_t ALTURA_BARRA_SUPERIOR = 32;
+constexpr int32_t LARGURA_PAINEL_LATERAL = 250;
+
+typedef enum Tipo_Campo_Painel : uint8_t {
+    CAMPO_NENHUM = 0,
+    CAMPO_POS_X, CAMPO_POS_Y, CAMPO_POS_Z,
+    CAMPO_ROT_X, CAMPO_ROT_Y, CAMPO_ROT_Z,
+    CAMPO_ESC_X, CAMPO_ESC_Y, CAMPO_ESC_Z,
+    CAMPO_ESCULTURA_RAIO,
+    CAMPO_ESCULTURA_FORÇA,
+} Tipo_Campo_Painel;
+
+typedef struct {
+    Tipo_Campo_Painel campo_ativo;
+    char texto[24];
+    size_t comprimento;
+} Edição_Painel;
 
 typedef struct {
     SDL_Window *janela;
@@ -306,6 +322,7 @@ typedef struct {
     Eixo_Gizmo eixo_gizmo_anterior;
     bool traço_escultura_anterior;
     Entrada_Numérica entrada_numérica;
+    Edição_Painel edição_painel;
 } Aplicação;
 
 constexpr double PI = 3.14159265358979323846;
@@ -2785,10 +2802,17 @@ static void obter_glifo_5x7(uint32_t código, uint8_t linhas[7]) {
     memória_copiar(linhas, espaço, 7);
 
     switch (código) {
-        case 'A': case 0xC1: case 0xC0: case 0xC2: case 0xC3: {
-            const uint8_t g[7] = { 0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11 };
-            memória_copiar(linhas, g, 7); break;
-        }
+        case '0': { const uint8_t g[7] = { 0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E }; memória_copiar(linhas, g, 7); break; }
+        case '1': { const uint8_t g[7] = { 0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E }; memória_copiar(linhas, g, 7); break; }
+        case '2': { const uint8_t g[7] = { 0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F }; memória_copiar(linhas, g, 7); break; }
+        case '3': { const uint8_t g[7] = { 0x1E, 0x01, 0x01, 0x0E, 0x01, 0x01, 0x1E }; memória_copiar(linhas, g, 7); break; }
+        case '4': { const uint8_t g[7] = { 0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02 }; memória_copiar(linhas, g, 7); break; }
+        case '5': { const uint8_t g[7] = { 0x1F, 0x10, 0x10, 0x1E, 0x01, 0x01, 0x1E }; memória_copiar(linhas, g, 7); break; }
+        case '6': { const uint8_t g[7] = { 0x0E, 0x10, 0x10, 0x1E, 0x11, 0x11, 0x0E }; memória_copiar(linhas, g, 7); break; }
+        case '7': { const uint8_t g[7] = { 0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08 }; memória_copiar(linhas, g, 7); break; }
+        case '8': { const uint8_t g[7] = { 0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E }; memória_copiar(linhas, g, 7); break; }
+        case '9': { const uint8_t g[7] = { 0x0E, 0x11, 0x11, 0x0F, 0x01, 0x01, 0x0E }; memória_copiar(linhas, g, 7); break; }
+        case 'A': case 0xC1: case 0xC0: case 0xC2: case 0xC3: { const uint8_t g[7] = { 0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11 }; memória_copiar(linhas, g, 7); break; }
         case 'B': { const uint8_t g[7] = { 0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E }; memória_copiar(linhas, g, 7); break; }
         case 'C': case 0xC7: { const uint8_t g[7] = { 0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E }; memória_copiar(linhas, g, 7); break; }
         case 'D': { const uint8_t g[7] = { 0x1C, 0x12, 0x11, 0x11, 0x11, 0x12, 0x1C }; memória_copiar(linhas, g, 7); break; }
@@ -2814,6 +2838,11 @@ static void obter_glifo_5x7(uint32_t código, uint8_t linhas[7]) {
         case '+': { const uint8_t g[7] = { 0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00 }; memória_copiar(linhas, g, 7); break; }
         case '-': { const uint8_t g[7] = { 0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00 }; memória_copiar(linhas, g, 7); break; }
         case ':': { const uint8_t g[7] = { 0x00, 0x04, 0x04, 0x00, 0x04, 0x04, 0x00 }; memória_copiar(linhas, g, 7); break; }
+        case '.': { const uint8_t g[7] = { 0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C }; memória_copiar(linhas, g, 7); break; }
+        case '_': { const uint8_t g[7] = { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1F }; memória_copiar(linhas, g, 7); break; }
+        case '[': { const uint8_t g[7] = { 0x0E, 0x08, 0x08, 0x08, 0x08, 0x08, 0x0E }; memória_copiar(linhas, g, 7); break; }
+        case ']': { const uint8_t g[7] = { 0x0E, 0x02, 0x02, 0x02, 0x02, 0x02, 0x0E }; memória_copiar(linhas, g, 7); break; }
+        case '/': { const uint8_t g[7] = { 0x01, 0x02, 0x02, 0x04, 0x08, 0x08, 0x10 }; memória_copiar(linhas, g, 7); break; }
         default: break;
     }
 }
@@ -2988,18 +3017,37 @@ static float função_aresta(float ax, float ay, float bx, float by, float px, f
     return (px - ax) * (by - ay) - (py - ay) * (bx - ax);
 }
 
-void tela_desenhar_triângulo(Tela *tela, Vetor4 v0, Vetor4 v1, Vetor4 v2, Cor_RGBA cor_base, float intensidade_luz) {
-    /* 1. Calcular a área assinada do triângulo (2x a área no ecrã) */
-    float área = função_aresta(v0.x, v0.y, v1.x, v1.y, v2.x, v2.y);
+static void tela_desenhar_píxel_limite_x(Tela *tela, int32_t x, int32_t y, float z, Cor_RGBA cor, int32_t máx_x_exclusivo) {
+    if (x < 0 || y < 0 || x >= máx_x_exclusivo || (uint32_t)x >= tela->largura || (uint32_t)y >= tela->altura) {
+        return;
+    }
+    if (z < 0.0f || z > 1.0f) {
+        return;
+    }
 
-    /* Descartar triângulos degenerados ou virados ao contrário (backface culling 2D) */
+    size_t índice = (size_t)y * (size_t)tela->largura + (size_t)x;
+    if (z < tela->profundidade[índice]) {
+        tela->profundidade[índice] = z;
+        tela->píxeis[índice] = cor.valor;
+    }
+}
+
+static uint32_t viewport_largura_útil(const Tela *tela) {
+    if (tela->largura <= (uint32_t)LARGURA_PAINEL_LATERAL + 100) {
+        return tela->largura;
+    }
+    return tela->largura - (uint32_t)LARGURA_PAINEL_LATERAL;
+}
+
+void tela_desenhar_triângulo(Tela *tela, Vetor4 v0, Vetor4 v1, Vetor4 v2, Cor_RGBA cor_base, float intensidade_luz) {
+    float área = função_aresta(v0.x, v0.y, v1.x, v1.y, v2.x, v2.y);
     if (área <= ÉPSILON) {
         return;
     }
 
     float inv_área = 1.0f / área;
+    int32_t larg_vp = (int32_t)viewport_largura_útil(tela);
 
-    /* 2. Calcular a caixa envolvente (bounding box) e recortar aos limites do ecrã */
     int32_t mín_x = matemática_chão(matemática_mínimo(v0.x, matemática_mínimo(v1.x, v2.x)));
     int32_t mín_y = matemática_chão(matemática_mínimo(v0.y, matemática_mínimo(v1.y, v2.y)));
     int32_t máx_x = matemática_teto(matemática_máximo(v0.x, matemática_máximo(v1.x, v2.x)));
@@ -3007,14 +3055,13 @@ void tela_desenhar_triângulo(Tela *tela, Vetor4 v0, Vetor4 v1, Vetor4 v2, Cor_R
 
     if (mín_x < 0) mín_x = 0;
     if (mín_y < 0) mín_y = 0;
-    if (máx_x >= (int32_t)tela->largura) máx_x = (int32_t)tela->largura - 1;
-    if (máx_y >= (int32_t)tela->altura)  máx_y = (int32_t)tela->altura - 1;
+    if (máx_x >= larg_vp) máx_x = larg_vp - 1;
+    if (máx_y >= (int32_t)tela->altura) máx_y = (int32_t)tela->altura - 1;
 
     if (mín_x > máx_x || mín_y > máx_y) {
         return;
     }
 
-    /* 3. Calcular a cor final sombreada (garantindo iluminação ambiente mínima) */
     float luz = matemática_limitar(intensidade_luz, 0.15f, 1.0f);
     Cor_RGBA cor_final = {
         .r = (uint8_t)((float)cor_base.r * luz),
@@ -3023,18 +3070,10 @@ void tela_desenhar_triângulo(Tela *tela, Vetor4 v0, Vetor4 v1, Vetor4 v2, Cor_R
         .a = cor_base.a
     };
 
-    /* 4. Calcular os passos incrementais constantes das 3 funções de aresta
-     * Aresta 0: v1 -> v2 | Aresta 1: v2 -> v0 | Aresta 2: v0 -> v1 */
-    float passo_x0 = v2.y - v1.y;
-    float passo_y0 = v1.x - v2.x;
+    float passo_x0 = v2.y - v1.y, passo_y0 = v1.x - v2.x;
+    float passo_x1 = v0.y - v2.y, passo_y1 = v2.x - v0.x;
+    float passo_x2 = v1.y - v0.y, passo_y2 = v0.x - v1.x;
 
-    float passo_x1 = v0.y - v2.y;
-    float passo_y1 = v2.x - v0.x;
-
-    float passo_x2 = v1.y - v0.y;
-    float passo_y2 = v0.x - v1.x;
-
-    /* 5. Avaliar as funções de aresta apenas uma vez no canto inicial (mín_x, mín_y) */
     float px_inicial = (float)mín_x + 0.5f;
     float py_inicial = (float)mín_y + 0.5f;
 
@@ -3042,7 +3081,6 @@ void tela_desenhar_triângulo(Tela *tela, Vetor4 v0, Vetor4 v1, Vetor4 v2, Cor_R
     float linha_w1 = função_aresta(v2.x, v2.y, v0.x, v0.y, px_inicial, py_inicial);
     float linha_w2 = função_aresta(v0.x, v0.y, v1.x, v1.y, px_inicial, py_inicial);
 
-    /* Pré-multiplicar as profundidades por inv_área para interpolação incremental de Z */
     float z0_norm = v0.z * inv_área;
     float z1_norm = v1.z * inv_área;
     float z2_norm = v2.z * inv_área;
@@ -3051,40 +3089,21 @@ void tela_desenhar_triângulo(Tela *tela, Vetor4 v0, Vetor4 v1, Vetor4 v2, Cor_R
     float passo_zy = passo_y0 * z0_norm + passo_y1 * z1_norm + passo_y2 * z2_norm;
     float linha_z  = linha_w0 * z0_norm + linha_w1 * z1_norm + linha_w2 * z2_norm;
 
-    /* 6. Ciclo incremental (apenas somas no ciclo interno) */
     for (int32_t y = mín_y; y <= máx_y; ++y) {
-        float w0 = linha_w0;
-        float w1 = linha_w1;
-        float w2 = linha_w2;
-        float z  = linha_z;
-
+        float w0 = linha_w0, w1 = linha_w1, w2 = linha_w2, z = linha_z;
         size_t deslocamento_linha = (size_t)y * (size_t)tela->largura;
 
         for (int32_t x = mín_x; x <= máx_x; ++x) {
-            /* Se o centro do píxel estiver dentro ou nas bordas do triângulo */
-            if (w0 >= 0.0f && w1 >= 0.0f && w2 >= 0.0f) {
-                /* Teste de profundidade direto para evitar chamadas de função por píxel */
-                if (z >= 0.0f && z <= 1.0f) {
-                    size_t índice = deslocamento_linha + (size_t)x;
-                    if (z < tela->profundidade[índice]) {
-                        tela->profundidade[índice] = z;
-                        tela->píxeis[índice] = cor_final.valor;
-                    }
+            if (w0 >= 0.0f && w1 >= 0.0f && w2 >= 0.0f && z >= 0.0f && z <= 1.0f) {
+                size_t índice = deslocamento_linha + (size_t)x;
+                if (z < tela->profundidade[índice]) {
+                    tela->profundidade[índice] = z;
+                    tela->píxeis[índice] = cor_final.valor;
                 }
             }
-
-            /* Avançar 1 píxel para a direita */
-            w0 += passo_x0;
-            w1 += passo_x1;
-            w2 += passo_x2;
-            z  += passo_zx;
+            w0 += passo_x0; w1 += passo_x1; w2 += passo_x2; z += passo_zx;
         }
-
-        /* Avançar 1 linha para baixo */
-        linha_w0 += passo_y0;
-        linha_w1 += passo_y1;
-        linha_w2 += passo_y2;
-        linha_z  += passo_zy;
+        linha_w0 += passo_y0; linha_w1 += passo_y1; linha_w2 += passo_y2; linha_z += passo_zy;
     }
 }
 
@@ -3176,6 +3195,7 @@ void tela_desenhar_triângulo_suave(
         return;
     }
 
+    int32_t larg_vp = (int32_t)viewport_largura_útil(tela);
     int32_t mín_x = matemática_chão(matemática_mínimo(v0.ecrã.x, matemática_mínimo(v1.ecrã.x, v2.ecrã.x)));
     int32_t mín_y = matemática_chão(matemática_mínimo(v0.ecrã.y, matemática_mínimo(v1.ecrã.y, v2.ecrã.y)));
     int32_t máx_x = matemática_teto(matemática_máximo(v0.ecrã.x, matemática_máximo(v1.ecrã.x, v2.ecrã.x)));
@@ -3183,8 +3203,8 @@ void tela_desenhar_triângulo_suave(
 
     if (mín_x < 0) mín_x = 0;
     if (mín_y < 0) mín_y = 0;
-    if (máx_x >= (int32_t)tela->largura) máx_x = (int32_t)tela->largura - 1;
-    if (máx_y >= (int32_t)tela->altura)  máx_y = (int32_t)tela->altura - 1;
+    if (máx_x >= larg_vp) máx_x = larg_vp - 1;
+    if (máx_y >= (int32_t)tela->altura) máx_y = (int32_t)tela->altura - 1;
 
     if (mín_x > máx_x || mín_y > máx_y) {
         return;
@@ -3233,22 +3253,14 @@ void tela_desenhar_triângulo_suave(
                 }
             }
 
-            w0 += it.passo_x0;
-            w1 += it.passo_x1;
-            w2 += it.passo_x2;
+            w0 += it.passo_x0; w1 += it.passo_x1; w2 += it.passo_x2;
             z += it.passo_zx;
-            n.x += it.passo_nx.x;
-            n.y += it.passo_nx.y;
-            n.z += it.passo_nx.z;
+            n.x += it.passo_nx.x; n.y += it.passo_nx.y; n.z += it.passo_nx.z;
         }
 
-        it.linha_w0 += it.passo_y0;
-        it.linha_w1 += it.passo_y1;
-        it.linha_w2 += it.passo_y2;
+        it.linha_w0 += it.passo_y0; it.linha_w1 += it.passo_y1; it.linha_w2 += it.passo_y2;
         it.linha_z += it.passo_zy;
-        it.linha_n.x += it.passo_ny.x;
-        it.linha_n.y += it.passo_ny.y;
-        it.linha_n.z += it.passo_ny.z;
+        it.linha_n.x += it.passo_ny.x; it.linha_n.y += it.passo_ny.y; it.linha_n.z += it.passo_ny.z;
     }
 }
 
@@ -3256,12 +3268,10 @@ void tela_desenhar_segmento_3d(Tela *tela, Matriz4 vp, float plano_próximo, Vet
     Vetor4 clip0 = matriz4_multiplicar_vetor4(vp, (Vetor4){ p0.x, p0.y, p0.z, 1.0f });
     Vetor4 clip1 = matriz4_multiplicar_vetor4(vp, (Vetor4){ p1.x, p1.y, p1.z, 1.0f });
 
-    /* Descartar se ambos os extremos estiverem atrás da câmara */
     if (clip0.w <= plano_próximo && clip1.w <= plano_próximo) {
         return;
     }
 
-    /* Recortar contra o plano próximo (w = plano_próximo) */
     if (clip0.w <= plano_próximo) {
         float t = (plano_próximo - clip0.w) / (clip1.w - clip0.w);
         clip0.x += t * (clip1.x - clip0.x);
@@ -3276,10 +3286,11 @@ void tela_desenhar_segmento_3d(Tela *tela, Matriz4 vp, float plano_próximo, Vet
         clip1.w = plano_próximo;
     }
 
+    uint32_t larg_vp = viewport_largura_útil(tela);
     float inv_w0 = 1.0f / clip0.w;
     float inv_w1 = 1.0f / clip1.w;
 
-    float meia_largura = (float)tela->largura * 0.5f;
+    float meia_largura = (float)larg_vp * 0.5f;
     float meia_altura  = (float)tela->altura * 0.5f;
 
     float x0 = ((clip0.x * inv_w0) + 1.0f) * meia_largura;
@@ -3290,15 +3301,10 @@ void tela_desenhar_segmento_3d(Tela *tela, Matriz4 vp, float plano_próximo, Vet
     float y1 = (1.0f - (clip1.y * inv_w1)) * meia_altura;
     float z1 = clip1.z * inv_w1;
 
-    /* Recorte paramétrico (Liang-Barsky) ao retângulo visível do ecrã */
-    float dx = x1 - x0;
-    float dy = y1 - y0;
-    float dz = z1 - z0;
+    float dx = x1 - x0, dy = y1 - y0, dz = z1 - z0;
+    float t_mín = 0.0f, t_máx = 1.0f;
 
-    float t_mín = 0.0f;
-    float t_máx = 1.0f;
-
-    const float máx_x = (float)tela->largura - 1.0f;
+    const float máx_x = (float)larg_vp - 1.0f;
     const float máx_y = (float)tela->altura - 1.0f;
 
     const float p[4] = { -dx, dx, -dy, dy };
@@ -3306,9 +3312,7 @@ void tela_desenhar_segmento_3d(Tela *tela, Matriz4 vp, float plano_próximo, Vet
 
     for (int i = 0; i < 4; ++i) {
         if (matemática_absoluto(p[i]) < ÉPSILON) {
-            if (q[i] < 0.0f) {
-                return; /* Linha paralela e fora do ecrã */
-            }
+            if (q[i] < 0.0f) return;
         } else {
             float t = q[i] / p[i];
             if (p[i] < 0.0f) {
@@ -3319,22 +3323,11 @@ void tela_desenhar_segmento_3d(Tela *tela, Matriz4 vp, float plano_próximo, Vet
         }
     }
 
-    if (t_mín > t_máx) {
-        return; /* Linha totalmente fora do ecrã */
-    }
+    if (t_mín > t_máx) return;
 
-    /* Ajustar extremos visíveis */
-    float vx0 = x0 + t_mín * dx;
-    float vy0 = y0 + t_mín * dy;
-    float vz0 = z0 + t_mín * dz;
-
-    float vx1 = x0 + t_máx * dx;
-    float vy1 = y0 + t_máx * dy;
-    float vz1 = z0 + t_máx * dz;
-
-    float vdx = vx1 - vx0;
-    float vdy = vy1 - vy0;
-    float vdz = vz1 - vz0;
+    float vx0 = x0 + t_mín * dx, vy0 = y0 + t_mín * dy, vz0 = z0 + t_mín * dz;
+    float vx1 = x0 + t_máx * dx, vy1 = y0 + t_máx * dy, vz1 = z0 + t_máx * dz;
+    float vdx = vx1 - vx0, vdy = vy1 - vy0, vdz = vz1 - vz0;
 
     float passos = matemática_máximo(matemática_absoluto(vdx), matemática_absoluto(vdy));
     if (passos < 1.0f) {
@@ -3342,20 +3335,13 @@ void tela_desenhar_segmento_3d(Tela *tela, Matriz4 vp, float plano_próximo, Vet
         return;
     }
 
-    float inc_x = vdx / passos;
-    float inc_y = vdy / passos;
-    float inc_z = vdz / passos;
-
-    float x = vx0;
-    float y = vy0;
-    float z = vz0;
+    float inc_x = vdx / passos, inc_y = vdy / passos, inc_z = vdz / passos;
+    float x = vx0, y = vy0, z = vz0;
 
     int32_t total_passos = (int32_t)passos;
     for (int32_t i = 0; i <= total_passos; ++i) {
         tela_desenhar_píxel(tela, (int32_t)x, (int32_t)y, z, cor);
-        x += inc_x;
-        y += inc_y;
-        z += inc_z;
+        x += inc_x; y += inc_y; z += inc_z;
     }
 }
 
@@ -3417,6 +3403,7 @@ void tela_desenhar_triângulo_transparente(
     }
 
     float inv_área = 1.0f / área;
+    int32_t larg_vp = (int32_t)viewport_largura_útil(tela);
     int32_t mín_x = matemática_chão(matemática_mínimo(v0.x, matemática_mínimo(v1.x, v2.x)));
     int32_t mín_y = matemática_chão(matemática_mínimo(v0.y, matemática_mínimo(v1.y, v2.y)));
     int32_t máx_x = matemática_teto(matemática_máximo(v0.x, matemática_máximo(v1.x, v2.x)));
@@ -3424,8 +3411,8 @@ void tela_desenhar_triângulo_transparente(
 
     if (mín_x < 0) mín_x = 0;
     if (mín_y < 0) mín_y = 0;
-    if (máx_x >= (int32_t)tela->largura) máx_x = (int32_t)tela->largura - 1;
-    if (máx_y >= (int32_t)tela->altura)  máx_y = (int32_t)tela->altura - 1;
+    if (máx_x >= larg_vp) máx_x = larg_vp - 1;
+    if (máx_y >= (int32_t)tela->altura) máx_y = (int32_t)tela->altura - 1;
 
     float luz = matemática_limitar(intensidade_luz, 0.15f, 1.0f);
     uint32_t r_frente = (uint32_t)((float)cor_base.r * luz);
@@ -3580,6 +3567,7 @@ static void renderizar_triângulo_objeto(
     const Câmara *câmara = &modelador->câmara;
     const Modo_Visualização vista = modelador->modo_visualização;
     const Vetor3 dir_luz = vetor3_normalizar((Vetor3){ 0.4f, 0.8f, 0.5f });
+    const float larg_vp = (float)viewport_largura_útil(tela);
 
     uint32_t idx0 = tri.índices[0];
     uint32_t idx1 = tri.índices[espelhar ? 2 : 1];
@@ -3628,7 +3616,7 @@ static void renderizar_triângulo_objeto(
 
         for (size_t k = 0; k < 3; ++k) {
             float inv_w = 1.0f / c[k].pos.w;
-            proj[k].ecrã.x = ((c[k].pos.x * inv_w) + 1.0f) * ((float)tela->largura * 0.5f);
+            proj[k].ecrã.x = ((c[k].pos.x * inv_w) + 1.0f) * (larg_vp * 0.5f);
             proj[k].ecrã.y = (1.0f - (c[k].pos.y * inv_w)) * ((float)tela->altura * 0.5f);
             proj[k].ecrã.z = c[k].pos.z * inv_w;
             proj[k].ecrã.w = c[k].pos.w;
@@ -3700,7 +3688,8 @@ static void renderizar_sobreposição_edição(Tela *tela, const Modelador *mode
     const Malha *malha = &obj->malha;
     Matriz4 mvp = matriz4_multiplicar(objeto_matriz_modelo(obj), vp);
     const float plano_próximo = modelador->câmara.plano_próximo;
-    const float meia_largura = (float)tela->largura * 0.5f;
+    const int32_t larg_vp = (int32_t)viewport_largura_útil(tela);
+    const float meia_largura = (float)larg_vp * 0.5f;
     const float meia_altura = (float)tela->altura * 0.5f;
     const bool raio_x = (modelador->modo_visualização == VISTA_ARAME) || (modelador->modo_visualização == VISTA_RAIO_X);
 
@@ -3718,7 +3707,7 @@ static void renderizar_sobreposição_edição(Tela *tela, const Modelador *mode
 
             for (int32_t dy = -2; dy <= 2; ++dy) {
                 for (int32_t dx = -2; dx <= 2; ++dx) {
-                    tela_desenhar_píxel(tela, vx + dx, vy + dy, vz, cor_v);
+                    tela_desenhar_píxel_limite_x(tela, vx + dx, vy + dy, vz, cor_v, larg_vp);
                 }
             }
         }
@@ -3751,7 +3740,8 @@ static void renderizar_gizmo(Tela *tela, const Modelador *modelador, Matriz4 vp)
     }
 
     const float plano_próximo = modelador->câmara.plano_próximo;
-    const float meia_largura = (float)tela->largura * 0.5f;
+    const int32_t larg_vp = (int32_t)viewport_largura_útil(tela);
+    const float meia_largura = (float)larg_vp * 0.5f;
     const float meia_altura = (float)tela->altura * 0.5f;
 
     Vetor4 clip_origem = matriz4_multiplicar_vetor4(vp, (Vetor4){ gizmo->origem.x, gizmo->origem.y, gizmo->origem.z, 1.0f });
@@ -3786,11 +3776,10 @@ static void renderizar_gizmo(Tela *tela, const Modelador *modelador, Matriz4 vp)
             ? (Cor_RGBA){ .r = 255, .g = 230, .b = 50, .a = 255 }
             : cores[eixo];
 
-        /* O Gizmo usa z = 0.0f para permanecer sempre acessível por cima da malha */
         tela_desenhar_linha(tela, ox, oy, px, py, cor);
         for (int32_t dy = -3; dy <= 3; ++dy) {
             for (int32_t dx = -3; dx <= 3; ++dx) {
-                tela_desenhar_píxel(tela, px + dx, py + dy, 0.0f, cor);
+                tela_desenhar_píxel_limite_x(tela, px + dx, py + dy, 0.0f, cor, larg_vp);
             }
         }
     }
@@ -3933,6 +3922,27 @@ static size_t texto_anexar_inteiro(char *destino, size_t pos, size_t máximo, si
     }
     destino[pos] = '\0';
     return pos;
+}
+
+static size_t texto_anexar_float(char *destino, size_t pos, size_t máximo, float valor) {
+    if (máximo == 0) return pos;
+    if (valor < 0.0f) {
+        if (valor > -0.005f) valor = 0.0f;
+        else {
+            pos = texto_anexar(destino, pos, máximo, "-");
+            valor = -valor;
+        }
+    }
+    int64_t centésimas = (int64_t)((double)valor * 100.0 + 0.5);
+    size_t parte_inteira = (size_t)(centésimas / 100);
+    size_t parte_decimal = (size_t)(centésimas % 100);
+
+    pos = texto_anexar_inteiro(destino, pos, máximo, parte_inteira);
+    pos = texto_anexar(destino, pos, máximo, ".");
+    if (parte_decimal < 10) {
+        pos = texto_anexar(destino, pos, máximo, "0");
+    }
+    return texto_anexar_inteiro(destino, pos, máximo, parte_decimal);
 }
 
 static Objeto_3D *modelador_adicionar_objeto(Modelador *mod, const char *nome_base) {
@@ -4119,12 +4129,341 @@ static void renderizar_pincel_escultura(Tela *tela, const Modelador *modelador, 
     }
 }
 
+static float painel_obter_valor_campo(const Modelador *mod, Tipo_Campo_Painel campo) {
+    const Objeto_3D *obj = modelador_objeto_ativo_const(mod);
+    if (campo == CAMPO_ESCULTURA_RAIO) return mod->escultura.raio;
+    if (campo == CAMPO_ESCULTURA_FORÇA) return mod->escultura.força;
+    if (!obj) return 0.0f;
+
+    switch (campo) {
+        case CAMPO_POS_X: return obj->posição.x;
+        case CAMPO_POS_Y: return obj->posição.y;
+        case CAMPO_POS_Z: return obj->posição.z;
+        case CAMPO_ROT_X: return obj->rotação_rad.x;
+        case CAMPO_ROT_Y: return obj->rotação_rad.y;
+        case CAMPO_ROT_Z: return obj->rotação_rad.z;
+        case CAMPO_ESC_X: return obj->escala.x;
+        case CAMPO_ESC_Y: return obj->escala.y;
+        case CAMPO_ESC_Z: return obj->escala.z;
+        default: return 0.0f;
+    }
+}
+
+static void painel_aplicar_valor_campo(Modelador *mod, Tipo_Campo_Painel campo, float valor) {
+    if (campo == CAMPO_ESCULTURA_RAIO) {
+        mod->escultura.raio = matemática_limitar(valor, 0.05f, 5.0f);
+        return;
+    }
+    if (campo == CAMPO_ESCULTURA_FORÇA) {
+        mod->escultura.força = matemática_limitar(valor, 0.05f, 1.0f);
+        return;
+    }
+
+    Objeto_3D *obj = modelador_objeto_ativo(mod);
+    if (!obj) return;
+
+    switch (campo) {
+        case CAMPO_POS_X: obj->posição.x = valor; break;
+        case CAMPO_POS_Y: obj->posição.y = valor; break;
+        case CAMPO_POS_Z: obj->posição.z = valor; break;
+        case CAMPO_ROT_X: obj->rotação_rad.x = valor; break;
+        case CAMPO_ROT_Y: obj->rotação_rad.y = valor; break;
+        case CAMPO_ROT_Z: obj->rotação_rad.z = valor; break;
+        case CAMPO_ESC_X: obj->escala.x = matemática_limitar(valor, 0.01f, 100.0f); break;
+        case CAMPO_ESC_Y: obj->escala.y = matemática_limitar(valor, 0.01f, 100.0f); break;
+        case CAMPO_ESC_Z: obj->escala.z = matemática_limitar(valor, 0.01f, 100.0f); break;
+        default: break;
+    }
+}
+
+static void painel_desenhar_linha_vetor3(
+    Tela *tela,
+    const Aplicação *app,
+    int32_t x_base,
+    int32_t y,
+    const char *rótulo,
+    Tipo_Campo_Painel c_x,
+    Tipo_Campo_Painel c_y,
+    Tipo_Campo_Painel c_z
+) {
+    tela_desenhar_texto(tela, x_base, y + 5, rótulo, (Cor_RGBA){ .r = 185, .g = 192, .b = 204, .a = 255 }, 1);
+    const Tipo_Campo_Painel campos[3] = { c_x, c_y, c_z };
+    const char *eixos[3] = { "X:", "Y:", "Z:" };
+    int32_t larg_campo = (LARGURA_PAINEL_LATERAL - 24) / 3;
+
+    for (int32_t i = 0; i < 3; ++i) {
+        int32_t cx = x_base + i * (larg_campo + 4);
+        int32_t cy = y + 16;
+        bool ativo = (app->edição_painel.campo_ativo == campos[i]);
+
+        Cor_RGBA fundo = ativo ? (Cor_RGBA){ .r = 55, .g = 48, .b = 35, .a = 255 } : (Cor_RGBA){ .r = 38, .g = 42, .b = 48, .a = 255 };
+        Cor_RGBA borda = ativo ? (Cor_RGBA){ .r = 255, .g = 175, .b = 60, .a = 255 } : (Cor_RGBA){ .r = 70, .g = 76, .b = 86, .a = 255 };
+
+        tela_desenhar_retângulo_preenchido(tela, cx, cy, larg_campo, 18, fundo);
+        tela_desenhar_contorno_retângulo(tela, cx, cy, larg_campo, 18, borda);
+
+        char buf[32];
+        size_t pos = texto_anexar(buf, 0, sizeof(buf), eixos[i]);
+        if (ativo) {
+            pos = texto_anexar(buf, pos, sizeof(buf), app->edição_painel.texto);
+            texto_anexar(buf, pos, sizeof(buf), "_");
+        } else {
+            texto_anexar_float(buf, pos, sizeof(buf), painel_obter_valor_campo(&app->modelador, campos[i]));
+        }
+        tela_desenhar_texto(tela, cx + 4, cy + 5, buf, (Cor_RGBA){ .r = 235, .g = 238, .b = 245, .a = 255 }, 1);
+    }
+}
+
+static void renderizar_painel_lateral(Tela *tela, const Aplicação *app) {
+    const Modelador *mod = &app->modelador;
+    int32_t x0 = (int32_t)viewport_largura_útil(tela);
+    int32_t y0 = ALTURA_BARRA_SUPERIOR;
+    int32_t alt = (int32_t)tela->altura - y0;
+    if (x0 >= (int32_t)tela->largura || alt <= 0) return;
+
+    tela_desenhar_retângulo_preenchido(tela, x0, y0, LARGURA_PAINEL_LATERAL, alt, (Cor_RGBA){ .r = 27, .g = 30, .b = 35, .a = 255 });
+    tela_desenhar_linha(tela, x0, y0, x0, (int32_t)tela->altura - 1, (Cor_RGBA){ .r = 65, .g = 70, .b = 78, .a = 255 });
+
+    int32_t x_in = x0 + 8;
+    int32_t y = y0 + 8;
+
+    /* 1. SECÇÃO: CENA (OUTLINER) */
+    tela_desenhar_texto(tela, x_in, y, "CENA [OBJETOS]", (Cor_RGBA){ .r = 255, .g = 180, .b = 70, .a = 255 }, 1);
+    y += 14;
+    int32_t alt_lista = 132;
+    tela_desenhar_retângulo_preenchido(tela, x_in, y, LARGURA_PAINEL_LATERAL - 16, alt_lista, (Cor_RGBA){ .r = 21, .g = 23, .b = 27, .a = 255 });
+    tela_desenhar_contorno_retângulo(tela, x_in, y, LARGURA_PAINEL_LATERAL - 16, alt_lista, (Cor_RGBA){ .r = 60, .g = 65, .b = 75, .a = 255 });
+
+    size_t máx_itens = 6;
+    for (size_t i = 0; i < mod->contagem_objetos && i < máx_itens; ++i) {
+        int32_t iy = y + 4 + (int32_t)i * 20;
+        bool ativo = (i == mod->índice_ativo);
+        if (ativo) {
+            tela_desenhar_retângulo_preenchido(tela, x_in + 2, iy, LARGURA_PAINEL_LATERAL - 20, 18, (Cor_RGBA){ .r = 65, .g = 52, .b = 35, .a = 255 });
+        }
+        const char *olho = mod->objetos[i].visível ? "[V]" : "[ ]";
+        tela_desenhar_texto(tela, x_in + 6, iy + 5, olho, (Cor_RGBA){ .r = 140, .g = 200, .b = 255, .a = 255 }, 1);
+        tela_desenhar_texto(tela, x_in + 30, iy + 5, mod->objetos[i].nome, (Cor_RGBA){ .r = 230, .g = 235, .b = 240, .a = 255 }, 1);
+    }
+
+    y += alt_lista + 12;
+
+    /* 2. SECÇÃO: PROPRIEDADES DO OBJETO ATIVO */
+    tela_desenhar_texto(tela, x_in, y, "PROPRIEDADES", (Cor_RGBA){ .r = 255, .g = 180, .b = 70, .a = 255 }, 1);
+    y += 14;
+
+    if (modelador_objeto_ativo_const(mod)) {
+        painel_desenhar_linha_vetor3(tela, app, x_in, y, "POSICAO", CAMPO_POS_X, CAMPO_POS_Y, CAMPO_POS_Z);
+        y += 40;
+        painel_desenhar_linha_vetor3(tela, app, x_in, y, "ROTACAO (RAD)", CAMPO_ROT_X, CAMPO_ROT_Y, CAMPO_ROT_Z);
+        y += 40;
+        painel_desenhar_linha_vetor3(tela, app, x_in, y, "ESCALA", CAMPO_ESC_X, CAMPO_ESC_Y, CAMPO_ESC_Z);
+        y += 46;
+
+        /* 3. SECÇÃO: COR DO MATERIAL / FACES */
+        tela_desenhar_texto(tela, x_in, y, "COR FACE / OBJETO", (Cor_RGBA){ .r = 185, .g = 192, .b = 204, .a = 255 }, 1);
+        y += 14;
+        const Cor_RGBA paleta[6] = {
+            { .r = 185, .g = 190, .b = 200, .a = 255 },
+            { .r = 215, .g = 75,  .b = 75,  .a = 255 },
+            { .r = 75,  .g = 185, .b = 95,  .a = 255 },
+            { .r = 70,  .g = 135, .b = 225, .a = 255 },
+            { .r = 230, .g = 180, .b = 60,  .a = 255 },
+            { .r = 175, .g = 95,  .b = 210, .a = 255 }
+        };
+        for (int32_t c = 0; c < 6; ++c) {
+            int32_t bx = x_in + c * 38;
+            tela_desenhar_retângulo_preenchido(tela, bx, y, 32, 20, paleta[c]);
+            tela_desenhar_contorno_retângulo(tela, bx, y, 32, 20, (Cor_RGBA){ .r = 90, .g = 95, .b = 105, .a = 255 });
+        }
+        y += 30;
+    }
+
+    /* 4. SECÇÃO: ESCULTURA */
+    tela_desenhar_texto(tela, x_in, y, "ESCULTURA", (Cor_RGBA){ .r = 255, .g = 180, .b = 70, .a = 255 }, 1);
+    y += 14;
+    const Tipo_Campo_Painel campos_esc[2] = { CAMPO_ESCULTURA_RAIO, CAMPO_ESCULTURA_FORÇA };
+    const char *nomes_esc[2] = { "RAIO:", "FORCA:" };
+    int32_t larg_esc = (LARGURA_PAINEL_LATERAL - 20) / 2;
+
+    for (int32_t i = 0; i < 2; ++i) {
+        int32_t cx = x_in + i * (larg_esc + 4);
+        bool ativo = (app->edição_painel.campo_ativo == campos_esc[i]);
+        Cor_RGBA fundo = ativo ? (Cor_RGBA){ .r = 55, .g = 48, .b = 35, .a = 255 } : (Cor_RGBA){ .r = 38, .g = 42, .b = 48, .a = 255 };
+        Cor_RGBA borda = ativo ? (Cor_RGBA){ .r = 255, .g = 175, .b = 60, .a = 255 } : (Cor_RGBA){ .r = 70, .g = 76, .b = 86, .a = 255 };
+
+        tela_desenhar_retângulo_preenchido(tela, cx, y, larg_esc, 18, fundo);
+        tela_desenhar_contorno_retângulo(tela, cx, y, larg_esc, 18, borda);
+
+        char buf[32];
+        size_t pos = texto_anexar(buf, 0, sizeof(buf), nomes_esc[i]);
+        if (ativo) {
+            pos = texto_anexar(buf, pos, sizeof(buf), app->edição_painel.texto);
+            texto_anexar(buf, pos, sizeof(buf), "_");
+        } else {
+            texto_anexar_float(buf, pos, sizeof(buf), painel_obter_valor_campo(mod, campos_esc[i]));
+        }
+        tela_desenhar_texto(tela, cx + 4, y + 5, buf, (Cor_RGBA){ .r = 235, .g = 238, .b = 245, .a = 255 }, 1);
+    }
+}
+
+static void painel_aplicar_cor_seleção(Aplicação *app, Cor_RGBA cor) {
+    Modelador *mod = &app->modelador;
+    Objeto_3D *ativo = modelador_objeto_ativo(mod);
+    if (!ativo) return;
+
+    bool aplicou_seleção = false;
+    if (mod->modo == MODO_FACE) {
+        for (size_t i = 0; i < ativo->malha.contagem_triângulos; ++i) {
+            if (ativo->malha.triângulos[i].selecionado) {
+                ativo->malha.triângulos[i].cor = cor;
+                aplicou_seleção = true;
+            }
+        }
+    }
+    if (!aplicou_seleção) {
+        for (size_t i = 0; i < ativo->malha.contagem_triângulos; ++i) {
+            ativo->malha.triângulos[i].cor = cor;
+        }
+    }
+    histórico_registar(&app->histórico, &ativo->malha);
+}
+
+static bool painel_lateral_verificar_clique(Aplicação *app) {
+    Modelador *mod = &app->modelador;
+    int32_t x0 = (int32_t)viewport_largura_útil(&mod->tela);
+    if (mod->rato.x < x0 || mod->rato.y < ALTURA_BARRA_SUPERIOR) {
+        app->edição_painel.campo_ativo = CAMPO_NENHUM;
+        return false;
+    }
+
+    int32_t rx = mod->rato.x;
+    int32_t ry = mod->rato.y;
+    int32_t x_in = x0 + 8;
+    int32_t y = ALTURA_BARRA_SUPERIOR + 22;
+
+    /* 1. Cliques na lista de objetos da Cena */
+    for (size_t i = 0; i < mod->contagem_objetos && i < 6; ++i) {
+        int32_t iy = y + 4 + (int32_t)i * 20;
+        if (ponto_dentro_caixa(rx, ry, x_in + 2, iy, x_in + LARGURA_PAINEL_LATERAL - 18, iy + 17)) {
+            if (rx <= x_in + 28) {
+                mod->objetos[i].visível = !mod->objetos[i].visível;
+            } else {
+                modelador_limpar_seleção_objetos(mod);
+                mod->objetos[i].selecionado = true;
+                mod->índice_ativo = i;
+            }
+            app->edição_painel.campo_ativo = CAMPO_NENHUM;
+            return true;
+        }
+    }
+
+    y += 144 + 14;
+    const Tipo_Campo_Painel grupos[3][3] = {
+        { CAMPO_POS_X, CAMPO_POS_Y, CAMPO_POS_Z },
+        { CAMPO_ROT_X, CAMPO_ROT_Y, CAMPO_ROT_Z },
+        { CAMPO_ESC_X, CAMPO_ESC_Y, CAMPO_ESC_Z }
+    };
+    int32_t larg_campo = (LARGURA_PAINEL_LATERAL - 24) / 3;
+
+    if (modelador_objeto_ativo(mod)) {
+        for (int32_t g = 0; g < 3; ++g) {
+            int32_t cy = y + g * 40 + 16;
+            for (int32_t c = 0; c < 3; ++c) {
+                int32_t cx = x_in + c * (larg_campo + 4);
+                if (ponto_dentro_caixa(rx, ry, cx, cy, cx + larg_campo - 1, cy + 17)) {
+                    app->edição_painel.campo_ativo = grupos[g][c];
+                    app->edição_painel.comprimento = 0;
+                    app->edição_painel.texto[0] = '\0';
+                    return true;
+                }
+            }
+        }
+        y += 126 + 14;
+
+        /* Cliques na paleta de cores */
+        const Cor_RGBA paleta[6] = {
+            { .r = 185, .g = 190, .b = 200, .a = 255 },
+            { .r = 215, .g = 75,  .b = 75,  .a = 255 },
+            { .r = 75,  .g = 185, .b = 95,  .a = 255 },
+            { .r = 70,  .g = 135, .b = 225, .a = 255 },
+            { .r = 230, .g = 180, .b = 60,  .a = 255 },
+            { .r = 175, .g = 95,  .b = 210, .a = 255 }
+        };
+        for (int32_t c = 0; c < 6; ++c) {
+            int32_t bx = x_in + c * 38;
+            if (ponto_dentro_caixa(rx, ry, bx, y, bx + 31, y + 19)) {
+                painel_aplicar_cor_seleção(app, paleta[c]);
+                app->edição_painel.campo_ativo = CAMPO_NENHUM;
+                return true;
+            }
+        }
+        y += 30;
+    }
+
+    /* Cliques nos campos de Escultura */
+    y += 14;
+    const Tipo_Campo_Painel campos_esc[2] = { CAMPO_ESCULTURA_RAIO, CAMPO_ESCULTURA_FORÇA };
+    int32_t larg_esc = (LARGURA_PAINEL_LATERAL - 20) / 2;
+    for (int32_t i = 0; i < 2; ++i) {
+        int32_t cx = x_in + i * (larg_esc + 4);
+        if (ponto_dentro_caixa(rx, ry, cx, y, cx + larg_esc - 1, y + 17)) {
+            app->edição_painel.campo_ativo = campos_esc[i];
+            app->edição_painel.comprimento = 0;
+            app->edição_painel.texto[0] = '\0';
+            return true;
+        }
+    }
+
+    app->edição_painel.campo_ativo = CAMPO_NENHUM;
+    return true;
+}
+
+static bool painel_lateral_processar_tecla(Aplicação *app, SDL_KeyboardEvent tecla) {
+    Edição_Painel *ep = &app->edição_painel;
+    if (ep->campo_ativo == CAMPO_NENHUM) return false;
+
+    if (tecla.key == SDLK_ESCAPE) {
+        ep->campo_ativo = CAMPO_NENHUM;
+        return true;
+    }
+
+    if (tecla.key == SDLK_RETURN || tecla.key == SDLK_KP_ENTER) {
+        const char *cursor = ep->texto;
+        float valor = 0.0f;
+        if (ler_float_manual(&cursor, &valor)) {
+            painel_aplicar_valor_campo(&app->modelador, ep->campo_ativo, valor);
+        }
+        ep->campo_ativo = CAMPO_NENHUM;
+        return true;
+    }
+
+    if (tecla.key == SDLK_BACKSPACE) {
+        if (ep->comprimento > 0) ep->texto[--ep->comprimento] = '\0';
+        return true;
+    }
+
+    char c = '\0';
+    if (tecla.key >= SDLK_0 && tecla.key <= SDLK_9) c = (char)('0' + (tecla.key - SDLK_0));
+    else if (tecla.key >= SDLK_KP_1 && tecla.key <= SDLK_KP_9) c = (char)('1' + (tecla.key - SDLK_KP_1));
+    else if (tecla.key == SDLK_KP_0) c = '0';
+    else if ((tecla.key == SDLK_MINUS || tecla.key == SDLK_KP_MINUS) && ep->comprimento == 0) c = '-';
+    else if (tecla.key == SDLK_PERIOD || tecla.key == SDLK_KP_PERIOD || tecla.key == SDLK_COMMA) c = '.';
+
+    if (c != '\0' && ep->comprimento + 1 < sizeof(ep->texto)) {
+        ep->texto[ep->comprimento++] = c;
+        ep->texto[ep->comprimento] = '\0';
+    }
+    return true;
+}
+
 void modelador_renderizar_cena(Modelador *modelador) {
     Tela *tela = &modelador->tela;
     tela_limpar(tela, (Cor_RGBA){ .r = 32, .g = 35, .b = 40, .a = 255 });
 
     const Câmara *câmara = &modelador->câmara;
-    float aspeto = (float)tela->largura / (float)tela->altura;
+    uint32_t larg_vp = viewport_largura_útil(tela);
+    float aspeto = (float)larg_vp / (float)tela->altura;
     Matriz4 vista = matriz4_olhar_para(câmara->posição, câmara->alvo, câmara->cima);
     Matriz4 projeção = matriz4_perspetiva(câmara->fov_radianos, aspeto, câmara->plano_próximo, câmara->plano_distante);
     Matriz4 vp = matriz4_multiplicar(vista, projeção);
@@ -4249,7 +4588,8 @@ void modelador_aplicar_seleção_caixa(Modelador *modelador) {
 
     if ((máx_x - mín_x) < 4 && (máx_y - mín_y) < 4) return;
 
-    float aspeto = (float)modelador->tela.largura / (float)modelador->tela.altura;
+    uint32_t larg_vp = viewport_largura_útil(&modelador->tela);
+    float aspeto = (float)larg_vp / (float)modelador->tela.altura;
     Matriz4 vista = matriz4_olhar_para(modelador->câmara.posição, modelador->câmara.alvo, modelador->câmara.cima);
     Matriz4 proj = matriz4_perspetiva(modelador->câmara.fov_radianos, aspeto, modelador->câmara.plano_próximo, modelador->câmara.plano_distante);
     Matriz4 vp = matriz4_multiplicar(vista, proj);
@@ -4262,7 +4602,7 @@ void modelador_aplicar_seleção_caixa(Modelador *modelador) {
             Matriz4 mvp = matriz4_multiplicar(objeto_matriz_modelo(obj), vp);
             for (size_t v = 0; v < obj->malha.contagem_vértices; ++v) {
                 int32_t sx, sy;
-                if (ponto_3d_para_ecrã(mvp, obj->malha.vértices[v].posição, modelador->tela.largura, modelador->tela.altura, &sx, &sy) &&
+                if (ponto_3d_para_ecrã(mvp, obj->malha.vértices[v].posição, larg_vp, modelador->tela.altura, &sx, &sy) &&
                     ponto_dentro_caixa(sx, sy, mín_x, mín_y, máx_x, máx_y)) {
                     obj->selecionado = true;
                     modelador->índice_ativo = o;
@@ -4283,7 +4623,7 @@ void modelador_aplicar_seleção_caixa(Modelador *modelador) {
     if (modelador->modo == MODO_VÉRTICE) {
         for (size_t i = 0; i < malha->contagem_vértices; ++i) {
             int32_t sx, sy;
-            if (ponto_3d_para_ecrã(mvp, malha->vértices[i].posição, modelador->tela.largura, modelador->tela.altura, &sx, &sy) &&
+            if (ponto_3d_para_ecrã(mvp, malha->vértices[i].posição, larg_vp, modelador->tela.altura, &sx, &sy) &&
                 ponto_dentro_caixa(sx, sy, mín_x, mín_y, máx_x, máx_y)) {
                 malha->vértices[i].selecionado = true;
             }
@@ -4292,7 +4632,7 @@ void modelador_aplicar_seleção_caixa(Modelador *modelador) {
         for (size_t i = 0; i < malha->contagem_arestas; ++i) {
             Vetor3 meio = vetor3_escalar(vetor3_somar(malha->vértices[malha->arestas[i].v0].posição, malha->vértices[malha->arestas[i].v1].posição), 0.5f);
             int32_t sx, sy;
-            if (ponto_3d_para_ecrã(mvp, meio, modelador->tela.largura, modelador->tela.altura, &sx, &sy) &&
+            if (ponto_3d_para_ecrã(mvp, meio, larg_vp, modelador->tela.altura, &sx, &sy) &&
                 ponto_dentro_caixa(sx, sy, mín_x, mín_y, máx_x, máx_y)) {
                 malha->arestas[i].selecionada = true;
             }
@@ -4304,7 +4644,7 @@ void modelador_aplicar_seleção_caixa(Modelador *modelador) {
             Vetor3 v2 = malha->vértices[malha->triângulos[i].índices[2]].posição;
             Vetor3 centro = vetor3_escalar(vetor3_somar(vetor3_somar(v0, v1), v2), 1.0f / 3.0f);
             int32_t sx, sy;
-            if (ponto_3d_para_ecrã(mvp, centro, modelador->tela.largura, modelador->tela.altura, &sx, &sy) &&
+            if (ponto_3d_para_ecrã(mvp, centro, larg_vp, modelador->tela.altura, &sx, &sy) &&
                 ponto_dentro_caixa(sx, sy, mín_x, mín_y, máx_x, máx_y)) {
                 malha->triângulos[i].selecionado = true;
             }
@@ -4708,7 +5048,8 @@ static void modelador_processar_escultura(Modelador *modelador, bool clique_novo
         return;
     }
 
-    Raio raio = câmara_gerar_raio(&modelador->câmara, (float)modelador->rato.x, (float)modelador->rato.y, modelador->tela.largura, modelador->tela.altura);
+    uint32_t larg_vp = viewport_largura_útil(&modelador->tela);
+    Raio raio = câmara_gerar_raio(&modelador->câmara, (float)modelador->rato.x, (float)modelador->rato.y, larg_vp, modelador->tela.altura);
 
     if (soltou_botão && esc->traço_ativo) {
         escultura_libertar(esc);
@@ -4783,7 +5124,8 @@ void modelador_processar_interação(Modelador *modelador) {
         return;
     }
 
-    Raio raio = câmara_gerar_raio(&modelador->câmara, (float)modelador->rato.x, (float)modelador->rato.y, modelador->tela.largura, modelador->tela.altura);
+    uint32_t larg_vp = viewport_largura_útil(&modelador->tela);
+    Raio raio = câmara_gerar_raio(&modelador->câmara, (float)modelador->rato.x, (float)modelador->rato.y, larg_vp, modelador->tela.altura);
 
     if (gizmo->visível && gizmo->eixo_ativo != EIXO_NENHUM && modelador->rato.botão_esquerdo) {
         Vetor3 dir = gizmo_direção_eixo(gizmo->eixo_ativo);
@@ -4813,17 +5155,21 @@ void modelador_processar_interação(Modelador *modelador) {
     }
 
     gizmo->eixo_sob_rato = EIXO_NENHUM;
+
     if (gizmo->visível) {
         float menor_dist = gizmo->comprimento * 0.12f;
         const Eixo_Gizmo eixos[3] = { EIXO_X, EIXO_Y, EIXO_Z };
+
         for (int i = 0; i < 3; ++i) {
             float dist_reta = 0.0f;
             float t = reta_ponto_mais_próximo_do_raio(gizmo->origem, gizmo_direção_eixo(eixos[i]), raio, &dist_reta);
+
             if (t >= 0.0f && t <= gizmo->comprimento && dist_reta < menor_dist) {
                 menor_dist = dist_reta;
                 gizmo->eixo_sob_rato = eixos[i];
             }
         }
+
         if (clique_novo && gizmo->eixo_sob_rato != EIXO_NENHUM) {
             gizmo->eixo_ativo = gizmo->eixo_sob_rato;
             gizmo->parâmetro_anterior = reta_ponto_mais_próximo_do_raio(gizmo->origem, gizmo_direção_eixo(gizmo->eixo_ativo), raio, nullptr);
@@ -5916,6 +6262,9 @@ static void entrada_numérica_iniciar(Aplicação *app, Ferramenta ferramenta, E
 }
 
 static void aplicação_processar_teclado(Aplicação *app, SDL_KeyboardEvent tecla) {
+    if (painel_lateral_processar_tecla(app, tecla)) {
+        return;
+    }
     if (entrada_numérica_processar_tecla(app, tecla)) {
         return;
     }
@@ -6125,7 +6474,7 @@ static void aplicação_processar_eventos(Aplicação *app) {
                         if (ação != AÇÃO_NENHUMA) {
                             aplicação_executar_ação_barra(app, ação);
                         }
-                    } else {
+                    } else if (!painel_lateral_verificar_clique(app)) {
                         mod->rato.botão_esquerdo = true;
                     }
                 }
@@ -6156,24 +6505,18 @@ static void aplicação_processar_eventos(Aplicação *app) {
 static void aplicação_atualizar_e_renderizar(Aplicação *app) {
     Modelador *mod = &app->modelador;
     Objeto_3D *ativo = modelador_objeto_ativo(mod);
-
     modelador_processar_interação(mod);
-
-    if (ativo && mod->modo != MODO_OBJETO &&
-        app->eixo_gizmo_anterior != EIXO_NENHUM && mod->gizmo.eixo_ativo == EIXO_NENHUM) {
+    if (ativo && mod->modo != MODO_OBJETO && app->eixo_gizmo_anterior != EIXO_NENHUM && mod->gizmo.eixo_ativo == EIXO_NENHUM) {
         histórico_registar(&app->histórico, &ativo->malha);
     }
     app->eixo_gizmo_anterior = mod->gizmo.eixo_ativo;
-
-    if (ativo && mod->modo == MODO_ESCULTURA &&
-        app->traço_escultura_anterior && !mod->escultura.traço_ativo) {
+    if (ativo && mod->modo == MODO_ESCULTURA && app->traço_escultura_anterior && !mod->escultura.traço_ativo) {
         histórico_registar(&app->histórico, &ativo->malha);
     }
     app->traço_escultura_anterior = mod->escultura.traço_ativo;
-
     janela_atualizar_título(app);
     modelador_renderizar_cena(mod);
-
+    renderizar_painel_lateral(&mod->tela, app);
     if (app->textura_ecrã && mod->tela.píxeis) {
         int pitch = (int)(mod->tela.largura * sizeof(uint32_t));
         SDL_UpdateTexture(app->textura_ecrã, nullptr, mod->tela.píxeis, pitch);
