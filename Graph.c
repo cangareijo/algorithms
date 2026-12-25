@@ -14,7 +14,7 @@
 void free_bool_matrix(unsigned rows, bool **matrix);
 void free_unsigned_matrix(unsigned rows, unsigned **matrix);
 void swap_unsigned(unsigned *a, unsigned *b);
-bool next_subset(unsigned n, bool *s);
+bool next_subset(unsigned n, bool s[n]);
 bool next_permutation(unsigned n, unsigned *p);
 bool is_valid_permutation(unsigned n, const unsigned p[n]);
 bool equal_unsigned_arrays(unsigned n, const unsigned a[n], const unsigned b[n]);
@@ -584,7 +584,7 @@ void swap_unsigned(unsigned *a, unsigned *b) {
   *b = t;
 }
 
-bool next_subset(unsigned n, bool *s) {
+bool next_subset(unsigned n, bool s[n]) {
   if (!s) return false;
   for (unsigned i = 0; i < n; i++)
     if (!(s[i] = !s[i]))
