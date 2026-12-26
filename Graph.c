@@ -343,7 +343,7 @@ unsigned calculate_directed_unweighted_girth(const Graph *g);
 unsigned calculate_undirected_unweighted_girth(const Graph *g);
 unsigned calculateUnweightedRadius(const Graph *g);
 unsigned calculateUnweightedDiameter(const Graph *g);
-unsigned countSpanningTrees(const Graph *g);
+unsigned count_spanning_trees(const Graph *g);
 unsigned calculate_chromatic_number(const Graph *g);
 unsigned calculate_chromatic_index(const Graph *g);
 unsigned calculate_star_chromatic_number(const Graph *g);
@@ -441,6 +441,7 @@ unsigned *calculate_unweighted_eccentricity_distribution(const Graph *g);
 unsigned *find_k_cores_distribution(const Graph *g);
 unsigned *find_tsp_tour(const Graph *g);
 unsigned *get_condensation_dag_ordering(const Graph *g);
+unsigned *find_minimum_vertex_coloring(const Graph *g, bool (*predicate)(const Graph *, const unsigned *));
 unsigned *calculateUnweightedDistances(const Graph *g, unsigned v);
 unsigned *get_pre_order_sort(const Graph *g, unsigned v);
 unsigned *get_post_order_sort(const Graph *g, unsigned v);
@@ -533,6 +534,8 @@ double *calculate_chromatic_polynomial(const Graph *g);
 double *calculate_characteristic_polynomial(const Graph *g);
 double *calculate_independence_polynomial(const Graph *g);
 double *calculate_clique_polynomial(const Graph *g);
+double *calculate_matching_polynomial(const Graph *g);
+double *calculate_reliability_polynomial(const Graph *g);
 double *calculateBellmanFord(const Graph *g, unsigned v);
 double *calculate_weighted_distances(const Graph *g, unsigned v);
 
@@ -5328,43 +5331,25 @@ unsigned calculateUnweightedDiameter(const Graph *g) {
   return diameter;
 }
 
-unsigned countSpanningTrees(const Graph *g) {
-  if (!g || g->size == 0 || !g->edges) return 0;
-  const unsigned n = g->size;
-  if (n == 1) return 1;
-  const unsigned m = n - 1;
-  double laplacian[m][m] = {};
-  for (unsigned u = 0; u < n; u++)
-    for (Edge *e = g->edges[u]; e; e = e->next) {
-      const unsigned v = e->destination;
-      if (v < m) {
-        laplacian[v][v] += 1;
-        if (u < m) laplacian[u][v] -= 1;
-      }
-    }
-  double determinant = 1;
-  for (unsigned i = 0; i < m; i++) {
-    unsigned pivot = i;
-    for (unsigned j = i + 1; j < m; j++)
-      if (fabs(laplacian[j][i]) > fabs(laplacian[pivot][i]))
-        pivot = j;
-    if (fabs(laplacian[pivot][i]) < 1e-9) return 0;
-    if (pivot != i) {
-      for (unsigned j = i; j < m; j++) {
-        const double temporary = laplacian[i][j];
-        laplacian[i][j] = laplacian[pivot][j];
-        laplacian[pivot][j] = temporary;
-      }
-      determinant *= -1;
-    }
-    determinant *= laplacian[i][i];
-    for (unsigned j = i + 1; j < m; j++) {
-      if (fabs(laplacian[j][i]) < 1e-9) continue;
-      const double factor = laplacian[j][i] / laplacian[i][i];
-      for (unsigned k = i + 1; k < m; k++) laplacian[j][k] -= factor * laplacian[i][k];
-    }
-  }
-  return (unsigned)round(determinant);
+unsigned count_spanning_trees(const Graph *g) {
+  if (!is_valid(g)) return 0;
+  unsigned n = g->size;
+  if (n <= 1) return n;
+
+  Graph *unweighted = createUnweighted(g);
+  if (!unweighted) return 0;
+
+  double L[n][n];
+  fill_laplacian_matrix(unweighted, n, L);
+  destroy_graph(unweighted);
+
+  unsigned m = n - 1;
+  double minor[m][m];
+  for (unsigned u = 0; u < m; u++)
+    for (unsigned v = 0; v < m; v++)
+      minor[u][v] = L[u][v];
+
+  return (unsigned)round(calculate_determinant(m, minor));
 }
 
 unsigned calculate_chromatic_number(const Graph *g) {
@@ -5399,25 +5384,19 @@ unsigned calculate_chromatic_index(const Graph *g) {
   return maximum + 1;
 }
 
-static bool can_star_color_rec(const Graph *g, unsigned *coloring, unsigned v, unsigned max_colors) {
-  if (v >= g->size) return is_star_coloring(g, coloring);
-  for (unsigned c = 0; c < max_colors; c++) {
-    coloring[v] = c;
-    if (can_star_color_rec(g, coloring, v + 1, max_colors)) return true;
-  }
-  return false;
-}
-
 unsigned calculate_star_chromatic_number(const Graph *g) {
   if (!is_valid(g) || g->size == 0) return 0;
-  if (has_self_loops(g)) return UINT_MAX;
 
-  unsigned coloring[g->size];
-  for (unsigned k = 1; k <= g->size; k++)
-    if (can_star_color_rec(g, coloring, 0, k))
-      return k;
+  unsigned *coloring = find_minimum_vertex_coloring(g, is_star_coloring);
+  if (!coloring) return 0;
 
-  return g->size;
+  unsigned max_color = 0;
+  for (unsigned v = 0; v < g->size; v++)
+    if (coloring[v] > max_color)
+      max_color = coloring[v];
+
+  free(coloring);
+  return max_color + 1;
 }
 
 static bool can_acyclic_color_rec(const Graph *g, unsigned *coloring, unsigned v, unsigned max_colors) {
@@ -6683,24 +6662,8 @@ unsigned count_induced_subgraph_isomorphisms(const Graph *subgraph, const Graph 
   return colors;
 }
 
-static bool can_be_colored(const Graph *g, unsigned *coloring, unsigned v, unsigned maximum) {
-  if (v >= g->size) return is_proper_coloring(g, coloring);
-  for (unsigned c = 0; c < maximum; c++) {
-    coloring[v] = c;
-    if (can_be_colored(g, coloring, v + 1, maximum)) return true;
-  }
-  return false;
-}
-
 [[nodiscard]] unsigned *find_optimal_vertex_coloring(const Graph *g) {
-  if (!g || !g->edges) return nullptr;
-  unsigned *coloring = malloc(g->size * sizeof(unsigned));
-  if (!coloring) return nullptr;
-  for (unsigned maximum = 0; maximum <= g->size; maximum++)
-    if (can_be_colored(g, coloring, 0, maximum))
-      return coloring;
-  free(coloring);
-  return nullptr;
+  return find_minimum_vertex_coloring(g, is_proper_coloring);
 }
 
 [[nodiscard]] unsigned *find_welch_powell_graph_coloring(const Graph *g) {
@@ -7307,6 +7270,28 @@ static void find_max_clique(
   unsigned *ordering = get_topological_sort(condensation);
   destroy_graph(condensation);
   return ordering;
+}
+
+static bool can_partition_vertices_rec(
+  const Graph *g, unsigned *coloring, unsigned v, unsigned k, bool (*predicate)(const Graph *, const unsigned *))
+{
+  if (v >= g->size) return predicate(g, coloring);
+  for (unsigned c = 0; c < k; c++) {
+    coloring[v] = c;
+    if (can_partition_vertices_rec(g, coloring, v + 1, k, predicate)) return true;
+  }
+  return false;
+}
+
+[[nodiscard]] unsigned *find_minimum_vertex_coloring(const Graph *g, bool (*predicate)(const Graph *, const unsigned *)) {
+  if (!is_valid(g) || !predicate) return nullptr;
+  unsigned *coloring = malloc(g->size * sizeof(unsigned));
+  if (!coloring) return nullptr;
+  for (unsigned k = 0; k <= g->size; k++)
+    if (can_partition_vertices_rec(g, coloring, 0, k, predicate))
+      return coloring;
+  free(coloring);
+  return nullptr;
 }
 
 [[nodiscard]] unsigned *calculateUnweightedDistances(const Graph *g, unsigned v) {
@@ -8804,43 +8789,37 @@ double calculatePathWeight(const Graph *g, const unsigned *path, unsigned length
 
 [[nodiscard]] double *calculate_information_centrality(const Graph *g) {
   if (!g || g->size < 2 || !g->edges) return nullptr;
-  double matrix[g->size][g->size];
-  for (unsigned u = 0; u < g->size; u++) {
-    for (unsigned v = 0; v < g->size; v++) matrix[u][v] = 1;
+  unsigned n = g->size;
+  double matrix[n][n], inv[n][n];
+
+  for (unsigned u = 0; u < n; u++) {
+    for (unsigned v = 0; v < n; v++) matrix[u][v] = 1.0;
     for (Edge *e = g->edges[u]; e; e = e->next)
-      if (u != e->destination && e->destination < g->size && e->weight > 0) {
-        matrix[u][e->destination] -= 1 / e->weight;
-        matrix[u][u] += 1 / e->weight;
+      if (u != e->destination && e->destination < n && e->weight > 0) {
+        matrix[u][e->destination] -= 1.0 / e->weight;
+        matrix[u][u] += 1.0 / e->weight;
       }
   }
-  for (unsigned w = 0; w < g->size; w++) {
-    double pivot = matrix[w][w];
-    if (fabs(pivot) < 1e-9) return nullptr;
-    for (unsigned u = 0; u < g->size; u++)
-      for (unsigned v = 0; v < g->size; v++)
-        if (u != w && v != w)
-          matrix[u][v] -= matrix[u][w] * matrix[w][v] / pivot;
-    for (unsigned u = 0; u < g->size; u++)
-      if (u != w) {
-        matrix[u][w] /= -pivot;
-        matrix[w][u] /= pivot;
-      }
-    matrix[w][w] = 1 / pivot;
-  }
-  double trace = 0;
-  for (unsigned u = 0; u < g->size; u++) trace += matrix[u][u];
-  double *centrality = calloc(g->size, sizeof(double));
+
+  if (!invert_matrix(n, matrix, inv)) return nullptr;
+
+  double trace = 0.0;
+  for (unsigned u = 0; u < n; u++) trace += inv[u][u];
+
+  double *centrality = calloc(n, sizeof(double));
   if (!centrality) return nullptr;
-  for (unsigned u = 0; u < g->size; u++) {
-    double row = 0;
-    for (unsigned v = 0; v < g->size; v++) row += matrix[u][v];
-    double denominator = matrix[u][u] * g->size + trace - 2 * row;
+
+  for (unsigned u = 0; u < n; u++) {
+    double row = 0.0;
+    for (unsigned v = 0; v < n; v++) row += inv[u][v];
+    double denominator = inv[u][u] * n + trace - 2.0 * row;
     if (denominator < 1e-9) {
       free(centrality);
       return nullptr;
     }
-    centrality[u] = g->size / denominator;
+    centrality[u] = n / denominator;
   }
+
   return centrality;
 }
 
@@ -9267,6 +9246,119 @@ double calculatePathWeight(const Graph *g, const unsigned *path, unsigned length
       coeffs[k] += 1;
     }
   } while (n > 0 && next_subset(n, subset));
+
+  return coeffs;
+}
+
+static void count_matchings_rec(const Graph *g, unsigned u, Edge *e, bool used[g->size], unsigned k, double *coeffs) {
+  if (!e) {
+    if (u + 1 >= g->size) {
+      double sign = (k % 2 == 0) ? 1.0 : -1.0;
+      coeffs[g->size - 2 * k] += sign;
+      return;
+    }
+    count_matchings_rec(g, u + 1, g->edges[u + 1], used, k, coeffs);
+    return;
+  }
+
+  // Branch 1: Exclude edge e
+  count_matchings_rec(g, u, e->next, used, k, coeffs);
+
+  // Branch 2: Include edge e if u < destination and neither endpoint is matched yet
+  unsigned v = e->destination;
+  if (u < v && v < g->size && !used[u] && !used[v]) {
+    used[u] = used[v] = true;
+    count_matchings_rec(g, u, e->next, used, k + 1, coeffs);
+    used[u] = used[v] = false;
+  }
+}
+
+[[nodiscard]] double *calculate_matching_polynomial(const Graph *g) {
+  if (!is_valid(g) || !is_undirected(g)) return nullptr;
+  unsigned n = g->size;
+
+  double *coeffs = calloc(n + 1, sizeof(double));
+  if (!coeffs) return nullptr;
+
+  if (n == 0) {
+    coeffs[0] = 1.0;
+    return coeffs;
+  }
+
+  bool used[n] = {};
+  count_matchings_rec(g, 0, g->edges[0], used, 0, coeffs);
+  return coeffs;
+}
+
+static double binomial_coefficient(unsigned n, unsigned k) {
+  if (k > n) return 0.0;
+  if (k > n - k) k = n - k;
+  double result = 1.0;
+  for (unsigned i = 1; i <= k; i++)
+    result = result * (double)(n - k + i) / (double)i;
+  return result;
+}
+
+[[nodiscard]] double *calculate_reliability_polynomial(const Graph *g) {
+  if (!is_valid(g) || !is_undirected(g)) return nullptr;
+
+  unsigned n = g->size;
+  unsigned m = count_undirected_edges(g);
+
+  double *coeffs = calloc(m + 1, sizeof(double));
+  if (!coeffs) return nullptr;
+
+  if (n <= 1) {
+    coeffs[0] = 1.0;
+    return coeffs;
+  }
+
+  if (m < n - 1 || !is_weakly_connected(g)) return coeffs;
+
+  // Collect all undirected edges (eu[i], ev[i])
+  unsigned eu[m], ev[m], idx = 0;
+  for (unsigned u = 0; u < n; u++) {
+    bool skip_loop = false;
+    for (Edge *e = g->edges[u]; e; e = e->next) {
+      unsigned v = e->destination;
+      if (u > v) continue;
+      if (u == v && (skip_loop = !skip_loop)) continue;
+      eu[idx] = u;
+      ev[idx] = v;
+      idx++;
+    }
+  }
+
+  // Count connected spanning subgraphs N[k] for each edge count k = n - 1 .. m
+  double N[m + 1] = {};
+  bool subset[m] = {};
+  while (next_subset(m, subset)) {
+    unsigned k = count_subset_elements(m, subset);
+    if (k < n - 1) continue;
+
+    Graph *sub = create_graph(n);
+    if (!sub) {
+      free(coeffs);
+      return nullptr;
+    }
+    for (unsigned i = 0; i < m; i++)
+      if (subset[i])
+        add_undirected_edge(sub, eu[i], ev[i]);
+
+    if (is_weakly_connected(sub))
+      N[k] += 1.0;
+
+    destroy_graph(sub);
+  }
+
+  // Expand sum_{k=0}^m N[k] * p^k * (1 - p)^(m - k) into power basis sum_{j=0}^m coeffs[j] * p^j
+  for (unsigned k = n - 1; k <= m; k++) {
+    if (N[k] == 0.0) continue;
+    for (unsigned i = 0; i <= m - k; i++) {
+      double sign = (i % 2 == 0) ? 1.0 : -1.0;
+      coeffs[k + i] += N[k] * sign * binomial_coefficient(m - k, i);
+    }
+  }
 
   return coeffs;
 }
