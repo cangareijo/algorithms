@@ -2238,27 +2238,6 @@ size_t malha_fundir_vértices_próximos(Malha *malha, float distância_máxima, 
     return vértices_fundidos;
 }
 
-static bool aresta_é_contorno_seleção(
-    const Malha *malha,
-    size_t contagem_tri_inicial,
-    size_t índice_tri_atual,
-    uint32_t a0,
-    uint32_t a1
-) {
-    for (size_t j = 0; j < contagem_tri_inicial; ++j) {
-        if (índice_tri_atual == j || !malha->triângulos[j].selecionado) {
-            continue;
-        }
-        const uint32_t *u = malha->triângulos[j].índices;
-        if ((u[0] == a1 && u[1] == a0) ||
-            (u[1] == a1 && u[2] == a0) ||
-            (u[2] == a1 && u[0] == a0)) {
-            return false;
-        }
-    }
-    return true;
-}
-
 static bool criar_vértices_inseridos(
     Malha *malha,
     size_t contagem_tri_inicial,
@@ -2293,6 +2272,102 @@ static bool criar_vértices_inseridos(
     return true;
 }
 
+static uint64_t *tabela_arestas_dir_criar(size_t estimativa_arestas, size_t *máscara_saída) {
+    size_t capacidade = 64;
+    size_t mínimo_slots = estimativa_arestas * 2 + 8;
+    while (capacidade < mínimo_slots) {
+        if (ckd_mul(&capacidade, capacidade, 2)) {
+            return nullptr;
+        }
+    }
+
+    uint64_t *tabela = calloc(capacidade, sizeof(uint64_t));
+    if (!tabela) {
+        return nullptr;
+    }
+
+    *máscara_saída = capacidade - 1;
+    return tabela;
+}
+
+static void tabela_arestas_dir_inserir(uint64_t *tabela, size_t máscara, uint32_t origem, uint32_t destino) {
+    if (!tabela || origem == destino) {
+        return;
+    }
+
+    uint64_t chave = ((uint64_t)origem << 32) | (uint64_t)destino;
+    if (chave == 0) {
+        chave = UINT64_MAX;
+    }
+
+    size_t idx = (size_t)dispersão_aresta_64(origem, destino) & máscara;
+    while (tabela[idx] != 0) {
+        if (tabela[idx] == chave) {
+            return;
+        }
+        idx = (idx + 1) & máscara;
+    }
+    tabela[idx] = chave;
+}
+
+static bool tabela_arestas_dir_contém(const uint64_t *tabela, size_t máscara, uint32_t origem, uint32_t destino) {
+    if (!tabela || origem == destino) {
+        return false;
+    }
+
+    uint64_t chave = ((uint64_t)origem << 32) | (uint64_t)destino;
+    if (chave == 0) {
+        chave = UINT64_MAX;
+    }
+
+    size_t idx = (size_t)dispersão_aresta_64(origem, destino) & máscara;
+    while (tabela[idx] != 0) {
+        if (tabela[idx] == chave) {
+            return true;
+        }
+        idx = (idx + 1) & máscara;
+    }
+    return false;
+}
+
+static void gerar_anel_borda_inserção(
+    Malha *malha,
+    size_t contagem_tri_inicial,
+    const uint32_t *mapa_vértices,
+    const uint64_t *tabela_sel,
+    size_t máscara_tabela
+) {
+    for (size_t i = 0; i < contagem_tri_inicial; ++i) {
+        if (!malha->triângulos[i].selecionado) {
+            continue;
+        }
+
+        const uint32_t *v = malha->triângulos[i].índices;
+        Cor_RGBA cor_borda = malha->triângulos[i].cor;
+
+        for (int aresta = 0; aresta < 3; ++aresta) {
+            uint32_t a0 = v[aresta];
+            uint32_t a1 = v[(aresta + 1) % 3];
+
+            if (!tabela_arestas_dir_contém(tabela_sel, máscara_tabela, a1, a0)) {
+                uint32_t b0 = mapa_vértices[a0];
+                uint32_t b1 = mapa_vértices[a1];
+
+                malha_adicionar_triângulo(malha, (Triângulo){
+                    .índices = { a0, a1, b1 },
+                    .cor = cor_borda,
+                    .selecionado = false
+                });
+                malha_adicionar_triângulo(malha, (Triângulo){
+                    .índices = { a0, b1, b0 },
+                    .cor = cor_borda,
+                    .selecionado = false
+                });
+            }
+        }
+    }
+}
+
 bool malha_inserir_faces_selecionadas(Malha *malha, float fator_inserção) {
     if (!malha || malha->contagem_triângulos == 0) {
         return false;
@@ -2307,13 +2382,14 @@ bool malha_inserir_faces_selecionadas(Malha *malha, float fator_inserção) {
         return false;
     }
 
-    /* 1. Calcular centroide dos vértices das faces selecionadas */
     memória_zerar(marcados, contagem_vért_inicial * sizeof(bool));
     Vetor3 soma = { 0.0f, 0.0f, 0.0f };
     size_t total_vértices_sel = 0;
+    size_t total_faces_sel = 0;
 
     for (size_t i = 0; i < contagem_tri_inicial; ++i) {
         if (!malha->triângulos[i].selecionado) continue;
+        total_faces_sel++;
         for (int k = 0; k < 3; ++k) {
             uint32_t idx = malha->triângulos[i].índices[k];
             if (!marcados[idx]) {
@@ -2328,56 +2404,35 @@ bool malha_inserir_faces_selecionadas(Malha *malha, float fator_inserção) {
         return false;
     }
 
-    Vetor3 centroide = vetor3_escalar(soma, 1.0f / (float)total_vértices_sel);
-
+    size_t máscara_tabela = 0;
+    uint64_t *tabela_sel = tabela_arestas_dir_criar(total_faces_sel * 3, &máscara_tabela);
     uint32_t *mapa_vértices = malloc(contagem_vért_inicial * sizeof(uint32_t));
-    if (!mapa_vértices) {
-        return false;
-    }
-    for (size_t i = 0; i < contagem_vért_inicial; ++i) {
-        mapa_vértices[i] = UINT32_MAX;
-    }
-
-    /* 2. Criar vértices interiores contraídos */
-    if (!criar_vértices_inseridos(malha, contagem_tri_inicial, contagem_vért_inicial, centroide, fator, mapa_vértices)) {
+    if (!tabela_sel || !mapa_vértices) {
+        free(tabela_sel);
         free(mapa_vértices);
         return false;
     }
 
-    /* 3. Gerar o anel de borda entre o contorno exterior e os novos vértices */
+    for (size_t i = 0; i < contagem_vért_inicial; ++i) {
+        mapa_vértices[i] = UINT32_MAX;
+    }
     for (size_t i = 0; i < contagem_tri_inicial; ++i) {
         if (!malha->triângulos[i].selecionado) continue;
-
-        uint32_t v[3] = {
-            malha->triângulos[i].índices[0],
-            malha->triângulos[i].índices[1],
-            malha->triângulos[i].índices[2]
-        };
-
-        for (int aresta = 0; aresta < 3; ++aresta) {
-            uint32_t a0 = v[aresta];
-            uint32_t a1 = v[(aresta + 1) % 3];
-
-            if (aresta_é_contorno_seleção(malha, contagem_tri_inicial, i, a0, a1)) {
-                uint32_t b0 = mapa_vértices[a0];
-                uint32_t b1 = mapa_vértices[a1];
-                Cor_RGBA cor_borda = malha->triângulos[i].cor;
-
-                malha_adicionar_triângulo(malha, (Triângulo){
-                    .índices = { a0, a1, b1 },
-                    .cor = cor_borda,
-                    .selecionado = false
-                });
-                malha_adicionar_triângulo(malha, (Triângulo){
-                    .índices = { a0, b1, b0 },
-                    .cor = cor_borda,
-                    .selecionado = false
-                });
-            }
-        }
+        const uint32_t *u = malha->triângulos[i].índices;
+        tabela_arestas_dir_inserir(tabela_sel, máscara_tabela, u[0], u[1]);
+        tabela_arestas_dir_inserir(tabela_sel, máscara_tabela, u[1], u[2]);
+        tabela_arestas_dir_inserir(tabela_sel, máscara_tabela, u[2], u[0]);
     }
 
-    /* 4. Atualizar os triângulos interiores para os novos vértices contraídos */
+    Vetor3 centroide = vetor3_escalar(soma, 1.0f / (float)total_vértices_sel);
+    if (!criar_vértices_inseridos(malha, contagem_tri_inicial, contagem_vért_inicial, centroide, fator, mapa_vértices)) {
+        free(tabela_sel);
+        free(mapa_vértices);
+        return false;
+    }
+
+    gerar_anel_borda_inserção(malha, contagem_tri_inicial, mapa_vértices, tabela_sel, máscara_tabela);
+
     for (size_t i = 0; i < contagem_tri_inicial; ++i) {
         if (malha->triângulos[i].selecionado) {
             malha->triângulos[i].índices[0] = mapa_vértices[malha->triângulos[i].índices[0]];
@@ -2386,10 +2441,49 @@ bool malha_inserir_faces_selecionadas(Malha *malha, float fator_inserção) {
         }
     }
 
+    free(tabela_sel);
     free(mapa_vértices);
     malha_recalcular_normais(malha);
     malha_reconstruir_arestas(malha);
     return true;
+}
+
+static void extrudir_construir_paredes(
+    Malha *malha,
+    size_t contagem_tri_inicial,
+    const uint32_t *mapa_vértices,
+    const uint64_t *tabela_sel,
+    size_t máscara_tabela
+) {
+    for (size_t i = 0; i < contagem_tri_inicial; ++i) {
+        if (!malha->triângulos[i].selecionado) {
+            continue;
+        }
+
+        const uint32_t *v = malha->triângulos[i].índices;
+        Cor_RGBA cor_parede = malha->triângulos[i].cor;
+
+        for (int aresta = 0; aresta < 3; ++aresta) {
+            uint32_t a0 = v[aresta];
+            uint32_t a1 = v[(aresta + 1) % 3];
+
+            if (!tabela_arestas_dir_contém(tabela_sel, máscara_tabela, a1, a0)) {
+                uint32_t b0 = mapa_vértices[a0];
+                uint32_t b1 = mapa_vértices[a1];
+
+                malha_adicionar_triângulo(malha, (Triângulo){
+                    .índices = { a0, a1, b1 },
+                    .cor = cor_parede,
+                    .selecionado = false
+                });
+                malha_adicionar_triângulo(malha, (Triângulo){
+                    .índices = { a0, b1, b0 },
+                    .cor = cor_parede,
+                    .selecionado = false
+                });
+            }
+        }
+    }
 }
 
 void malha_extrudir_faces_selecionadas(Malha *malha, float distância) {
@@ -2400,7 +2494,6 @@ void malha_extrudir_faces_selecionadas(Malha *malha, float distância) {
     size_t contagem_tri_inicial = malha->contagem_triângulos;
     size_t contagem_vért_inicial = malha->contagem_vértices;
 
-    /* 1. Verificar se existem faces selecionadas e calcular a normal média da extrusão */
     Vetor3 normal_média = { 0.0f, 0.0f, 0.0f };
     size_t total_selecionados = 0;
 
@@ -2415,26 +2508,33 @@ void malha_extrudir_faces_selecionadas(Malha *malha, float distância) {
         return;
     }
 
-    normal_média = vetor3_normalizar(normal_média);
-    Vetor3 deslocamento = vetor3_escalar(normal_média, distância);
-
-    /* 2. Mapa de correspondência: índice_vértice_antigo -> índice_vértice_novo (UINT32_MAX = não duplicado) */
+    size_t máscara_tabela = 0;
+    uint64_t *tabela_sel = tabela_arestas_dir_criar(total_selecionados * 3, &máscara_tabela);
     uint32_t *mapa_vértices = malloc(contagem_vért_inicial * sizeof(uint32_t));
-    if (!mapa_vértices) {
+    if (!tabela_sel || !mapa_vértices) {
+        free(tabela_sel);
+        free(mapa_vértices);
         return;
     }
+
     for (size_t i = 0; i < contagem_vért_inicial; ++i) {
         mapa_vértices[i] = UINT32_MAX;
     }
 
-    /* Duplicar os vértices únicos das faces selecionadas e aplicá-los ao deslocamento */
+    Vetor3 deslocamento = vetor3_escalar(vetor3_normalizar(normal_média), distância);
+
     for (size_t i = 0; i < contagem_tri_inicial; ++i) {
         if (!malha->triângulos[i].selecionado) {
             continue;
         }
 
+        const uint32_t *u = malha->triângulos[i].índices;
+        tabela_arestas_dir_inserir(tabela_sel, máscara_tabela, u[0], u[1]);
+        tabela_arestas_dir_inserir(tabela_sel, máscara_tabela, u[1], u[2]);
+        tabela_arestas_dir_inserir(tabela_sel, máscara_tabela, u[2], u[0]);
+
         for (int k = 0; k < 3; ++k) {
-            uint32_t idx_antigo = malha->triângulos[i].índices[k];
+            uint32_t idx_antigo = u[k];
             if (mapa_vértices[idx_antigo] == UINT32_MAX) {
                 Vértice novo_v = malha->vértices[idx_antigo];
                 novo_v.posição = vetor3_somar(novo_v.posição, deslocamento);
@@ -2442,6 +2542,7 @@ void malha_extrudir_faces_selecionadas(Malha *malha, float distância) {
 
                 uint32_t idx_novo = 0;
                 if (!malha_adicionar_vértice(malha, novo_v, &idx_novo)) {
+                    free(tabela_sel);
                     free(mapa_vértices);
                     return;
                 }
@@ -2450,67 +2551,8 @@ void malha_extrudir_faces_selecionadas(Malha *malha, float distância) {
         }
     }
 
-    /* 3. Construir as paredes laterais apenas nas arestas de contorno da seleção */
-    for (size_t i = 0; i < contagem_tri_inicial; ++i) {
-        if (!malha->triângulos[i].selecionado) {
-            continue;
-        }
+    extrudir_construir_paredes(malha, contagem_tri_inicial, mapa_vértices, tabela_sel, máscara_tabela);
 
-        uint32_t v[3] = {
-            malha->triângulos[i].índices[0],
-            malha->triângulos[i].índices[1],
-            malha->triângulos[i].índices[2]
-        };
-
-        for (int aresta = 0; aresta < 3; ++aresta) {
-            uint32_t a0 = v[aresta];
-            uint32_t a1 = v[(aresta + 1) % 3];
-
-            /* Verificar se a aresta oposta (a1 -> a0) pertence a outro triângulo selecionado */
-            bool aresta_interna = false;
-            for (size_t j = 0; j < contagem_tri_inicial; ++j) {
-                if (i == j || !malha->triângulos[j].selecionado) {
-                    continue;
-                }
-
-                uint32_t u[3] = {
-                    malha->triângulos[j].índices[0],
-                    malha->triângulos[j].índices[1],
-                    malha->triângulos[j].índices[2]
-                };
-
-                if ((u[0] == a1 && u[1] == a0) ||
-                    (u[1] == a1 && u[2] == a0) ||
-                    (u[2] == a1 && u[0] == a0)) {
-                    aresta_interna = true;
-                    break;
-                }
-            }
-
-            /* Se for contorno externo, criar 2 triângulos a ligar a base (a0, a1) ao topo (b0, b1) */
-            if (!aresta_interna) {
-                uint32_t b0 = mapa_vértices[a0];
-                uint32_t b1 = mapa_vértices[a1];
-                Cor_RGBA cor_parede = malha->triângulos[i].cor;
-
-                Triângulo parede1 = {
-                    .índices = { a0, a1, b1 },
-                    .cor = cor_parede,
-                    .selecionado = false
-                };
-                Triângulo parede2 = {
-                    .índices = { a0, b1, b0 },
-                    .cor = cor_parede,
-                    .selecionado = false
-                };
-
-                malha_adicionar_triângulo(malha, parede1);
-                malha_adicionar_triângulo(malha, parede2);
-            }
-        }
-    }
-
-    /* 4. Mover os triângulos da tampa selecionada para os novos vértices extrudidos */
     for (size_t i = 0; i < contagem_tri_inicial; ++i) {
         if (malha->triângulos[i].selecionado) {
             malha->triângulos[i].índices[0] = mapa_vértices[malha->triângulos[i].índices[0]];
@@ -2519,6 +2561,7 @@ void malha_extrudir_faces_selecionadas(Malha *malha, float distância) {
         }
     }
 
+    free(tabela_sel);
     free(mapa_vértices);
     malha_recalcular_normais(malha);
     malha_reconstruir_arestas(malha);
@@ -5895,8 +5938,20 @@ static size_t recolher_arestas_fronteira(
     bool apenas_selecionados,
     Aresta_Fronteira *fronteiras
 ) {
-    size_t contagem = 0;
+    size_t máscara_tabela = 0;
+    uint64_t *tabela_malha = tabela_arestas_dir_criar(malha->contagem_triângulos * 3, &máscara_tabela);
+    if (!tabela_malha) {
+        return 0;
+    }
 
+    for (size_t i = 0; i < malha->contagem_triângulos; ++i) {
+        const uint32_t *u = malha->triângulos[i].índices;
+        tabela_arestas_dir_inserir(tabela_malha, máscara_tabela, u[0], u[1]);
+        tabela_arestas_dir_inserir(tabela_malha, máscara_tabela, u[1], u[2]);
+        tabela_arestas_dir_inserir(tabela_malha, máscara_tabela, u[2], u[0]);
+    }
+
+    size_t contagem = 0;
     for (size_t i = 0; i < malha->contagem_triângulos; ++i) {
         const uint32_t *idx = malha->triângulos[i].índices;
 
@@ -5908,20 +5963,7 @@ static size_t recolher_arestas_fronteira(
                 continue;
             }
 
-            bool tem_oposta = false;
-            for (size_t j = 0; j < malha->contagem_triângulos; ++j) {
-                if (i == j) continue;
-                const uint32_t *u = malha->triângulos[j].índices;
-                if ((u[0] == b && u[1] == a) ||
-                    (u[1] == b && u[2] == a) ||
-                    (u[2] == b && u[0] == a)) {
-                    tem_oposta = true;
-                    break;
-                }
-            }
-
-            if (!tem_oposta) {
-                /* A face existente usa (a -> b); o buraco deve percorrer (b -> a) */
+            if (!tabela_arestas_dir_contém(tabela_malha, máscara_tabela, b, a)) {
                 fronteiras[contagem++] = (Aresta_Fronteira){
                     .origem = b,
                     .destino = a,
@@ -5931,6 +5973,7 @@ static size_t recolher_arestas_fronteira(
         }
     }
 
+    free(tabela_malha);
     return contagem;
 }
 
@@ -6405,6 +6448,49 @@ static void compactar_vértices_órfãos(Malha *malha) {
     free(mapa);
 }
 
+static size_t recolher_contorno_dissolução(
+    const Malha *malha,
+    const bool *a_remover,
+    Aresta_Fronteira *contorno,
+    Cor_RGBA *cor_saída
+) {
+    size_t n_tri = malha->contagem_triângulos;
+    size_t máscara_tabela = 0;
+    uint64_t *tabela_rem = tabela_arestas_dir_criar(n_tri * 3, &máscara_tabela);
+    if (!tabela_rem) {
+        return 0;
+    }
+
+    for (size_t i = 0; i < n_tri; ++i) {
+        if (!a_remover[i]) continue;
+        *cor_saída = malha->triângulos[i].cor;
+        const uint32_t *u = malha->triângulos[i].índices;
+        tabela_arestas_dir_inserir(tabela_rem, máscara_tabela, u[0], u[1]);
+        tabela_arestas_dir_inserir(tabela_rem, máscara_tabela, u[1], u[2]);
+        tabela_arestas_dir_inserir(tabela_rem, máscara_tabela, u[2], u[0]);
+    }
+
+    size_t total_contorno = 0;
+    for (size_t i = 0; i < n_tri; ++i) {
+        if (!a_remover[i]) continue;
+        const uint32_t *u = malha->triângulos[i].índices;
+        for (int k = 0; k < 3; ++k) {
+            uint32_t a = u[k];
+            uint32_t b = u[(k + 1) % 3];
+            if (!tabela_arestas_dir_contém(tabela_rem, máscara_tabela, b, a)) {
+                contorno[total_contorno++] = (Aresta_Fronteira){
+                    .origem = a,
+                    .destino = b,
+                    .usada = false
+                };
+            }
+        }
+    }
+
+    free(tabela_rem);
+    return total_contorno;
+}
+
 bool malha_dissolver_seleção(Malha *malha, Modo_Edição modo) {
     if (!malha || malha->contagem_triângulos == 0 || (modo != MODO_ARESTA && modo != MODO_VÉRTICE)) {
         return false;
@@ -6414,43 +6500,27 @@ bool malha_dissolver_seleção(Malha *malha, Modo_Edição modo) {
     bool *a_remover = calloc(n_tri, sizeof(bool));
     Aresta_Fronteira *contorno = malloc(n_tri * 3 * sizeof(Aresta_Fronteira));
     if (!a_remover || !contorno) {
-        free(a_remover); free(contorno);
+        free(a_remover);
+        free(contorno);
         return false;
     }
 
     marcar_triângulos_dissolução(malha, modo, a_remover);
 
-    size_t total_contorno = 0;
     Cor_RGBA cor_base = malha->triângulos[0].cor;
-    for (size_t i = 0; i < n_tri; ++i) {
-        if (!a_remover[i]) continue;
-        cor_base = malha->triângulos[i].cor;
-        const uint32_t *u = malha->triângulos[i].índices;
-        for (int k = 0; k < 3; ++k) {
-            uint32_t a = u[k], b = u[(k + 1) % 3];
-            bool interna = false;
-            for (size_t j = 0; j < n_tri; ++j) {
-                if (i == j || !a_remover[j]) continue;
-                const uint32_t *w = malha->triângulos[j].índices;
-                if ((w[0] == b && w[1] == a) || (w[1] == b && w[2] == a) || (w[2] == b && w[0] == a)) {
-                    interna = true;
-                    break;
-                }
-            }
-            if (!interna) {
-                contorno[total_contorno++] = (Aresta_Fronteira){ .origem = a, .destino = b, .usada = false };
-            }
-        }
-    }
+    size_t total_contorno = recolher_contorno_dissolução(malha, a_remover, contorno, &cor_base);
 
     if (total_contorno < 3) {
-        free(a_remover); free(contorno);
+        free(a_remover);
+        free(contorno);
         return false;
     }
 
     size_t nova_t = 0;
     for (size_t i = 0; i < n_tri; ++i) {
-        if (!a_remover[i]) malha->triângulos[nova_t++] = malha->triângulos[i];
+        if (!a_remover[i]) {
+            malha->triângulos[nova_t++] = malha->triângulos[i];
+        }
     }
     malha->contagem_triângulos = nova_t;
 
