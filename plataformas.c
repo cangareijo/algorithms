@@ -2384,7 +2384,12 @@ static void atualizar_salto(
         jogador->a_saltar = false;
     }
 
-    jogador->a_planar = tecla_salto_premida && !jogador->no_chão && !jogador->na_parede && (jogador->velocidade.y < 0.0f);
+    jogador->a_planar =
+        tecla_salto_premida &&
+        !jogador->no_chão &&
+        !jogador->na_parede &&
+        jogador->saltos_restantes == 0 &&
+        jogador->velocidade.y < 0.0f;
 }
 
 void atualizar_física(
