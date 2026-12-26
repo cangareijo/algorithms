@@ -382,6 +382,12 @@ typedef struct {
     float penetração;
 } ResultadoColisão;
 
+typedef struct {
+    Entidade caixa;
+    TipoTextura textura;
+    float distância_quadrada;
+} ItemTransparente;
+
 // ============================================================================
 // 2. MATEMÁTICA SEM BIBLIOTECAS (Aproximações Polinomiais / Séries)
 // ============================================================================
@@ -2362,7 +2368,7 @@ static void atualizar_salto(
         jogador->temporizador_coyote       = 0.0f;
         jogador->temporizador_buffer_salto = 0.0f;
         tocar_som(áudio, SOM_SALTO);
-    } else if (acabou_de_premir_salto && jogador->na_parede && jogador->tempo_salto_parede <= 0.0f) {
+    } else if (jogador->temporizador_buffer_salto > 0.0f && jogador->na_parede && jogador->tempo_salto_parede <= 0.0f) {
         jogador->velocidade.x              = jogador->normal_parede.x * IMPULSO_PAREDE_H;
         jogador->velocidade.y              = IMPULSO_PAREDE_V;
         jogador->velocidade.z              = jogador->normal_parede.z * IMPULSO_PAREDE_H;
@@ -2810,12 +2816,6 @@ static DefiniçãoNível obter_definição_nível_5(void) {
             { .posição_base = { -6.5f, 3.1f,  5.8f }, .valor_pontos = 100, .fase_flutuação = 2.5f },
             { .posição_base = { -6.5f, 3.6f, 10.5f }, .valor_pontos = 300, .fase_flutuação = 3.5f }
         },
-        .total_inimigos = 3,
-        .inimigos = {
-            { .ponto_inicial = { -2.2f, 0.45f,  2.0f }, .ponto_final = { 2.2f, 0.45f,  2.0f }, .tamanho = { 0.45f, 0.45f, 0.45f }, .velocidade = 1.0f, .direção = 1 },
-            { .ponto_inicial = { -2.6f, 4.95f, 29.0f }, .ponto_final = { 2.6f, 4.95f, 29.0f }, .tamanho = { 0.45f, 0.45f, 0.45f }, .velocidade = 1.0f, .direção = 1 },
-            { .ponto_inicial = { -2.2f, 10.95f, 37.0f }, .ponto_final = { 2.2f, 10.95f, 37.0f }, .tamanho = { 0.45f, 0.45f, 0.45f }, .velocidade = 1.0f, .direção = -1 }
-        },
         .total_ventoinhas = 2,
         .ventoinhas = {
             { .posição = { 11.0f, 1.5f, 6.0f }, .tamanho_base = { 1.4f, 0.25f, 1.4f }, .altura_corrente = 8.5f, .força_ascendente = 46.0f },
@@ -3014,6 +3014,19 @@ static DefiniçãoNível obter_definição_nível(size_t índice) {
 
 static void reiniciar_entidades_nível(EstadoJogo* jogo, bool restaurar_colecionáveis) {
     DefiniçãoNível def = obter_definição_nível(jogo->nível_atual);
+
+    for (size_t i = 0; i < jogo->total_plataformas; i++) {
+        Entidade* plat = &jogo->plataformas[i];
+        if (plat->tipo == PLATAFORMA_FRÁGIL) {
+            plat->destruída           = false;
+            plat->pisada              = false;
+            plat->temporizador_estado = 0.0f;
+            plat->posição             = plat->posição_base;
+            plat->velocidade          = (Vetor3){ 0.0f, 0.0f, 0.0f };
+        } else if (plat->tipo == PLATAFORMA_INTERRUPTOR) {
+            plat->destruída           = true;
+        }
+    }
 
     if (restaurar_colecionáveis) {
         jogo->total_colecionáveis = def.total_colecionáveis;
@@ -3255,25 +3268,6 @@ static void atualizar_ventoinhas(EstadoJogo* jogo, float delta_tempo) {
             jogo->jogador.no_chão = false;
             jogo->jogador.a_saltar = false;
         }
-    }
-}
-
-static void renderizar_colunas_ventoinhas(
-    Tela* tela,
-    const EstadoJogo* jogo,
-    Matriz4 vista_projeção,
-    Vetor3 direção_luz
-) {
-    for (size_t i = 0; i < jogo->total_ventoinhas; i++) {
-        const Ventoinha* v = &jogo->ventoinhas[i];
-        float metade_altura = v->altura_corrente * 0.5f;
-
-        Entidade coluna_ar = {
-            .posição = { v->posição.x, v->posição.y + metade_altura, v->posição.z },
-            .tamanho = { v->tamanho_base.x * 0.9f, metade_altura, v->tamanho_base.z * 0.9f },
-            .cor     = 0xCAF0F838u
-        };
-        desenhar_caixa(tela, coluna_ar, vista_projeção, jogo->câmara.posição, direção_luz, TEXTURA_CÍCLICA, jogo->tempo_decorrido);
     }
 }
 
@@ -4180,6 +4174,61 @@ static void renderizar_céu(Tela* tela, const EstadoJogo* jogo) {
     renderizar_nuvens_céu(tela, jogo, luminosidade);
 }
 
+static void renderizar_transparentes_ordenados(
+    Tela* tela,
+    const EstadoJogo* jogo,
+    Matriz4 vista_projeção,
+    Vetor3 direção_luz
+) {
+    ItemTransparente lista[MÁX_PLATAFORMAS + MÁX_VENTOINHAS];
+    size_t total = 0;
+
+    for (size_t i = 0; i < jogo->total_plataformas; i++) {
+        const Entidade* plat = &jogo->plataformas[i];
+        if (!plat->destruída && (plat->cor & 0xFFu) < 255u) {
+            Vetor3 diff = vetor3_subtrair(plat->posição, jogo->câmara.posição);
+            lista[total++] = (ItemTransparente){
+                .caixa              = *plat,
+                .textura            = obter_textura_plataforma(plat->tipo),
+                .distância_quadrada = vetor3_produto_interno(diff, diff)
+            };
+        }
+    }
+
+    for (size_t i = 0; i < jogo->total_ventoinhas; i++) {
+        const Ventoinha* v = &jogo->ventoinhas[i];
+        float metade_altura = v->altura_corrente * 0.5f;
+        Entidade coluna_ar = {
+            .posição = { v->posição.x, v->posição.y + metade_altura, v->posição.z },
+            .tamanho = { v->tamanho_base.x * 0.9f, metade_altura, v->tamanho_base.z * 0.9f },
+            .cor     = 0xCAF0F838u
+        };
+        Vetor3 diff = vetor3_subtrair(coluna_ar.posição, jogo->câmara.posição);
+        lista[total++] = (ItemTransparente){
+            .caixa              = coluna_ar,
+            .textura            = TEXTURA_CÍCLICA,
+            .distância_quadrada = vetor3_produto_interno(diff, diff)
+        };
+    }
+
+    for (size_t i = 1; i < total; i++) {
+        ItemTransparente chave = lista[i];
+        size_t j = i;
+        while (j > 0 && lista[j - 1].distância_quadrada < chave.distância_quadrada) {
+            lista[j] = lista[j - 1];
+            j--;
+        }
+        lista[j] = chave;
+    }
+
+    for (size_t i = 0; i < total; i++) {
+        desenhar_caixa(
+            tela, lista[i].caixa, vista_projeção,
+            jogo->câmara.posição, direção_luz, lista[i].textura, jogo->tempo_decorrido
+        );
+    }
+}
+
 void renderizar_jogo(Tela* tela, const EstadoJogo* jogo) {
     constexpr Vetor3 DIREÇÃO_LUZ = { 0.4f, 0.8f, -0.5f };
 
@@ -4212,15 +4261,8 @@ void renderizar_jogo(Tela* tela, const EstadoJogo* jogo) {
 
     renderizar_partículas(tela, jogo->partículas, MÁX_PARTÍCULAS, vista_projeção, jogo->câmara.posição, DIREÇÃO_LUZ);
 
-    for (size_t i = 0; i < jogo->total_plataformas; i++) {
-        const Entidade* plat = &jogo->plataformas[i];
-        if (!plat->destruída && (plat->cor & 0xFFu) < 255u) {
-            TipoTextura tex_plat = obter_textura_plataforma(plat->tipo);
-            desenhar_caixa(tela, *plat, vista_projeção, jogo->câmara.posição, DIREÇÃO_LUZ, tex_plat, jogo->tempo_decorrido);
-        }
-    }
+    renderizar_transparentes_ordenados(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
 
-    renderizar_colunas_ventoinhas(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
     if (jogo->fase_atual == FASE_A_JOGAR) {
         renderizar_hud(tela, jogo);
     }
