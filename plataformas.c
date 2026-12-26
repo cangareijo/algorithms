@@ -81,6 +81,7 @@ typedef struct {
     bool no_gelo;
     int saltos_restantes;
     bool a_planar;
+    bool pode_planar;
 
     TipoPlataforma tipo;
     bool pisada;
@@ -2425,6 +2426,7 @@ static void aplicar_resposta_plataforma(
     if (res.normal_mundo.y > 0.55f) {
         jogador->saltos_restantes = 1;
         jogador->a_planar         = false;
+        jogador->pode_planar      = false;
 
         if (plat->tipo == PLATAFORMA_ELÁSTICA) {
             jogador->velocidade = vetor3_escalar(res.normal_mundo, 18.5f);
@@ -2452,6 +2454,7 @@ static void aplicar_resposta_plataforma(
         if (!tentar_escalar_aresta(jogador, plat, normal_horiz, áudio)) {
             jogador->na_parede     = true;
             jogador->a_planar      = false;
+            jogador->pode_planar   = false;
             jogador->normal_parede = normal_horiz;
         }
     }
@@ -2511,6 +2514,7 @@ static void atualizar_salto(
         jogador->no_chão                   = false;
         jogador->a_saltar                  = true;
         jogador->a_planar                  = false;
+        jogador->pode_planar               = false;
         jogador->saltos_restantes          = 1;
         jogador->temporizador_coyote       = 0.0f;
         jogador->temporizador_buffer_salto = 0.0f;
@@ -2522,6 +2526,7 @@ static void atualizar_salto(
         jogador->na_parede                 = false;
         jogador->a_saltar                  = true;
         jogador->a_planar                  = false;
+        jogador->pode_planar               = false;
         jogador->tempo_salto_parede        = 0.18f;
         jogador->temporizador_buffer_salto = 0.0f;
         tocar_som(áudio, SOM_SALTO_PAREDE);
@@ -2529,6 +2534,7 @@ static void atualizar_salto(
         jogador->velocidade.y              = FORÇA_SALTO_DUPLO;
         jogador->a_saltar                  = true;
         jogador->a_planar                  = false;
+        jogador->pode_planar               = false;
         jogador->saltos_restantes--;
         jogador->temporizador_buffer_salto = 0.0f;
         tocar_som(áudio, SOM_SALTO_DUPLO);
@@ -2537,8 +2543,15 @@ static void atualizar_salto(
         jogador->a_saltar = false;
     }
 
+    if (jogador->no_chão || jogador->na_parede || jogador->saltos_restantes > 0) {
+        jogador->pode_planar = false;
+    } else if (!tecla_salto_premida) {
+        jogador->pode_planar = true;
+    }
+
     jogador->a_planar =
         tecla_salto_premida &&
+        jogador->pode_planar &&
         !jogador->no_chão &&
         !jogador->na_parede &&
         jogador->saltos_restantes == 0 &&
@@ -3334,8 +3347,12 @@ static void atualizar_inimigos(EstadoJogo* jogo, SistemaÁudio* áudio, float de
 
         atualizar_movimento_inimigo(inimigo, jogo->jogador.posição, delta_tempo);
 
-        Entidade hitbox = { .posição = inimigo->posição, .tamanho = inimigo->tamanho };
-        if (!verificar_colisão_aabb(jogo->jogador, hitbox)) continue;
+        Entidade hitbox = {
+            .posição = inimigo->posição,
+            .tamanho = inimigo->tamanho,
+            .rotação = inimigo->rotação
+        };
+        if (!testar_colisão_obb_jogador(jogo->jogador, hitbox).colidiu) continue;
 
         float pés_jogador = jogo->jogador.posição.y - jogo->jogador.tamanho.y;
         bool pisou_por_cima = (jogo->jogador.velocidade.y < 0.0f) &&
@@ -3699,6 +3716,8 @@ static void atualizar_canhões_e_projéteis(EstadoJogo* jogo, SistemaÁudio* áu
     }
 
     constexpr Vetor3 TAMANHO_PROJÉTIL = { 0.28f, 0.28f, 0.28f };
+    float rot = matemática_normalizar_ângulo(jogo->tempo_decorrido * 6.0f);
+
     for (size_t i = 0; i < MÁX_PROJÉTEIS; i++) {
         Projétil* p = &jogo->projéteis[i];
         if (!p->ativo) continue;
@@ -3710,7 +3729,11 @@ static void atualizar_canhões_e_projéteis(EstadoJogo* jogo, SistemaÁudio* áu
             continue;
         }
 
-        Entidade hitbox = { .posição = p->posição, .tamanho = TAMANHO_PROJÉTIL };
+        Entidade hitbox = {
+            .posição = p->posição,
+            .tamanho = TAMANHO_PROJÉTIL,
+            .rotação = { rot, rot, 0.0f }
+        };
 
         for (size_t j = 0; j < jogo->total_plataformas; j++) {
             if (!jogo->plataformas[j].destruída && testar_colisão_obb_jogador(hitbox, jogo->plataformas[j]).colidiu) {
@@ -3720,7 +3743,7 @@ static void atualizar_canhões_e_projéteis(EstadoJogo* jogo, SistemaÁudio* áu
             }
         }
 
-        if (p->ativo && verificar_colisão_aabb(jogo->jogador, hitbox)) {
+        if (p->ativo && testar_colisão_obb_jogador(jogo->jogador, hitbox).colidiu) {
             p->ativo = false;
             aplicar_dano_jogador(jogo, áudio, p->posição, false);
             return;
@@ -4464,6 +4487,27 @@ static void processar_tecla_estado(
     }
 }
 
+static void executar_passo_simulação(
+    EstadoJogo* jogo,
+    const bool* estado_teclado,
+    SistemaÁudio* áudio,
+    float* acumulador_tempo,
+    float delta_tempo
+) {
+    constexpr float PASSO_FÍSICA_FIXO  = 1.0f / 120.0f;
+    constexpr float DELTA_TEMPO_MÁXIMO = 0.1f;
+
+    float dt_limitado = mínimo(delta_tempo, DELTA_TEMPO_MÁXIMO);
+    *acumulador_tempo += dt_limitado;
+
+    while (*acumulador_tempo >= PASSO_FÍSICA_FIXO) {
+        atualizar_jogo(jogo, estado_teclado, áudio, PASSO_FÍSICA_FIXO);
+        *acumulador_tempo -= PASSO_FÍSICA_FIXO;
+    }
+
+    atualizar_áudio(áudio, dt_limitado);
+}
+
 int main(void) {
     constexpr int LARGURA = 800;
     constexpr int ALTURA  = 600;
@@ -4502,13 +4546,13 @@ int main(void) {
     inicializar_nível(&jogo, LARGURA, ALTURA);
 
     uint64_t tempo_anterior = SDL_GetTicksNS();
-    bool a_correr = true;
+    float acumulador_tempo  = 0.0f;
+    bool a_correr           = true;
 
     while (a_correr) {
         uint64_t tempo_atual = SDL_GetTicksNS();
         float delta_tempo = (float)(tempo_atual - tempo_anterior) * 1e-9f;
         tempo_anterior = tempo_atual;
-        if (delta_tempo > 0.05f) delta_tempo = 0.05f;
 
         SDL_Event evento;
         while (SDL_PollEvent(&evento)) {
@@ -4527,8 +4571,7 @@ int main(void) {
         }
 
         const bool* estado_teclado = SDL_GetKeyboardState(NULL);
-        atualizar_jogo(&jogo, estado_teclado, &áudio, delta_tempo);
-        atualizar_áudio(&áudio, delta_tempo);
+        executar_passo_simulação(&jogo, estado_teclado, &áudio, &acumulador_tempo, delta_tempo);
         renderizar_jogo(&tela, &jogo);
 
         SDL_UpdateTexture(textura, NULL, tela.píxeis, LARGURA * (int)sizeof(uint32_t));
