@@ -3781,14 +3781,16 @@ void tela_desenhar_triângulo_suave(
 
     for (int32_t y = mín_y; y <= máx_y; ++y) {
         float w0 = it.linha_w0, w1 = it.linha_w1, w2 = it.linha_w2;
-        float z = it.linha_z;
-        Vetor3 n = it.linha_n;
+        float z = it.linha_z, inv_w = it.linha_inv_w;
+        Vetor3 n_sobre_w = it.linha_n;
         size_t deslocamento_linha = (size_t)y * (size_t)tela->largura;
 
         for (int32_t x = mín_x; x <= máx_x; ++x) {
-            if (w0 >= 0.0f && w1 >= 0.0f && w2 >= 0.0f && z >= 0.0f && z <= 1.0f) {
+            if (w0 >= 0.0f && w1 >= 0.0f && w2 >= 0.0f && z >= 0.0f && z <= 1.0f && inv_w > ÉPSILON) {
                 size_t índice = deslocamento_linha + (size_t)x;
                 if (z < tela->profundidade[índice]) {
+                    float w_píxel = 1.0f / inv_w;
+                    Vetor3 n = vetor3_escalar(n_sobre_w, w_píxel);
                     float comp_sq = n.x * n.x + n.y * n.y + n.z * n.z;
                     float difusa = 0.0f;
 
@@ -3815,12 +3817,12 @@ void tela_desenhar_triângulo_suave(
             }
 
             w0 += it.passo_x0; w1 += it.passo_x1; w2 += it.passo_x2;
-            z += it.passo_zx;
-            n.x += it.passo_nx.x; n.y += it.passo_nx.y; n.z += it.passo_nx.z;
+            z += it.passo_zx; inv_w += it.passo_inv_wx;
+            n_sobre_w.x += it.passo_nx.x; n_sobre_w.y += it.passo_nx.y; n_sobre_w.z += it.passo_nx.z;
         }
 
         it.linha_w0 += it.passo_y0; it.linha_w1 += it.passo_y1; it.linha_w2 += it.passo_y2;
-        it.linha_z += it.passo_zy;
+        it.linha_z += it.passo_zy; it.linha_inv_w += it.passo_inv_wy;
         it.linha_n.x += it.passo_ny.x; it.linha_n.y += it.passo_ny.y; it.linha_n.z += it.passo_ny.z;
     }
 }
@@ -5115,15 +5117,23 @@ static bool modelador_selecionar_objeto_raio(Modelador *mod, Raio raio, bool man
     }
 
     size_t mais_próximo = SIZE_MAX;
-    float menor_dist = 1e30f;
+    float menor_dist_mundo = 1e30f;
 
     for (size_t o = 0; o < mod->contagem_objetos; ++o) {
         Objeto_3D *obj = &mod->objetos[o];
         if (!obj->visível) continue;
 
         Raio raio_local = raio_para_espaço_local_objeto(obj, raio);
-        if (malha_intersetar_raio_bvh(&obj->malha, raio_local, &menor_dist, nullptr)) {
-            mais_próximo = o;
+        float dist_local = 1e30f;
+        if (malha_intersetar_raio_bvh(&obj->malha, raio_local, &dist_local, nullptr)) {
+            Vetor3 impacto_local = vetor3_somar(raio_local.origem, vetor3_escalar(raio_local.direção, dist_local));
+            Vetor3 impacto_mundo = transformar_ponto(objeto_matriz_modelo(obj), impacto_local);
+            float dist_mundo = vetor3_comprimento(vetor3_subtrair(impacto_mundo, raio.origem));
+
+            if (dist_mundo < menor_dist_mundo) {
+                menor_dist_mundo = dist_mundo;
+                mais_próximo = o;
+            }
         }
     }
 
