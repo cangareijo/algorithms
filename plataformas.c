@@ -182,6 +182,17 @@ typedef enum {
 } TipoTextura;
 
 typedef struct {
+    float passo_x_w0, passo_y_w0;
+    float passo_x_w1, passo_y_w1;
+    float passo_x_w2, passo_y_w2;
+    float dz_dx, dinv_w_dx;
+    float duw_dx, dvw_dx;
+    uint32_t cor;
+    TipoTextura textura;
+    float tempo;
+} GradientesTriângulo;
+
+typedef struct {
     Vetor4 posição;
     PontoPlano2D uv;
 } VérticeProjeção;
@@ -901,6 +912,160 @@ static uint32_t aplicar_textura_procedimental(
     return (r << 24) | (g << 16) | (b << 8) | a;
 }
 
+static GradientesTriângulo calcular_gradientes_triângulo(
+    VérticeEcrã v0,
+    VérticeEcrã v1,
+    VérticeEcrã v2,
+    float inv_área,
+    uint32_t cor,
+    TipoTextura textura,
+    float tempo
+) {
+    float px_w0 = v1.y - v2.y, py_w0 = v2.x - v1.x;
+    float px_w1 = v2.y - v0.y, py_w1 = v0.x - v2.x;
+    float px_w2 = v0.y - v1.y, py_w2 = v1.x - v0.x;
+
+    float db0_dx = px_w0 * inv_área;
+    float db1_dx = px_w1 * inv_área;
+    float db2_dx = px_w2 * inv_área;
+
+    return (GradientesTriângulo){
+        .passo_x_w0 = px_w0, .passo_y_w0 = py_w0,
+        .passo_x_w1 = px_w1, .passo_y_w1 = py_w1,
+        .passo_x_w2 = px_w2, .passo_y_w2 = py_w2,
+        .dz_dx      = db0_dx * v0.z         + db1_dx * v1.z         + db2_dx * v2.z,
+        .dinv_w_dx  = db0_dx * v0.inv_w     + db1_dx * v1.inv_w     + db2_dx * v2.inv_w,
+        .duw_dx     = db0_dx * v0.u_sobre_w + db1_dx * v1.u_sobre_w + db2_dx * v2.u_sobre_w,
+        .dvw_dx     = db0_dx * v0.v_sobre_w + db1_dx * v1.v_sobre_w + db2_dx * v2.v_sobre_w,
+        .cor        = cor,
+        .textura    = textura,
+        .tempo      = tempo
+    };
+}
+
+static inline void processar_amostra_varrimento(
+    uint32_t* píxeis_linha,
+    float* profundidade_linha,
+    int x,
+    float z,
+    float inv_w,
+    float uw,
+    float vw,
+    const GradientesTriângulo* grad
+) {
+    constexpr uint32_t COR_NEVOEIRO  = 0x8ECAE6FF;
+    constexpr float DISTÂNCIA_INÍCIO = 22.0f;
+    constexpr float DISTÂNCIA_FIM    = 55.0f;
+    constexpr float INV_DIST_INÍCIO  = 1.0f / DISTÂNCIA_INÍCIO;
+
+    if (z < 0.0f || z > 1.0f || z >= profundidade_linha[x]) {
+        return;
+    }
+
+    uint32_t cor_final = grad->cor;
+    bool precisa_w = (grad->textura != TEXTURA_NENHUMA) || (inv_w < INV_DIST_INÍCIO);
+
+    if (precisa_w) {
+        float w_real = (inv_w > 0.0001f) ? (1.0f / inv_w) : 1.0f;
+        if (grad->textura != TEXTURA_NENHUMA) {
+            cor_final = aplicar_textura_procedimental(
+                cor_final, grad->textura, uw * w_real, vw * w_real, grad->tempo
+            );
+        }
+        if (w_real > DISTÂNCIA_INÍCIO) {
+            float fator = (w_real - DISTÂNCIA_INÍCIO) / (DISTÂNCIA_FIM - DISTÂNCIA_INÍCIO);
+            cor_final = misturar_cores_rgba(cor_final, COR_NEVOEIRO, fator);
+        }
+    }
+
+    uint32_t alfa = cor_final & 0xFFu;
+    if (alfa == 255u) {
+        profundidade_linha[x] = z;
+        píxeis_linha[x] = cor_final;
+    } else if (alfa > 0u) {
+        píxeis_linha[x] = compor_alfa_rgba(cor_final, píxeis_linha[x]);
+    }
+}
+
+static void preencher_bloco_triângulo(
+    Tela* tela,
+    VérticeEcrã v0,
+    VérticeEcrã v1,
+    VérticeEcrã v2,
+    float inv_área,
+    const GradientesTriângulo* grad,
+    int x0, int y0, int x1, int y1
+) {
+    float px0 = (float)x0 + 0.5f;
+    float py0 = (float)y0 + 0.5f;
+
+    float linha_w0 = (v2.x - v1.x) * (py0 - v1.y) - (v2.y - v1.y) * (px0 - v1.x);
+    float linha_w1 = (v0.x - v2.x) * (py0 - v2.y) - (v0.y - v2.y) * (px0 - v2.x);
+    float linha_w2 = (v1.x - v0.x) * (py0 - v0.y) - (v1.y - v0.y) * (px0 - v0.x);
+
+    float dx_total = (float)(x1 - x0);
+    float dy_total = (float)(y1 - y0);
+
+    float c00_w0 = linha_w0, c10_w0 = linha_w0 + grad->passo_x_w0 * dx_total;
+    float c01_w0 = linha_w0 + grad->passo_y_w0 * dy_total, c11_w0 = c10_w0 + grad->passo_y_w0 * dy_total;
+
+    float c00_w1 = linha_w1, c10_w1 = linha_w1 + grad->passo_x_w1 * dx_total;
+    float c01_w1 = linha_w1 + grad->passo_y_w1 * dy_total, c11_w1 = c10_w1 + grad->passo_y_w1 * dy_total;
+
+    float c00_w2 = linha_w2, c10_w2 = linha_w2 + grad->passo_x_w2 * dx_total;
+    float c01_w2 = linha_w2 + grad->passo_y_w2 * dy_total, c11_w2 = c10_w2 + grad->passo_y_w2 * dy_total;
+
+    if ((c00_w0 < 0.0f && c10_w0 < 0.0f && c01_w0 < 0.0f && c11_w0 < 0.0f) ||
+        (c00_w1 < 0.0f && c10_w1 < 0.0f && c01_w1 < 0.0f && c11_w1 < 0.0f) ||
+        (c00_w2 < 0.0f && c10_w2 < 0.0f && c01_w2 < 0.0f && c11_w2 < 0.0f)) {
+        return;
+    }
+
+    bool totalmente_dentro =
+        (c00_w0 >= 0.0f && c10_w0 >= 0.0f && c01_w0 >= 0.0f && c11_w0 >= 0.0f) &&
+        (c00_w1 >= 0.0f && c10_w1 >= 0.0f && c01_w1 >= 0.0f && c11_w1 >= 0.0f) &&
+        (c00_w2 >= 0.0f && c10_w2 >= 0.0f && c01_w2 >= 0.0f && c11_w2 >= 0.0f);
+
+    size_t deslocamento = (size_t)y0 * (size_t)tela->largura;
+
+    for (int y = y0; y <= y1; y++) {
+        float b0 = linha_w0 * inv_área;
+        float b1 = linha_w1 * inv_área;
+        float b2 = linha_w2 * inv_área;
+
+        float z     = b0 * v0.z         + b1 * v1.z         + b2 * v2.z;
+        float inv_w = b0 * v0.inv_w     + b1 * v1.inv_w     + b2 * v2.inv_w;
+        float uw    = b0 * v0.u_sobre_w + b1 * v1.u_sobre_w + b2 * v2.u_sobre_w;
+        float vw    = b0 * v0.v_sobre_w + b1 * v1.v_sobre_w + b2 * v2.v_sobre_w;
+
+        uint32_t* píxeis_linha    = tela->píxeis + deslocamento;
+        float* profundidade_linha = tela->profundidade + deslocamento;
+
+        if (totalmente_dentro) {
+            for (int x = x0; x <= x1; x++) {
+                processar_amostra_varrimento(píxeis_linha, profundidade_linha, x, z, inv_w, uw, vw, grad);
+                z += grad->dz_dx; inv_w += grad->dinv_w_dx;
+                uw += grad->duw_dx; vw += grad->dvw_dx;
+            }
+        } else {
+            float w0 = linha_w0, w1 = linha_w1, w2 = linha_w2;
+            for (int x = x0; x <= x1; x++) {
+                if (w0 >= 0.0f && w1 >= 0.0f && w2 >= 0.0f) {
+                    processar_amostra_varrimento(píxeis_linha, profundidade_linha, x, z, inv_w, uw, vw, grad);
+                }
+                w0 += grad->passo_x_w0; w1 += grad->passo_x_w1; w2 += grad->passo_x_w2;
+                z += grad->dz_dx; inv_w += grad->dinv_w_dx;
+                uw += grad->duw_dx; vw += grad->dvw_dx;
+            }
+        }
+
+        linha_w0 += grad->passo_y_w0;
+        linha_w1 += grad->passo_y_w1;
+        linha_w2 += grad->passo_y_w2;
+        deslocamento += (size_t)tela->largura;
+    }
+}
+
 static void preencher_varrimento_triângulo(
     Tela* tela,
     VérticeEcrã v0,
@@ -910,6 +1075,8 @@ static void preencher_varrimento_triângulo(
     TipoTextura textura,
     float tempo
 ) {
+    constexpr int TAMANHO_BLOCO = 32;
+
     float área_total = (v1.x - v0.x) * (v2.y - v0.y) - (v1.y - v0.y) * (v2.x - v0.x);
     if (área_total <= 0.0f) {
         return;
@@ -925,65 +1092,25 @@ static void preencher_varrimento_triângulo(
         return;
     }
 
-    float passo_x_w0 = v1.y - v2.y, passo_y_w0 = v2.x - v1.x;
-    float passo_x_w1 = v2.y - v0.y, passo_y_w1 = v0.x - v2.x;
-    float passo_x_w2 = v0.y - v1.y, passo_y_w2 = v1.x - v0.x;
+    GradientesTriângulo grad = calcular_gradientes_triângulo(
+        v0, v1, v2, inv_área, cor, textura, tempo
+    );
 
-    float início_px = (float)mín_x + 0.5f;
-    float início_py = (float)mín_y + 0.5f;
+    int início_bx = (mín_x / TAMANHO_BLOCO) * TAMANHO_BLOCO;
+    int início_by = (mín_y / TAMANHO_BLOCO) * TAMANHO_BLOCO;
 
-    float linha_w0 = (v2.x - v1.x) * (início_py - v1.y) - (v2.y - v1.y) * (início_px - v1.x);
-    float linha_w1 = (v0.x - v2.x) * (início_py - v2.y) - (v0.y - v2.y) * (início_px - v2.x);
-    float linha_w2 = (v1.x - v0.x) * (início_py - v0.y) - (v1.y - v0.y) * (início_px - v0.x);
+    for (int by = início_by; by <= máx_y; by += TAMANHO_BLOCO) {
+        int y0 = (by < mín_y) ? mín_y : by;
+        int y1 = by + TAMANHO_BLOCO - 1;
+        if (y1 > máx_y) y1 = máx_y;
 
-    constexpr uint32_t COR_NEVOEIRO  = 0x8ECAE6FF;
-    constexpr float DISTÂNCIA_INÍCIO = 22.0f;
-    constexpr float DISTÂNCIA_FIM    = 55.0f;
+        for (int bx = início_bx; bx <= máx_x; bx += TAMANHO_BLOCO) {
+            int x0 = (bx < mín_x) ? mín_x : bx;
+            int x1 = bx + TAMANHO_BLOCO - 1;
+            if (x1 > máx_x) x1 = máx_x;
 
-    size_t deslocamento_linha = (size_t)mín_y * (size_t)tela->largura;
-
-    for (int y = mín_y; y <= máx_y; y++) {
-        float w0 = linha_w0, w1 = linha_w1, w2 = linha_w2;
-        uint32_t* píxeis_linha    = tela->píxeis + deslocamento_linha;
-        float* profundidade_linha = tela->profundidade + deslocamento_linha;
-
-        for (int x = mín_x; x <= máx_x; x++) {
-            if (w0 >= 0.0f && w1 >= 0.0f && w2 >= 0.0f) {
-                float b0 = w0 * inv_área;
-                float b1 = w1 * inv_área;
-                float b2 = w2 * inv_área;
-
-                float z = b0 * v0.z + b1 * v1.z + b2 * v2.z;
-                if (z >= 0.0f && z <= 1.0f && z < profundidade_linha[x]) {
-                    float inv_w = b0 * v0.inv_w + b1 * v1.inv_w + b2 * v2.inv_w;
-                    float w_real = (inv_w > 0.0001f) ? (1.0f / inv_w) : 1.0f;
-
-                    float u = (b0 * v0.u_sobre_w + b1 * v1.u_sobre_w + b2 * v2.u_sobre_w) * w_real;
-                    float v = (b0 * v0.v_sobre_w + b1 * v1.v_sobre_w + b2 * v2.v_sobre_w) * w_real;
-
-                    uint32_t cor_final = aplicar_textura_procedimental(cor, textura, u, v, tempo);
-                    if (w_real > DISTÂNCIA_INÍCIO) {
-                        float fator_nevoeiro = (w_real - DISTÂNCIA_INÍCIO) / (DISTÂNCIA_FIM - DISTÂNCIA_INÍCIO);
-                        cor_final = misturar_cores_rgba(cor_final, COR_NEVOEIRO, fator_nevoeiro);
-                    }
-
-                    uint32_t alfa = cor_final & 0xFFu;
-                    if (alfa == 255u) {
-                        profundidade_linha[x] = z;
-                        píxeis_linha[x] = cor_final;
-                    } else if (alfa > 0u) {
-                        píxeis_linha[x] = compor_alfa_rgba(cor_final, píxeis_linha[x]);
-                    }
-                }
-            }
-            w0 += passo_x_w0;
-            w1 += passo_x_w1;
-            w2 += passo_x_w2;
+            preencher_bloco_triângulo(tela, v0, v1, v2, inv_área, &grad, x0, y0, x1, y1);
         }
-        linha_w0 += passo_y_w0;
-        linha_w1 += passo_y_w1;
-        linha_w2 += passo_y_w2;
-        deslocamento_linha += (size_t)tela->largura;
     }
 }
 
