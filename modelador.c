@@ -142,23 +142,16 @@ typedef struct Malha {
 } Malha;
 
 typedef struct {
-    char nome[64];
-    Malha malha;
-    Vetor3 posição;
-    Vetor3 rotação_rad;
-    Vetor3 escala;
-    bool selecionado;
-    bool visível;
-} Objeto_3D;
-
-#define MÁXIMO_HISTÓRICO 32
-
-typedef struct {
     Vértice *vértices;
     size_t contagem_vértices;
     Triângulo *triângulos;
     size_t contagem_triângulos;
+    Vetor3 posição;
+    Vetor3 rotação_rad;
+    Vetor3 escala;
 } Estado_Malha;
+
+#define MÁXIMO_HISTÓRICO 32
 
 typedef struct {
     Estado_Malha estados[MÁXIMO_HISTÓRICO];
@@ -166,6 +159,17 @@ typedef struct {
     size_t contagem;
     size_t atual;
 } Histórico_Ações;
+
+typedef struct {
+    char nome[64];
+    Malha malha;
+    Histórico_Ações histórico;
+    Vetor3 posição;
+    Vetor3 rotação_rad;
+    Vetor3 escala;
+    bool selecionado;
+    bool visível;
+} Objeto_3D;
 
 typedef struct Câmara {
     Vetor3 posição;
@@ -349,7 +353,6 @@ typedef struct {
     SDL_Renderer *renderizador_sdl;
     SDL_Texture *textura_ecrã;
     Modelador modelador;
-    Histórico_Ações histórico;
     Eixo_Gizmo eixo_gizmo_anterior;
     bool traço_escultura_anterior;
     Entrada_Numérica entrada_numérica;
@@ -435,9 +438,9 @@ bool malha_duplicar_seleção(Malha *malha, Modo_Edição modo, Vetor3 deslocame
 bool malha_colapsar_arestas_selecionadas(Malha *malha);
 bool malha_dissolver_seleção(Malha *malha, Modo_Edição modo);
 
-void histórico_registar(Histórico_Ações *histórico, const Malha *malha);
-bool histórico_desfazer(Histórico_Ações *histórico, Malha *malha);
-bool histórico_refazer(Histórico_Ações *histórico, Malha *malha);
+void histórico_registar(Objeto_3D *objeto);
+bool histórico_desfazer(Objeto_3D *objeto);
+bool histórico_refazer(Objeto_3D *objeto);
 void histórico_libertar(Histórico_Ações *histórico);
 
 bool tela_inicializar(Tela *tela, uint32_t largura, uint32_t altura);
@@ -3202,44 +3205,47 @@ static void estado_malha_libertar(Estado_Malha *estado) {
     estado->contagem_triângulos = 0;
 }
 
-static bool estado_malha_clonar(Estado_Malha *destino, const Malha *origem) {
+static bool estado_malha_clonar(Estado_Malha *destino, const Objeto_3D *origem) {
     estado_malha_libertar(destino);
+    const Malha *malha = &origem->malha;
 
-    if (origem->contagem_vértices > 0) {
-        size_t bytes_vértices = origem->contagem_vértices * sizeof(Vértice);
+    if (malha->contagem_vértices > 0) {
+        size_t bytes_vértices = malha->contagem_vértices * sizeof(Vértice);
         destino->vértices = malloc(bytes_vértices);
         if (!destino->vértices) {
             return false;
         }
-        memória_copiar(destino->vértices, origem->vértices, bytes_vértices);
-        destino->contagem_vértices = origem->contagem_vértices;
+        memória_copiar(destino->vértices, malha->vértices, bytes_vértices);
+        destino->contagem_vértices = malha->contagem_vértices;
     }
 
-    if (origem->contagem_triângulos > 0) {
-        size_t bytes_triângulos = origem->contagem_triângulos * sizeof(Triângulo);
+    if (malha->contagem_triângulos > 0) {
+        size_t bytes_triângulos = malha->contagem_triângulos * sizeof(Triângulo);
         destino->triângulos = malloc(bytes_triângulos);
         if (!destino->triângulos) {
             estado_malha_libertar(destino);
             return false;
         }
-        memória_copiar(destino->triângulos, origem->triângulos, bytes_triângulos);
-        destino->contagem_triângulos = origem->contagem_triângulos;
+        memória_copiar(destino->triângulos, malha->triângulos, bytes_triângulos);
+        destino->contagem_triângulos = malha->contagem_triângulos;
     }
 
+    destino->posição = origem->posição;
+    destino->rotação_rad = origem->rotação_rad;
+    destino->escala = origem->escala;
     return true;
 }
 
-static bool estado_malha_aplicar(const Estado_Malha *origem, Malha *destino) {
+static bool estado_malha_aplicar(const Estado_Malha *origem, Objeto_3D *destino) {
     Vértice *novos_v = nullptr;
     Triângulo *novos_t = nullptr;
+    Malha *malha = &destino->malha;
 
     if (origem->contagem_vértices > 0) {
         size_t bytes_v = origem->contagem_vértices * sizeof(Vértice);
         novos_v = malloc(bytes_v);
         if (!novos_v) return false;
-        for (size_t i = 0; i < origem->contagem_vértices; ++i) {
-            novos_v[i] = origem->vértices[i];
-        }
+        memória_copiar(novos_v, origem->vértices, bytes_v);
     }
 
     if (origem->contagem_triângulos > 0) {
@@ -3249,22 +3255,24 @@ static bool estado_malha_aplicar(const Estado_Malha *origem, Malha *destino) {
             free(novos_v);
             return false;
         }
-        for (size_t i = 0; i < origem->contagem_triângulos; ++i) {
-            novos_t[i] = origem->triângulos[i];
-        }
+        memória_copiar(novos_t, origem->triângulos, bytes_t);
     }
 
-    free(destino->vértices);
-    free(destino->triângulos);
+    free(malha->vértices);
+    free(malha->triângulos);
 
-    destino->vértices = novos_v;
-    destino->contagem_vértices = origem->contagem_vértices;
-    destino->capacidade_vértices = origem->contagem_vértices;
+    malha->vértices = novos_v;
+    malha->contagem_vértices = origem->contagem_vértices;
+    malha->capacidade_vértices = origem->contagem_vértices;
 
-    destino->triângulos = novos_t;
-    destino->contagem_triângulos = origem->contagem_triângulos;
-    destino->capacidade_triângulos = origem->contagem_triângulos;
+    malha->triângulos = novos_t;
+    malha->contagem_triângulos = origem->contagem_triângulos;
+    malha->capacidade_triângulos = origem->contagem_triângulos;
+    malha->bvh_suja = true;
 
+    destino->posição = origem->posição;
+    destino->rotação_rad = origem->rotação_rad;
+    destino->escala = origem->escala;
     return true;
 }
 
@@ -3291,8 +3299,10 @@ static Vetor3 transformar_direção(Matriz4 m, Vetor3 d) {
     return vetor3_normalizar((Vetor3){ r.x, r.y, r.z });
 }
 
-void histórico_registar(Histórico_Ações *histórico, const Malha *malha) {
-    /* Se fizemos Undo e agora editamos, descartar os estados futuros (ramo Redo) */
+void histórico_registar(Objeto_3D *objeto) {
+    if (!objeto) return;
+    Histórico_Ações *histórico = &objeto->histórico;
+
     if (histórico->contagem > 0 && histórico->atual + 1 < histórico->contagem) {
         for (size_t i = histórico->atual + 1; i < histórico->contagem; ++i) {
             size_t índice = (histórico->início + i) % MÁXIMO_HISTÓRICO;
@@ -3304,36 +3314,39 @@ void histórico_registar(Histórico_Ações *histórico, const Malha *malha) {
     size_t índice_destino;
     if (histórico->contagem < MÁXIMO_HISTÓRICO) {
         índice_destino = (histórico->início + histórico->contagem) % MÁXIMO_HISTÓRICO;
-        if (estado_malha_clonar(&histórico->estados[índice_destino], malha)) {
+        if (estado_malha_clonar(&histórico->estados[índice_destino], objeto)) {
             histórico->atual = histórico->contagem;
             histórico->contagem++;
         }
     } else {
-        /* Buffer cheio: sobrescrever o estado mais antigo */
         índice_destino = histórico->início;
-        if (estado_malha_clonar(&histórico->estados[índice_destino], malha)) {
+        if (estado_malha_clonar(&histórico->estados[índice_destino], objeto)) {
             histórico->início = (histórico->início + 1) % MÁXIMO_HISTÓRICO;
             histórico->atual = MÁXIMO_HISTÓRICO - 1;
         }
     }
 }
 
-bool histórico_desfazer(Histórico_Ações *histórico, Malha *malha) {
+bool histórico_desfazer(Objeto_3D *objeto) {
+    if (!objeto) return false;
+    Histórico_Ações *histórico = &objeto->histórico;
     if (histórico->contagem == 0 || histórico->atual == 0) {
         return false;
     }
     histórico->atual--;
     size_t índice = (histórico->início + histórico->atual) % MÁXIMO_HISTÓRICO;
-    return estado_malha_aplicar(&histórico->estados[índice], malha);
+    return estado_malha_aplicar(&histórico->estados[índice], objeto);
 }
 
-bool histórico_refazer(Histórico_Ações *histórico, Malha *malha) {
+bool histórico_refazer(Objeto_3D *objeto) {
+    if (!objeto) return false;
+    Histórico_Ações *histórico = &objeto->histórico;
     if (histórico->contagem == 0 || histórico->atual + 1 >= histórico->contagem) {
         return false;
     }
     histórico->atual++;
     size_t índice = (histórico->início + histórico->atual) % MÁXIMO_HISTÓRICO;
-    return estado_malha_aplicar(&histórico->estados[índice], malha);
+    return estado_malha_aplicar(&histórico->estados[índice], objeto);
 }
 
 void histórico_libertar(Histórico_Ações *histórico) {
@@ -4531,6 +4544,7 @@ static Objeto_3D *modelador_adicionar_objeto(Modelador *mod, const char *nome_ba
 
 static void modelador_libertar_objetos(Modelador *mod) {
     for (size_t i = 0; i < mod->contagem_objetos; ++i) {
+        histórico_libertar(&mod->objetos[i].histórico);
         malha_libertar(&mod->objetos[i].malha);
     }
     free(mod->objetos);
@@ -4550,6 +4564,7 @@ static bool modelador_apagar_objetos_selecionados(Modelador *mod) {
 
     for (size_t i = 0; i < mod->contagem_objetos; ++i) {
         if (mod->objetos[i].selecionado) {
+            histórico_libertar(&mod->objetos[i].histórico);
             malha_libertar(&mod->objetos[i].malha);
             apagou = true;
         } else {
@@ -4874,7 +4889,7 @@ static void painel_aplicar_cor_seleção(Aplicação *app, Cor_RGBA cor) {
             ativo->malha.triângulos[i].cor = cor;
         }
     }
-    histórico_registar(&app->histórico, &ativo->malha);
+    histórico_registar(ativo);
 }
 
 static bool painel_lateral_verificar_clique(Aplicação *app) {
@@ -4980,7 +4995,11 @@ static bool painel_lateral_processar_tecla(Aplicação *app, SDL_KeyboardEvent t
         const char *cursor = ep->texto;
         float valor = 0.0f;
         if (ler_float_manual(&cursor, &valor)) {
-            painel_aplicar_valor_campo(&app->modelador, ep->campo_ativo, valor);
+            Tipo_Campo_Painel campo = ep->campo_ativo;
+            painel_aplicar_valor_campo(&app->modelador, campo, valor);
+            if (campo != CAMPO_ESCULTURA_RAIO && campo != CAMPO_ESCULTURA_FORÇA) {
+                histórico_registar(modelador_objeto_ativo(&app->modelador));
+            }
         }
         ep->campo_ativo = CAMPO_NENHUM;
         return true;
@@ -5790,7 +5809,7 @@ static bool aplicação_inicializar(Aplicação *app, uint32_t largura, uint32_t
     Objeto_3D *cubo = modelador_adicionar_objeto(&app->modelador, "Cubo");
     if (cubo) {
         malha_criar_cubo(&cubo->malha, 1.5f);
-        histórico_registar(&app->histórico, &cubo->malha);
+        histórico_registar(cubo);
     }
 
     return true;
@@ -5854,7 +5873,7 @@ static void aplicação_executar_fusão_teclado(Aplicação *app) {
 
     float raio_fusão = tem_seleção ? 0.15f : 0.001f;
     malha_fundir_vértices_próximos(malha, raio_fusão, tem_seleção);
-    histórico_registar(&app->histórico, malha);
+    histórico_registar(ativo);
 }
 
 static void aplicação_adicionar_primitiva(Aplicação *app, SDL_Keycode tecla) {
@@ -5876,8 +5895,7 @@ static void aplicação_adicionar_primitiva(Aplicação *app, SDL_Keycode tecla)
     }
 
     if (novo) {
-        histórico_libertar(&app->histórico);
-        histórico_registar(&app->histórico, &novo->malha);
+        histórico_registar(novo);
     }
 }
 
@@ -6640,6 +6658,7 @@ static void aplicação_mover_teclado_passo(Aplicação *app, SDL_Keycode tecla,
         for (size_t i = 0; i < mod->contagem_objetos; ++i) {
             if (mod->objetos[i].selecionado) {
                 mod->objetos[i].posição = vetor3_somar(mod->objetos[i].posição, deslocamento);
+                histórico_registar(&mod->objetos[i]);
             }
         }
         return;
@@ -6648,7 +6667,7 @@ static void aplicação_mover_teclado_passo(Aplicação *app, SDL_Keycode tecla,
     Objeto_3D *ativo = modelador_objeto_ativo(mod);
     if (ativo) {
         malha_mover_seleção(&ativo->malha, deslocamento, mod->espelho);
-        histórico_registar(&app->histórico, &ativo->malha);
+        histórico_registar(ativo);
     }
 }
 
@@ -6665,7 +6684,7 @@ static void aplicação_preencher_buracos_teclado(Aplicação *app) {
     }
 
     if (preencheu) {
-        histórico_registar(&app->histórico, &ativo->malha);
+        histórico_registar(ativo);
     }
 }
 
@@ -6704,10 +6723,15 @@ static void entrada_numérica_confirmar(Aplicação *app) {
         if (en->ferramenta == FERRAMENTA_EXTRUDIR) {
             if (ativo && mod->modo == MODO_FACE) {
                 malha_extrudir_faces_selecionadas(&ativo->malha, valor);
-                histórico_registar(&app->histórico, &ativo->malha);
+                histórico_registar(ativo);
             }
         } else if (mod->modo == MODO_OBJETO) {
             entrada_numérica_aplicar_objetos(mod, en->ferramenta, en->eixo, valor);
+            for (size_t i = 0; i < mod->contagem_objetos; ++i) {
+                if (mod->objetos[i].selecionado) {
+                    histórico_registar(&mod->objetos[i]);
+                }
+            }
         } else if (ativo) {
             Vetor3 pivô = { 0.0f, 0.0f, 0.0f };
             malha_calcular_centro_seleção(&ativo->malha, &pivô);
@@ -6721,7 +6745,7 @@ static void entrada_numérica_confirmar(Aplicação *app) {
                 float fator = matemática_limitar(valor, 0.01f, 100.0f);
                 malha_escalar_seleção(&ativo->malha, pivô, en->eixo, fator, mod->espelho);
             }
-            histórico_registar(&app->histórico, &ativo->malha);
+            histórico_registar(ativo);
         }
     }
 
@@ -6794,12 +6818,54 @@ static void entrada_numérica_iniciar(Aplicação *app, Ferramenta ferramenta, E
     app->entrada_numérica.texto[0] = '\0';
     app->modelador.ferramenta = ferramenta;
 }
+static bool aplicação_processar_atalhos_ctrl(Aplicação *app, SDL_KeyboardEvent tecla) {
+    Modelador *mod = &app->modelador;
+    Objeto_3D *ativo = modelador_objeto_ativo(mod);
+    bool shift = (tecla.mod & SDL_KMOD_SHIFT) != 0;
+
+    if ((tecla.key == SDLK_Z || tecla.key == SDLK_Y) && ativo) {
+        bool refazer = (tecla.key == SDLK_Y) || shift;
+        bool alterou = refazer ? histórico_refazer(ativo) : histórico_desfazer(ativo);
+        if (alterou) {
+            malha_reconstruir_arestas(&ativo->malha);
+        }
+        return true;
+    }
+
+    if (tecla.key == SDLK_J && mod->modo == MODO_OBJETO) {
+        if (modelador_juntar_objetos_selecionados(mod) && (ativo = modelador_objeto_ativo(mod))) {
+            histórico_registar(ativo);
+        }
+        return true;
+    }
+
+    if (tecla.key == SDLK_A && mod->modo == MODO_OBJETO && ativo) {
+        if (objeto_aplicar_transformação(ativo)) {
+            histórico_registar(ativo);
+        }
+        return true;
+    }
+
+    if (tecla.key == SDLK_D) {
+        if (mod->modo == MODO_OBJETO) {
+            if (modelador_duplicar_objetos_selecionados(mod, (Vetor3){ 0.5f, 0.0f, 0.0f })) {
+                for (size_t i = 0; i < mod->contagem_objetos; ++i) {
+                    if (mod->objetos[i].selecionado) {
+                        histórico_registar(&mod->objetos[i]);
+                    }
+                }
+            }
+        } else if (ativo && malha_duplicar_seleção(&ativo->malha, mod->modo, (Vetor3){ 0.25f, 0.0f, 0.0f })) {
+            histórico_registar(ativo);
+        }
+        return true;
+    }
+
+    return false;
+}
 
 static void aplicação_processar_teclado(Aplicação *app, SDL_KeyboardEvent tecla) {
-    if (painel_lateral_processar_tecla(app, tecla)) {
-        return;
-    }
-    if (entrada_numérica_processar_tecla(app, tecla)) {
+    if (painel_lateral_processar_tecla(app, tecla) || entrada_numérica_processar_tecla(app, tecla)) {
         return;
     }
 
@@ -6809,43 +6875,7 @@ static void aplicação_processar_teclado(Aplicação *app, SDL_KeyboardEvent te
     bool shift = (tecla.mod & SDL_KMOD_SHIFT) != 0;
     bool alt = (tecla.mod & SDL_KMOD_ALT) != 0;
 
-    if (ctrl && (tecla.key == SDLK_Z || tecla.key == SDLK_Y) && ativo) {
-        bool refazer = (tecla.key == SDLK_Y) || shift;
-        if (refazer) histórico_refazer(&app->histórico, &ativo->malha);
-        else         histórico_desfazer(&app->histórico, &ativo->malha);
-        malha_reconstruir_arestas(&ativo->malha);
-        return;
-    }
-
-    if (aplicação_processar_tecla_escultura(mod, tecla.key)) {
-        return;
-    }
-
-    if (ctrl && tecla.key == SDLK_J && mod->modo == MODO_OBJETO) {
-        if (modelador_juntar_objetos_selecionados(mod) && (ativo = modelador_objeto_ativo(mod))) {
-            histórico_libertar(&app->histórico);
-            histórico_registar(&app->histórico, &ativo->malha);
-        }
-        return;
-    }
-
-    if (ctrl && tecla.key == SDLK_A && mod->modo == MODO_OBJETO && ativo) {
-        if (objeto_aplicar_transformação(ativo)) {
-            histórico_registar(&app->histórico, &ativo->malha);
-        }
-        return;
-    }
-
-    if (ctrl && tecla.key == SDLK_D) {
-        if (mod->modo == MODO_OBJETO) {
-            if (modelador_duplicar_objetos_selecionados(mod, (Vetor3){ 0.5f, 0.0f, 0.0f }) &&
-                (ativo = modelador_objeto_ativo(mod))) {
-                histórico_libertar(&app->histórico);
-                histórico_registar(&app->histórico, &ativo->malha);
-            }
-        } else if (ativo && malha_duplicar_seleção(&ativo->malha, mod->modo, (Vetor3){ 0.25f, 0.0f, 0.0f })) {
-            histórico_registar(&app->histórico, &ativo->malha);
-        }
+    if ((ctrl && aplicação_processar_atalhos_ctrl(app, tecla)) || aplicação_processar_tecla_escultura(mod, tecla.key)) {
         return;
     }
 
@@ -6854,32 +6884,23 @@ static void aplicação_processar_teclado(Aplicação *app, SDL_KeyboardEvent te
         case SDLK_F1: case SDLK_F2: case SDLK_F3: case SDLK_F4: case SDLK_R:
             aplicação_adicionar_primitiva(app, tecla.key);
             break;
-        case SDLK_TAB:
-            mod->modo = (mod->modo == MODO_OBJETO) ? MODO_FACE : MODO_OBJETO;
-            break;
+        case SDLK_TAB: mod->modo = (mod->modo == MODO_OBJETO) ? MODO_FACE : MODO_OBJETO; break;
         case SDLK_1: mod->modo = MODO_FACE; break;
         case SDLK_2: mod->modo = MODO_VÉRTICE; break;
         case SDLK_3: mod->modo = MODO_ARESTA; break;
         case SDLK_4: mod->modo = MODO_OBJETO; break;
         case SDLK_5: mod->modo = MODO_ESCULTURA; break;
         case SDLK_V: mod->modo_visualização = (Modo_Visualização)((mod->modo_visualização + 1) % VISTA_CONTAGEM); break;
-        case SDLK_G:
-            entrada_numérica_iniciar(app, FERRAMENTA_MOVER, EIXO_X);
-            break;
-        case SDLK_T:
-            entrada_numérica_iniciar(app, FERRAMENTA_RODAR, EIXO_Y);
-            break;
-        case SDLK_X:
-            entrada_numérica_iniciar(app, FERRAMENTA_ESCALAR, EIXO_X);
-            break;
+        case SDLK_G: entrada_numérica_iniciar(app, FERRAMENTA_MOVER, EIXO_X); break;
+        case SDLK_T: entrada_numérica_iniciar(app, FERRAMENTA_RODAR, EIXO_Y); break;
+        case SDLK_X: entrada_numérica_iniciar(app, FERRAMENTA_ESCALAR, EIXO_X); break;
         case SDLK_N:
             if (ativo && shift) {
                 malha_recalcular_normais_exterior(&ativo->malha);
-                histórico_registar(&app->histórico, &ativo->malha);
+                histórico_registar(ativo);
             } else if (ativo && alt) {
-                bool tem_seleção = malha_contar_triângulos_selecionados(&ativo->malha) > 0;
-                malha_inverter_normais_seleção(&ativo->malha, tem_seleção);
-                histórico_registar(&app->histórico, &ativo->malha);
+                malha_inverter_normais_seleção(&ativo->malha, malha_contar_triângulos_selecionados(&ativo->malha) > 0);
+                histórico_registar(ativo);
             } else {
                 mod->sombreamento_suave = !mod->sombreamento_suave;
             }
@@ -6893,15 +6914,13 @@ static void aplicação_processar_teclado(Aplicação *app, SDL_KeyboardEvent te
         case SDLK_F7:
             if (ativo && mod->espelho.ativo && malha_aplicar_espelho(&ativo->malha, mod->espelho)) {
                 mod->espelho.ativo = false;
-                histórico_registar(&app->histórico, &ativo->malha);
+                histórico_registar(ativo);
             }
             break;
-        case SDLK_F:
-            aplicação_preencher_buracos_teclado(app);
-            break;
+        case SDLK_F: aplicação_preencher_buracos_teclado(app); break;
         case SDLK_C:
             if (ativo && mod->modo == MODO_ARESTA && malha_colapsar_arestas_selecionadas(&ativo->malha)) {
-                histórico_registar(&app->histórico, &ativo->malha);
+                histórico_registar(ativo);
             }
             break;
         case SDLK_LEFT: case SDLK_RIGHT: case SDLK_UP: case SDLK_DOWN: case SDLK_PAGEUP: case SDLK_PAGEDOWN:
@@ -6912,60 +6931,41 @@ static void aplicação_processar_teclado(Aplicação *app, SDL_KeyboardEvent te
             else if (ativo) malha_limpar_seleção(&ativo->malha);
             break;
         case SDLK_BACKSPACE:
-            if (ativo && malha_dissolver_seleção(&ativo->malha, mod->modo)) {
-                histórico_registar(&app->histórico, &ativo->malha);
-            }
+            if (ativo && malha_dissolver_seleção(&ativo->malha, mod->modo)) histórico_registar(ativo);
             break;
         case SDLK_DELETE:
-            if (mod->modo == MODO_OBJETO) {
-                modelador_apagar_objetos_selecionados(mod);
-            } else if (ativo && ctrl && malha_dissolver_seleção(&ativo->malha, mod->modo)) {
-                histórico_registar(&app->histórico, &ativo->malha);
-            } else if (ativo && !ctrl && malha_apagar_seleção(&ativo->malha, mod->modo)) {
-                histórico_registar(&app->histórico, &ativo->malha);
-            }
+            if (mod->modo == MODO_OBJETO) modelador_apagar_objetos_selecionados(mod);
+            else if (ativo && ctrl && malha_dissolver_seleção(&ativo->malha, mod->modo)) histórico_registar(ativo);
+            else if (ativo && !ctrl && malha_apagar_seleção(&ativo->malha, mod->modo)) histórico_registar(ativo);
             break;
         case SDLK_E:
             if (ativo && mod->modo == MODO_FACE) {
-                if (shift) {
-                    entrada_numérica_iniciar(app, FERRAMENTA_EXTRUDIR, EIXO_NENHUM);
-                } else {
+                if (shift) entrada_numérica_iniciar(app, FERRAMENTA_EXTRUDIR, EIXO_NENHUM);
+                else {
                     malha_extrudir_faces_selecionadas(&ativo->malha, 0.5f);
-                    histórico_registar(&app->histórico, &ativo->malha);
+                    histórico_registar(ativo);
                 }
             }
             break;
         case SDLK_I:
-            if (ativo && mod->modo == MODO_FACE && malha_inserir_faces_selecionadas(&ativo->malha, 0.25f)) {
-                histórico_registar(&app->histórico, &ativo->malha);
-            }
+            if (ativo && mod->modo == MODO_FACE && malha_inserir_faces_selecionadas(&ativo->malha, 0.25f)) histórico_registar(ativo);
             break;
         case SDLK_D:
-            if (!ativo) break;
-            if (shift && malha_subdividir_suave(&ativo->malha)) {
-                histórico_registar(&app->histórico, &ativo->malha);
-            } else if (!shift && malha_subdividir(&ativo->malha, false)) {
-                histórico_registar(&app->histórico, &ativo->malha);
+            if (ativo && ((shift && malha_subdividir_suave(&ativo->malha)) || (!shift && malha_subdividir(&ativo->malha, false)))) {
+                histórico_registar(ativo);
             }
             break;
-        case SDLK_M:
-            aplicação_executar_fusão_teclado(app);
-            break;
+        case SDLK_M: aplicação_executar_fusão_teclado(app); break;
         case SDLK_S:
             if (ativo) malha_exportar_obj(&ativo->malha, "modelo_exportado.obj");
             break;
         case SDLK_O: {
             Objeto_3D *imp = modelador_adicionar_objeto(mod, "Importado");
-            if (imp && malha_importar_obj(&imp->malha, "modelo_exportado.obj")) {
-                histórico_libertar(&app->histórico);
-                histórico_registar(&app->histórico, &imp->malha);
-            } else if (imp) {
-                modelador_apagar_objetos_selecionados(mod);
-            }
+            if (imp && malha_importar_obj(&imp->malha, "modelo_exportado.obj")) histórico_registar(imp);
+            else if (imp) modelador_apagar_objetos_selecionados(mod);
             break;
         }
-        default:
-            break;
+        default: break;
     }
 }
 
@@ -7052,12 +7052,20 @@ static void aplicação_atualizar_e_renderizar(Aplicação *app) {
     Modelador *mod = &app->modelador;
     Objeto_3D *ativo = modelador_objeto_ativo(mod);
     modelador_processar_interação(mod);
-    if (ativo && mod->modo != MODO_OBJETO && app->eixo_gizmo_anterior != EIXO_NENHUM && mod->gizmo.eixo_ativo == EIXO_NENHUM) {
-        histórico_registar(&app->histórico, &ativo->malha);
+    if (app->eixo_gizmo_anterior != EIXO_NENHUM && mod->gizmo.eixo_ativo == EIXO_NENHUM) {
+        if (mod->modo == MODO_OBJETO) {
+            for (size_t i = 0; i < mod->contagem_objetos; ++i) {
+                if (mod->objetos[i].selecionado) {
+                    histórico_registar(&mod->objetos[i]);
+                }
+            }
+        } else if (ativo) {
+            histórico_registar(ativo);
+        }
     }
     app->eixo_gizmo_anterior = mod->gizmo.eixo_ativo;
     if (ativo && mod->modo == MODO_ESCULTURA && app->traço_escultura_anterior && !mod->escultura.traço_ativo) {
-        histórico_registar(&app->histórico, &ativo->malha);
+        histórico_registar(ativo);
     }
     app->traço_escultura_anterior = mod->escultura.traço_ativo;
     janela_atualizar_título(app);
@@ -7074,7 +7082,6 @@ static void aplicação_atualizar_e_renderizar(Aplicação *app) {
 
 static void aplicação_libertar(Aplicação *app) {
     escultura_libertar(&app->modelador.escultura);
-    histórico_libertar(&app->histórico);
     modelador_libertar_objetos(&app->modelador);
     tela_libertar(&app->modelador.tela);
 
