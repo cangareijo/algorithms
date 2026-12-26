@@ -103,7 +103,15 @@ typedef struct {
     float fase_corrida;
 } Entidade;
 
+typedef enum {
+    INIMIGO_PATRULHA = 0,
+    INIMIGO_SALTADOR,
+    INIMIGO_PERSEGUIDOR,
+    INIMIGO_ESPINHOS
+} TipoInimigo;
+
 typedef struct {
+    TipoInimigo tipo;
     Vetor3 posição;
     Vetor3 ponto_inicial;
     Vetor3 ponto_final;
@@ -112,6 +120,9 @@ typedef struct {
     float velocidade;
     float progresso;
     int direção;
+    float fase_salto;
+    float altura_salto;
+    float raio_deteção;
     bool derrotado;
 } Inimigo;
 
@@ -2535,8 +2546,36 @@ static DefiniçãoNível obter_definição_nível_3(void) {
     };
 }
 
+static void configurar_inimigos_nível_4(DefiniçãoNível* def) {
+    def->total_inimigos = 3;
+    def->inimigos[0] = (Inimigo){
+        .tipo          = INIMIGO_SALTADOR,
+        .ponto_inicial = { -2.2f, 0.45f, 2.0f },
+        .ponto_final   = {  2.2f, 0.45f, 2.0f },
+        .tamanho       = { 0.45f, 0.45f, 0.45f },
+        .velocidade    = 0.9f,
+        .altura_salto  = 1.8f,
+        .direção       = 1
+    };
+    def->inimigos[1] = (Inimigo){
+        .tipo          = INIMIGO_PERSEGUIDOR,
+        .ponto_inicial = { 0.0f, 4.95f, 34.0f },
+        .tamanho       = { 0.48f, 0.48f, 0.48f },
+        .velocidade    = 3.4f,
+        .raio_deteção  = 6.5f
+    };
+    def->inimigos[2] = (Inimigo){
+        .tipo          = INIMIGO_ESPINHOS,
+        .ponto_inicial = { -2.2f, 10.95f, 37.0f },
+        .ponto_final   = {  2.2f, 10.95f, 37.0f },
+        .tamanho       = { 0.46f, 0.46f, 0.46f },
+        .velocidade    = 1.1f,
+        .direção       = -1
+    };
+}
+
 static DefiniçãoNível obter_definição_nível_4(void) {
-    return (DefiniçãoNível){
+    DefiniçãoNível def = (DefiniçãoNível){
         .posição_inicial  = { 0.0f, 2.0f, 0.0f },
         .posição_objetivo = { 0.0f, 13.0f, 40.0f },
         .cor_céu          = 0x8ECAE6FF,
@@ -2599,6 +2638,8 @@ static DefiniçãoNível obter_definição_nível_4(void) {
             }
         },
     };
+    configurar_inimigos_nível_4(&def);
+    return def;
 }
 
 static DefiniçãoNível obter_definição_nível_5(void) {
@@ -2917,6 +2958,54 @@ static void aplicar_dano_jogador(
     jogo->jogador.a_planar     = false;
 }
 
+static void atualizar_movimento_inimigo(Inimigo* inimigo, Vetor3 posição_jogador, float delta_tempo) {
+    if (inimigo->tipo == INIMIGO_PERSEGUIDOR) {
+        float raio = (inimigo->raio_deteção > 0.1f) ? inimigo->raio_deteção : 5.5f;
+        Vetor3 para_jogador = {
+            posição_jogador.x - inimigo->posição.x,
+            0.0f,
+            posição_jogador.z - inimigo->posição.z
+        };
+        float dist_quad = vetor3_produto_interno(para_jogador, para_jogador);
+
+        Vetor3 alvo = inimigo->ponto_inicial;
+        float mult_vel = 0.7f;
+        if (dist_quad <= raio * raio && valor_absoluto(posição_jogador.y - inimigo->posição.y) < 3.0f) {
+            alvo = (Vetor3){ posição_jogador.x, inimigo->ponto_inicial.y, posição_jogador.z };
+            mult_vel = 1.0f;
+        }
+
+        Vetor3 dir = { alvo.x - inimigo->posição.x, 0.0f, alvo.z - inimigo->posição.z };
+        float d2 = vetor3_produto_interno(dir, dir);
+        if (d2 > 0.01f) {
+            Vetor3 passo = vetor3_escalar(vetor3_normalizar(dir), inimigo->velocidade * mult_vel * delta_tempo);
+            inimigo->posição.x += passo.x;
+            inimigo->posição.z += passo.z;
+            inimigo->rotação.y = matemática_arco_tangente2(dir.x, dir.z);
+        }
+        return;
+    }
+
+    inimigo->progresso += (float)inimigo->direção * inimigo->velocidade * delta_tempo;
+    if (inimigo->progresso >= 1.0f) {
+        inimigo->progresso = 1.0f;
+        inimigo->direção = -1;
+    } else if (inimigo->progresso <= 0.0f) {
+        inimigo->progresso = 0.0f;
+        inimigo->direção = 1;
+    }
+
+    Vetor3 deslocamento = vetor3_subtrair(inimigo->ponto_final, inimigo->ponto_inicial);
+    inimigo->posição = vetor3_somar(inimigo->ponto_inicial, vetor3_escalar(deslocamento, inimigo->progresso));
+    inimigo->rotação.y = matemática_normalizar_ângulo(inimigo->rotação.y + 3.2f * (float)inimigo->direção * delta_tempo);
+
+    if (inimigo->tipo == INIMIGO_SALTADOR) {
+        float alt = (inimigo->altura_salto > 0.1f) ? inimigo->altura_salto : 1.6f;
+        inimigo->fase_salto = matemática_normalizar_ângulo(inimigo->fase_salto + 3.4f * delta_tempo);
+        inimigo->posição.y = inimigo->ponto_inicial.y + valor_absoluto(matemática_seno(inimigo->fase_salto)) * alt;
+    }
+}
+
 static void atualizar_inimigos(EstadoJogo* jogo, SistemaÁudio* áudio, float delta_tempo) {
     constexpr float IMPULSO_PISAR = 13.5f;
     constexpr int PONTOS_INIMIGO  = 250;
@@ -2925,24 +3014,15 @@ static void atualizar_inimigos(EstadoJogo* jogo, SistemaÁudio* áudio, float de
         Inimigo* inimigo = &jogo->inimigos[i];
         if (inimigo->derrotado) continue;
 
-        inimigo->progresso += (float)inimigo->direção * inimigo->velocidade * delta_tempo;
-        if (inimigo->progresso >= 1.0f) {
-            inimigo->progresso = 1.0f;
-            inimigo->direção = -1;
-        } else if (inimigo->progresso <= 0.0f) {
-            inimigo->progresso = 0.0f;
-            inimigo->direção = 1;
-        }
-
-        Vetor3 deslocamento = vetor3_subtrair(inimigo->ponto_final, inimigo->ponto_inicial);
-        inimigo->posição = vetor3_somar(inimigo->ponto_inicial, vetor3_escalar(deslocamento, inimigo->progresso));
-        inimigo->rotação.y = matemática_normalizar_ângulo(inimigo->rotação.y + 3.2f * (float)inimigo->direção * delta_tempo);
+        atualizar_movimento_inimigo(inimigo, jogo->jogador.posição, delta_tempo);
 
         Entidade hitbox = { .posição = inimigo->posição, .tamanho = inimigo->tamanho };
         if (!verificar_colisão_aabb(jogo->jogador, hitbox)) continue;
 
         float pés_jogador = jogo->jogador.posição.y - jogo->jogador.tamanho.y;
-        bool pisou_por_cima = (jogo->jogador.velocidade.y < 0.0f) && (pés_jogador >= inimigo->posição.y - 0.1f);
+        bool pisou_por_cima = (jogo->jogador.velocidade.y < 0.0f) &&
+                              (pés_jogador >= inimigo->posição.y - 0.1f) &&
+                              (inimigo->tipo != INIMIGO_ESPINHOS);
 
         if (pisou_por_cima) {
             inimigo->derrotado = true;
@@ -2970,15 +3050,30 @@ static void renderizar_inimigos(
         const Inimigo* inimigo = &jogo->inimigos[i];
         if (inimigo->derrotado) continue;
 
+        uint32_t cor_corpo = 0x9B2226FF;
+        if (inimigo->tipo == INIMIGO_SALTADOR)    cor_corpo = 0xF77F00FF;
+        if (inimigo->tipo == INIMIGO_PERSEGUIDOR) cor_corpo = 0x7209B7FF;
+        if (inimigo->tipo == INIMIGO_ESPINHOS)    cor_corpo = 0x3D405BFF;
+
         Entidade cubo = {
             .posição = inimigo->posição,
             .tamanho = inimigo->tamanho,
             .rotação = inimigo->rotação,
-            .cor     = 0x9B2226FF
+            .cor     = cor_corpo
         };
 
         desenhar_sombra_projetada(tela, cubo, jogo->plataformas, jogo->total_plataformas, vista_projeção);
         desenhar_caixa(tela, cubo, vista_projeção, jogo->câmara.posição, direção_luz, TEXTURA_NENHUMA, 0.0f);
+
+        if (inimigo->tipo == INIMIGO_ESPINHOS) {
+            Entidade espinho = {
+                .posição = { inimigo->posição.x, inimigo->posição.y + inimigo->tamanho.y + 0.14f, inimigo->posição.z },
+                .tamanho = { inimigo->tamanho.x * 0.55f, 0.16f, inimigo->tamanho.z * 0.55f },
+                .rotação = { 0.0f, inimigo->rotação.y + 0.78f, 0.0f },
+                .cor     = 0xE0E1DDFF
+            };
+            desenhar_caixa(tela, espinho, vista_projeção, jogo->câmara.posição, direção_luz, TEXTURA_NENHUMA, 0.0f);
+        }
     }
 }
 
