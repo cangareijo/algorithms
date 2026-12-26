@@ -1139,45 +1139,34 @@ static VérticeProjeção interpolar_vértice_projeção(
     };
 }
 
-static size_t recortar_triângulo_plano_próximo(
-    const VérticeProjeção entrada[3],
-    VérticeProjeção saída[4]
-) {
+static float avaliar_plano_recorte(VérticeProjeção v, int plano) {
     constexpr float W_MÍNIMO = 0.001f;
-
-    VérticeProjeção temp[4];
-    size_t total_temp = 0;
-
-    // Passo 1: Recortar contra w >= W_MÍNIMO (evita divisão por zero ou projeção invertida)
-    VérticeProjeção anterior = entrada[2];
-    float dist_ant = anterior.posição.w - W_MÍNIMO;
-
-    for (size_t i = 0; i < 3; i++) {
-        VérticeProjeção atual = entrada[i];
-        float dist_atu = atual.posição.w - W_MÍNIMO;
-
-        if ((dist_ant >= 0.0f) != (dist_atu >= 0.0f)) {
-            float t = dist_ant / (dist_ant - dist_atu);
-            temp[total_temp++] = interpolar_vértice_projeção(anterior, atual, t);
-        }
-        if (dist_atu >= 0.0f) {
-            temp[total_temp++] = atual;
-        }
-
-        anterior = atual;
-        dist_ant = dist_atu;
+    switch (plano) {
+        case 0:  return v.posição.w - W_MÍNIMO;         // w >= W_MÍNIMO
+        case 1:  return v.posição.z;                    // z >= 0 (plano próximo)
+        case 2:  return v.posição.w - v.posição.z;      // z <= w (plano distante)
+        case 3:  return v.posição.x + v.posição.w;      // x >= -w (esquerda)
+        case 4:  return v.posição.w - v.posição.x;      // x <= w (direita)
+        case 5:  return v.posição.y + v.posição.w;      // y >= -w (fundo)
+        default: return v.posição.w - v.posição.y;      // y <= w (topo)
     }
+}
 
-    if (total_temp < 3) return 0;
+static size_t recortar_polígono_plano(
+    const VérticeProjeção* entrada,
+    size_t total_entrada,
+    VérticeProjeção* saída,
+    int plano
+) {
+    if (total_entrada == 0) return 0;
 
-    // Passo 2: Recortar contra o plano próximo z >= 0.0f (sistema [0, 1])
     size_t total_saída = 0;
-    anterior = temp[total_temp - 1];
-    dist_ant = anterior.posição.z;
+    VérticeProjeção anterior = entrada[total_entrada - 1];
+    float dist_ant = avaliar_plano_recorte(anterior, plano);
 
-    for (size_t i = 0; i < total_temp; i++) {
-        VérticeProjeção atual = temp[i];
-        float dist_atu = atual.posição.z;
+    for (size_t i = 0; i < total_entrada; i++) {
+        VérticeProjeção atual = entrada[i];
+        float dist_atu = avaliar_plano_recorte(atual, plano);
 
         if ((dist_ant >= 0.0f) != (dist_atu >= 0.0f)) {
             float t = dist_ant / (dist_ant - dist_atu);
@@ -1194,6 +1183,29 @@ static size_t recortar_triângulo_plano_próximo(
     return total_saída;
 }
 
+static size_t recortar_triângulo_frustum(
+    const VérticeProjeção entrada[3],
+    VérticeProjeção saída[12]
+) {
+    VérticeProjeção buf_a[12] = { entrada[0], entrada[1], entrada[2] };
+    VérticeProjeção buf_b[12];
+    size_t contagem = 3;
+
+    for (int plano = 0; plano < 7; plano++) {
+        if ((plano & 1) == 0) {
+            contagem = recortar_polígono_plano(buf_a, contagem, buf_b, plano);
+        } else {
+            contagem = recortar_polígono_plano(buf_b, contagem, buf_a, plano);
+        }
+        if (contagem < 3) return 0;
+    }
+
+    for (size_t i = 0; i < contagem; i++) {
+        saída[i] = buf_b[i];
+    }
+    return contagem;
+}
+
 void rasterizar_triângulo(
     Tela* tela,
     VérticeProjeção v0,
@@ -1204,16 +1216,16 @@ void rasterizar_triângulo(
     float tempo
 ) {
     VérticeProjeção entrada[3] = { v0, v1, v2 };
-    VérticeProjeção recortados[4];
+    VérticeProjeção recortados[12];
 
-    size_t total_vértices = recortar_triângulo_plano_próximo(entrada, recortados);
+    size_t total_vértices = recortar_triângulo_frustum(entrada, recortados);
     if (total_vértices < 3) {
         return;
     }
 
     float meia_largura = (float)tela->largura * 0.5f;
     float meia_altura  = (float)tela->altura * 0.5f;
-    VérticeEcrã ve[4];
+    VérticeEcrã ve[12];
 
     for (size_t i = 0; i < total_vértices; i++) {
         float inv_w = 1.0f / recortados[i].posição.w;
@@ -1227,9 +1239,8 @@ void rasterizar_triângulo(
         };
     }
 
-    preencher_varrimento_triângulo(tela, ve[0], ve[1], ve[2], cor, textura, tempo);
-    if (total_vértices == 4) {
-        preencher_varrimento_triângulo(tela, ve[0], ve[2], ve[3], cor, textura, tempo);
+    for (size_t i = 1; i + 1 < total_vértices; i++) {
+        preencher_varrimento_triângulo(tela, ve[0], ve[i], ve[i + 1], cor, textura, tempo);
     }
 }
 
@@ -2007,10 +2018,8 @@ static float gerar_amostra_arpejo(
     return tri * limitar(envoltória, 0.0f, 1.0f) * 0.122f;
 }
 
-static float gerar_amostra_música(SistemaÁudio* áudio, float passo_tempo) {
-    if (!áudio->música_ativa) return 0.0f;
-
-    static constexpr NotaMusical PARTITURA[] = {
+static NotaMusical obter_nota_tema(size_t tema, size_t* índice_nota, float* tempo_nota, float passo_tempo, float andamento) {
+    static constexpr NotaMusical PARTITURA_A[] = {
         { 523.25f, 130.81f, { 261.63f, 329.63f, 392.00f, 493.88f }, 0.48f },
         { 659.25f, 130.81f, { 261.63f, 329.63f, 392.00f, 493.88f }, 0.48f },
         { 783.99f, 196.00f, { 261.63f, 329.63f, 392.00f, 493.88f }, 0.48f },
@@ -2024,40 +2033,66 @@ static float gerar_amostra_música(SistemaÁudio* áudio, float passo_tempo) {
         { 587.33f, 130.81f, { 174.61f, 220.00f, 261.63f, 329.63f }, 0.48f },
         { 392.00f,  98.00f, { 196.00f, 246.94f, 293.66f, 349.23f }, 0.48f },
         { 493.88f,  98.00f, { 196.00f, 246.94f, 293.66f, 349.23f }, 0.48f },
-        { 523.25f, 130.81f, { 261.63f, 329.63f, 392.00f, 493.88f }, 0.96f },
-        { 659.25f, 130.81f, { 261.63f, 329.63f, 392.00f, 493.88f }, 0.48f },
-        { 783.99f, 130.81f, { 261.63f, 329.63f, 392.00f, 493.88f }, 0.48f },
-        { 880.00f, 174.61f, { 261.63f, 349.23f, 440.00f, 523.25f }, 0.48f },
-        { 783.99f, 174.61f, { 261.63f, 349.23f, 440.00f, 523.25f }, 0.48f },
-        { 659.25f, 110.00f, { 220.00f, 261.63f, 329.63f, 392.00f }, 0.48f },
-        { 587.33f, 110.00f, { 220.00f, 261.63f, 329.63f, 392.00f }, 0.48f },
-        { 523.25f, 164.81f, { 220.00f, 261.63f, 329.63f, 392.00f }, 0.96f },
-        { 587.33f,  98.00f, { 196.00f, 246.94f, 293.66f, 349.23f }, 0.48f },
-        { 659.25f,  98.00f, { 196.00f, 246.94f, 293.66f, 349.23f }, 0.48f },
-        { 587.33f, 146.83f, { 196.00f, 246.94f, 293.66f, 349.23f }, 0.48f },
-        { 493.88f, 146.83f, { 196.00f, 246.94f, 293.66f, 349.23f }, 0.48f },
         { 523.25f, 130.81f, { 261.63f, 329.63f, 392.00f, 493.88f }, 0.96f }
     };
-    constexpr size_t TOTAL_NOTAS = sizeof(PARTITURA) / sizeof(PARTITURA[0]);
-    static constexpr float TRANSPOSIÇÃO_TEMA[5] = { 1.0f, 0.94387f, 1.05946f, 0.89090f, 1.12246f };
 
-    float escala_tom = TRANSPOSIÇÃO_TEMA[áudio->tema_musical % 5];
-    float andamento  = (áudio->multiplicador_andamento > 0.2f) ? áudio->multiplicador_andamento : 1.0f;
+    static constexpr NotaMusical PARTITURA_B[] = {
+        { 587.33f,  73.42f, { 146.83f, 174.61f, 220.00f, 261.63f }, 0.42f },
+        { 659.25f,  73.42f, { 146.83f, 174.61f, 220.00f, 261.63f }, 0.42f },
+        { 698.46f, 110.00f, { 146.83f, 174.61f, 220.00f, 261.63f }, 0.42f },
+        { 880.00f, 110.00f, { 146.83f, 174.61f, 220.00f, 261.63f }, 0.42f },
+        { 783.99f, 116.54f, { 116.54f, 146.83f, 174.61f, 220.00f }, 0.42f },
+        { 698.46f, 116.54f, { 116.54f, 146.83f, 174.61f, 220.00f }, 0.42f },
+        { 659.25f,  87.31f, { 116.54f, 146.83f, 174.61f, 220.00f }, 0.84f },
+        { 523.25f,  65.41f, { 130.81f, 164.81f, 196.00f, 246.94f }, 0.42f },
+        { 587.33f,  65.41f, { 130.81f, 164.81f, 196.00f, 246.94f }, 0.42f },
+        { 659.25f,  98.00f, { 130.81f, 164.81f, 196.00f, 246.94f }, 0.42f },
+        { 523.25f,  98.00f, { 130.81f, 164.81f, 196.00f, 246.94f }, 0.42f },
+        { 440.00f, 110.00f, { 110.00f, 138.59f, 164.81f, 220.00f }, 0.42f },
+        { 554.37f, 110.00f, { 110.00f, 138.59f, 164.81f, 220.00f }, 0.42f },
+        { 587.33f,  73.42f, { 146.83f, 174.61f, 220.00f, 261.63f }, 0.84f }
+    };
 
-    if (áudio->índice_nota_música >= TOTAL_NOTAS) {
-        áudio->índice_nota_música = 0;
+    constexpr size_t TOTAL_A = sizeof(PARTITURA_A) / sizeof(PARTITURA_A[0]);
+    constexpr size_t TOTAL_B = sizeof(PARTITURA_B) / sizeof(PARTITURA_B[0]);
+
+    bool usar_tema_b = (tema % 2) == 1;
+    const NotaMusical* partitura = usar_tema_b ? PARTITURA_B : PARTITURA_A;
+    size_t total_notas = usar_tema_b ? TOTAL_B : TOTAL_A;
+
+    if (*índice_nota >= total_notas) {
+        *índice_nota = 0;
     }
 
-    NotaMusical nota = PARTITURA[áudio->índice_nota_música];
+    NotaMusical nota = partitura[*índice_nota];
     nota.duração /= andamento;
-    áudio->tempo_nota_música += passo_tempo;
+    *tempo_nota += passo_tempo;
 
-    if (áudio->tempo_nota_música >= nota.duração) {
-        áudio->tempo_nota_música -= nota.duração;
-        áudio->índice_nota_música = (áudio->índice_nota_música + 1) % TOTAL_NOTAS;
-        nota = PARTITURA[áudio->índice_nota_música];
+    if (*tempo_nota >= nota.duração) {
+        *tempo_nota -= nota.duração;
+        *índice_nota = (*índice_nota + 1) % total_notas;
+        nota = partitura[*índice_nota];
         nota.duração /= andamento;
     }
+
+    return nota;
+}
+
+static float gerar_amostra_música(SistemaÁudio* áudio, float passo_tempo) {
+    if (!áudio->música_ativa) return 0.0f;
+
+    static constexpr float TRANSPOSIÇÃO_TEMA[6] = { 1.0f, 1.0f, 1.05946f, 0.94387f, 1.12246f, 1.05946f };
+
+    float escala_tom = TRANSPOSIÇÃO_TEMA[áudio->tema_musical % 6];
+    float andamento  = (áudio->multiplicador_andamento > 0.2f) ? áudio->multiplicador_andamento : 1.0f;
+
+    NotaMusical nota = obter_nota_tema(
+        áudio->tema_musical,
+        &áudio->índice_nota_música,
+        &áudio->tempo_nota_música,
+        passo_tempo,
+        andamento
+    );
 
     nota.freq_melodia *= escala_tom;
     nota.freq_baixo   *= escala_tom;
@@ -2074,7 +2109,9 @@ static float gerar_amostra_música(SistemaÁudio* áudio, float passo_tempo) {
     if (áudio->fase_melodia >= 1.0f) áudio->fase_melodia -= 1.0f;
     float tri_melodia  = 4.0f * valor_absoluto(áudio->fase_melodia - 0.5f) - 1.0f;
     float seno_melodia = matemática_seno(áudio->fase_melodia * DOIS_PI);
-    float onda_melodia = tri_melodia * 0.70f + seno_melodia * 0.30f;
+    float onda_melodia = ((áudio->tema_musical % 2) == 1)
+        ? (tri_melodia * 0.45f + seno_melodia * 0.55f)
+        : (tri_melodia * 0.70f + seno_melodia * 0.30f);
 
     áudio->fase_baixo += nota.freq_baixo * passo_tempo;
     if (áudio->fase_baixo >= 1.0f) áudio->fase_baixo -= 1.0f;
@@ -2258,6 +2295,47 @@ void atualizar_áudio(SistemaÁudio* áudio, float delta_tempo) {
 // 7. FUNÇÕES MODIFICADAS PARA DISPARAR OS EFEITOS SONOROS
 // ============================================================================
 
+static bool tentar_escalar_aresta(
+    Entidade* jogador,
+    const Entidade* plat,
+    Vetor3 normal_parede,
+    SistemaÁudio* áudio
+) {
+    if (plat->tipo == PLATAFORMA_FECHADURA || jogador->velocidade.y > 3.5f) {
+        return false;
+    }
+
+    Matriz4 rot = obter_matriz_rotação(plat->rotação);
+    Vetor3 cima_plat = rodar_local_para_mundo((Vetor3){ 0.0f, 1.0f, 0.0f }, rot);
+    if (cima_plat.y < 0.85f) {
+        return false;
+    }
+
+    Vetor3 pés_mundo = {
+        jogador->posição.x,
+        jogador->posição.y - jogador->tamanho.y,
+        jogador->posição.z
+    };
+    Vetor3 pés_local = rodar_mundo_para_local(vetor3_subtrair(pés_mundo, plat->posição), rot);
+    float diff_topo = pés_local.y - plat->tamanho.y;
+
+    if (diff_topo < -0.45f || diff_topo > 0.18f) {
+        return false;
+    }
+
+    jogador->velocidade.y       = 7.2f;
+    jogador->velocidade.x      += -normal_parede.x * 3.8f;
+    jogador->velocidade.z      += -normal_parede.z * 3.8f;
+    jogador->na_parede          = false;
+    jogador->a_saltar           = false;
+    jogador->a_planar           = false;
+    jogador->saltos_restantes   = 1;
+    jogador->tempo_salto_parede = 0.10f;
+
+    tocar_som(áudio, SOM_SALTO);
+    return true;
+}
+
 static void aplicar_resposta_plataforma(
     Entidade* jogador,
     Entidade* plat,
@@ -2307,9 +2385,12 @@ static void aplicar_resposta_plataforma(
         jogador->posição = vetor3_somar(jogador->posição, plat->velocidade);
         jogador->posição = vetor3_somar(jogador->posição, arrasto_rotação);
     } else if (!jogador->no_chão && valor_absoluto(res.normal_mundo.y) < 0.35f) {
-        jogador->na_parede     = true;
-        jogador->a_planar      = false;
-        jogador->normal_parede = vetor3_normalizar((Vetor3){ res.normal_mundo.x, 0.0f, res.normal_mundo.z });
+        Vetor3 normal_horiz = vetor3_normalizar((Vetor3){ res.normal_mundo.x, 0.0f, res.normal_mundo.z });
+        if (!tentar_escalar_aresta(jogador, plat, normal_horiz, áudio)) {
+            jogador->na_parede     = true;
+            jogador->a_planar      = false;
+            jogador->normal_parede = normal_horiz;
+        }
     }
 }
 
@@ -2411,6 +2492,105 @@ void atualizar_física(
 }
 
 static void configurar_plataformas_nível_1(DefiniçãoNível* def) {
+    def->total_plataformas = 16;
+
+    // Início e corredor de salto na parede para a Chave 1 (Dourada)
+    def->plataformas[0]  = (Entidade){ .posição = {  0.0f, -0.5f,  0.0f }, .tamanho = { 3.2f, 0.5f, 3.2f }, .cor = 0x1D3557FF, .tipo = PLATAFORMA_NORMAL };
+    def->plataformas[1]  = (Entidade){ .posição = { -2.6f,  3.2f,  6.5f }, .tamanho = { 0.5f, 3.5f, 2.4f }, .cor = 0x457B9DFF, .tipo = PLATAFORMA_NORMAL };
+    def->plataformas[2]  = (Entidade){ .posição = {  2.6f,  4.8f,  6.5f }, .tamanho = { 0.5f, 3.5f, 2.4f }, .cor = 0x457B9DFF, .tipo = PLATAFORMA_NORMAL };
+    def->plataformas[3]  = (Entidade){ .posição = {  6.2f,  7.4f,  6.5f }, .tamanho = { 2.0f, 0.5f, 2.0f }, .cor = 0xE76F51FF, .tipo = PLATAFORMA_NORMAL };
+    def->plataformas[4]  = (Entidade){ .posição = {  0.0f,  5.5f, 12.0f }, .tamanho = { 3.2f, 0.5f, 3.2f }, .cor = 0x2A9D8FFF, .tipo = PLATAFORMA_NORMAL };
+
+    // Travessia cíclica sobre o abismo
+    def->plataformas[5]  = (Entidade){ .posição = {  0.0f,  5.5f, 17.5f }, .posição_base = { 0.0f, 5.5f, 17.5f }, .tamanho = { 1.7f, 0.4f, 1.7f }, .cor = 0x9B5DE5FF, .tipo = PLATAFORMA_CÍCLICA, .duração_visível = 2.0f, .duração_oculta = 1.4f, .desfasamento_ciclo = 0.0f };
+    def->plataformas[6]  = (Entidade){ .posição = {  0.0f,  6.0f, 22.5f }, .posição_base = { 0.0f, 6.0f, 22.5f }, .tamanho = { 1.7f, 0.4f, 1.7f }, .cor = 0x9B5DE5FF, .tipo = PLATAFORMA_CÍCLICA, .duração_visível = 2.0f, .duração_oculta = 1.4f, .desfasamento_ciclo = 1.7f };
+
+    // Arena de gelo central e patamar da Chave 2 (Ciano)
+    def->plataformas[7]  = (Entidade){ .posição = {  0.0f,  6.5f, 29.5f }, .tamanho = { 4.8f, 0.5f, 4.5f }, .cor = 0xA8DADCFF, .tipo = PLATAFORMA_GELO };
+    def->plataformas[8]  = (Entidade){ .posição = { -6.8f,  7.2f, 29.5f }, .posição_base = { -6.8f, 7.2f, 29.5f }, .tamanho = { 1.6f, 0.4f, 1.6f }, .cor = 0xBC6C25FF, .tipo = PLATAFORMA_FRÁGIL };
+    def->plataformas[9]  = (Entidade){ .posição = { -11.2f, 8.0f, 29.5f }, .tamanho = { 2.0f, 0.5f, 2.0f }, .cor = 0x355070FF, .tipo = PLATAFORMA_NORMAL };
+
+    // Ponte do interruptor, elevador e trampolim final
+    def->plataformas[10] = (Entidade){ .posição = {  0.0f,  7.0f, 36.2f }, .posição_base = { 0.0f, 7.0f, 36.2f }, .tamanho = { 1.8f, 0.4f, 1.8f }, .cor = 0x00F5D4FF, .tipo = PLATAFORMA_INTERRUPTOR, .canal_interruptor = 1, .destruída = true };
+    def->plataformas[11] = (Entidade){ .posição = {  0.0f,  8.5f, 41.5f }, .posição_base = { 0.0f, 8.5f, 41.5f }, .amplitude = { 0.0f, 2.2f, 0.0f }, .frequência = 1.7f, .tamanho = { 2.0f, 0.4f, 2.0f }, .cor = 0x457B9DFF, .tipo = PLATAFORMA_NORMAL };
+    def->plataformas[12] = (Entidade){ .posição = {  0.0f, 10.5f, 47.0f }, .tamanho = { 1.8f, 0.5f, 1.8f }, .cor = 0xF77F00FF, .tipo = PLATAFORMA_ELÁSTICA };
+
+    // Cidadela final com duas fechaduras
+    def->plataformas[13] = (Entidade){ .posição = {  0.0f, 16.0f, 54.5f }, .tamanho = { 3.8f, 0.5f, 4.8f }, .cor = 0x1D3557FF, .tipo = PLATAFORMA_NORMAL };
+    def->plataformas[14] = (Entidade){ .posição = {  0.0f, 18.0f, 51.8f }, .tamanho = { 3.6f, 1.5f, 0.35f }, .cor = 0xFFD166FF, .tipo = PLATAFORMA_FECHADURA, .canal_fechadura = 1 };
+    def->plataformas[15] = (Entidade){ .posição = {  0.0f, 18.0f, 54.2f }, .tamanho = { 3.6f, 1.5f, 0.35f }, .cor = 0x00F5D4FF, .tipo = PLATAFORMA_FECHADURA, .canal_fechadura = 2 };
+}
+
+static void configurar_entidades_nível_1(DefiniçãoNível* def) {
+    def->total_chaves = 2;
+    def->chaves[0] = (Chave){ .posição_base = {   6.2f, 8.7f,  6.5f }, .canal_fechadura = 1, .cor = 0xFFD166FF };
+    def->chaves[1] = (Chave){ .posição_base = { -11.2f, 9.3f, 29.5f }, .canal_fechadura = 2, .cor = 0x00F5D4FF };
+
+    def->total_colecionáveis = 6;
+    def->colecionáveis[0] = (Colecionável){ .posição_base = {   0.0f,  5.5f,  6.5f }, .valor_pontos = 250, .fase_flutuação = 0.0f };
+    def->colecionáveis[1] = (Colecionável){ .posição_base = {   6.2f,  9.8f,  6.5f }, .valor_pontos = 350, .fase_flutuação = 1.0f };
+    def->colecionáveis[2] = (Colecionável){ .posição_base = {   0.0f,  7.2f, 22.5f }, .valor_pontos = 300, .fase_flutuação = 2.0f };
+    def->colecionáveis[3] = (Colecionável){ .posição_base = { -11.2f, 10.4f, 29.5f }, .valor_pontos = 400, .fase_flutuação = 3.0f };
+    def->colecionáveis[4] = (Colecionável){ .posição_base = {   0.0f, 13.8f, 47.0f }, .valor_pontos = 350, .fase_flutuação = 4.0f };
+    def->colecionáveis[5] = (Colecionável){ .posição_base = {   0.0f, 17.3f, 53.0f }, .valor_pontos = 600, .fase_flutuação = 5.0f };
+
+    def->total_inimigos = 3;
+    def->inimigos[0] = (Inimigo){
+        .tipo = INIMIGO_PERSEGUIDOR, .ponto_inicial = { 0.0f, 7.45f, 29.5f },
+        .tamanho = { 0.48f, 0.48f, 0.48f }, .velocidade = 3.2f, .raio_deteção = 6.0f
+    };
+    def->inimigos[1] = (Inimigo){
+        .tipo = INIMIGO_ESPINHOS, .ponto_inicial = { -3.5f, 7.45f, 32.2f }, .ponto_final = { 3.5f, 7.45f, 32.2f },
+        .tamanho = { 0.46f, 0.46f, 0.46f }, .velocidade = 1.3f, .direção = 1
+    };
+    def->inimigos[2] = (Inimigo){
+        .tipo = INIMIGO_SALTADOR, .ponto_inicial = { -2.8f, 16.95f, 56.2f }, .ponto_final = { 2.8f, 16.95f, 56.2f },
+        .tamanho = { 0.48f, 0.48f, 0.48f }, .velocidade = 1.2f, .altura_salto = 1.7f, .direção = -1
+    };
+
+    def->total_ventoinhas = 1;
+    def->ventoinhas[0] = (Ventoinha){
+        .posição = { 0.0f, 0.15f, 6.5f }, .tamanho_base = { 1.4f, 0.25f, 1.4f },
+        .altura_corrente = 6.5f, .força_ascendente = 46.0f
+    };
+
+    def->total_interruptores = 1;
+    def->interruptores[0] = (Interruptor){
+        .posição = { 3.2f, 7.15f, 31.8f }, .tamanho_base = { 0.85f, 0.15f, 0.85f },
+        .canal_alvo = 1, .duração_ativa = 6.0f
+    };
+
+    def->total_canhões = 2;
+    def->canhões[0] = (Canhão){
+        .posição = { 4.2f, 7.2f, 20.0f }, .direção_disparo = { -1.0f, 0.0f, 0.0f },
+        .intervalo_disparo = 2.0f, .velocidade_projétil = 7.8f, .duração_projétil = 1.5f
+    };
+    def->canhões[1] = (Canhão){
+        .posição = { -4.2f, 11.8f, 41.5f }, .direção_disparo = { 1.0f, 0.0f, 0.0f },
+        .intervalo_disparo = 2.2f, .desfasamento_inicial = 1.1f, .velocidade_projétil = 7.5f, .duração_projétil = 1.5f
+    };
+
+    def->total_pontos_controlo = 2;
+    def->pontos_controlo[0] = (PontoControlo){
+        .posição = { -2.0f, 6.12f, 12.0f }, .posição_renascimento = { -1.0f, 7.5f, 12.0f }
+    };
+    def->pontos_controlo[1] = (PontoControlo){
+        .posição = { 3.2f, 7.12f, 27.2f }, .posição_renascimento = { 2.0f, 8.5f, 28.0f }
+    };
+}
+
+static DefiniçãoNível obter_definição_nível_1(void) {
+    DefiniçãoNível def = {
+        .posição_inicial  = { 0.0f,  1.5f,  0.0f },
+        .posição_objetivo = { 0.0f, 17.5f, 57.6f },
+        .cor_céu          = 0x3D1E4DFF
+    };
+    configurar_plataformas_nível_1(&def);
+    configurar_entidades_nível_1(&def);
+    return def;
+}
+
+static void configurar_plataformas_nível_2(DefiniçãoNível* def) {
     def->total_plataformas = 14;
     def->plataformas[0]  = (Entidade){ .posição = {  0.0f, -0.5f,  0.0f }, .tamanho = { 3.5f, 0.5f, 3.5f }, .cor = 0x2B2D42FF, .tipo = PLATAFORMA_NORMAL };
     def->plataformas[1]  = (Entidade){ .posição = {  0.0f,  0.0f,  8.0f }, .posição_base = { 0.0f, 0.0f, 8.0f }, .amplitude = { 3.5f, 0.0f, 0.0f }, .frequência = 1.6f, .tamanho = { 2.2f, 0.4f, 2.2f }, .cor = 0x457B9DFF, .tipo = PLATAFORMA_NORMAL };
@@ -2428,7 +2608,7 @@ static void configurar_plataformas_nível_1(DefiniçãoNível* def) {
     def->plataformas[13] = (Entidade){ .posição = {  0.0f, 12.0f, 74.0f }, .tamanho = { 4.2f, 0.6f, 4.2f }, .cor = 0x1D3557FF, .tipo = PLATAFORMA_NORMAL };
 }
 
-static void configurar_entidades_nível_1(DefiniçãoNível* def) {
+static void configurar_entidades_nível_2(DefiniçãoNível* def) {
     def->total_colecionáveis = 6;
     def->colecionáveis[0] = (Colecionável){ .posição_base = {  0.0f,  1.2f,  8.0f }, .valor_pontos = 150, .fase_flutuação = 0.0f };
     def->colecionáveis[1] = (Colecionável){ .posição_base = {  0.0f,  1.7f, 15.0f }, .valor_pontos = 150, .fase_flutuação = 1.0f };
@@ -2470,18 +2650,18 @@ static void configurar_entidades_nível_1(DefiniçãoNível* def) {
     };
 }
 
-static DefiniçãoNível obter_definição_nível_1(void) {
+static DefiniçãoNível obter_definição_nível_2(void) {
     DefiniçãoNível def = {
         .posição_inicial  = { 0.0f,  2.0f,  0.0f },
         .posição_objetivo = { 0.0f, 13.5f, 74.0f },
         .cor_céu          = 0x2B2D42FF
     };
-    configurar_plataformas_nível_1(&def);
-    configurar_entidades_nível_1(&def);
+    configurar_plataformas_nível_2(&def);
+    configurar_entidades_nível_2(&def);
     return def;
 }
 
-static void configurar_plataformas_nível_2(DefiniçãoNível* def) {
+static void configurar_plataformas_nível_3(DefiniçãoNível* def) {
     def->total_plataformas = 15;
 
     def->plataformas[0]  = (Entidade){ .posição = {  0.0f,  0.0f,  0.0f }, .tamanho = { 3.2f, 0.5f, 3.2f }, .cor = 0x264653FF, .tipo = PLATAFORMA_NORMAL };
@@ -2505,7 +2685,7 @@ static void configurar_plataformas_nível_2(DefiniçãoNível* def) {
     def->plataformas[14] = (Entidade){ .posição = {  4.8f,  8.2f, 36.2f }, .tamanho = { 0.8f, 0.8f, 0.8f }, .cor = 0x2B2D42FF, .tipo = PLATAFORMA_NORMAL };
 }
 
-static void configurar_entidades_nível_2(DefiniçãoNível* def) {
+static void configurar_entidades_nível_3(DefiniçãoNível* def) {
     def->total_chaves = 2;
     def->chaves[0] = (Chave){ .posição_base = { -9.5f, 6.6f, 26.0f }, .canal_fechadura = 1, .cor = 0xFFD166FF };
     def->chaves[1] = (Chave){ .posição_base = {  9.5f, 7.0f, 26.0f }, .canal_fechadura = 2, .cor = 0x00F5D4FF };
@@ -2559,18 +2739,18 @@ static void configurar_entidades_nível_2(DefiniçãoNível* def) {
     };
 }
 
-static DefiniçãoNível obter_definição_nível_2(void) {
+static DefiniçãoNível obter_definição_nível_3(void) {
     DefiniçãoNível def = {
         .posição_inicial  = { 0.0f,  2.0f,  0.0f },
         .posição_objetivo = { 0.0f,  9.2f, 45.2f },
         .cor_céu          = 0x1B4332FF
     };
-    configurar_plataformas_nível_2(&def);
-    configurar_entidades_nível_2(&def);
+    configurar_plataformas_nível_3(&def);
+    configurar_entidades_nível_3(&def);
     return def;
 }
 
-static void configurar_plataformas_nível_3(DefiniçãoNível* def) {
+static void configurar_plataformas_nível_4(DefiniçãoNível* def) {
     def->total_plataformas = 16;
 
     def->plataformas[0]  = (Entidade){ .posição = {  0.0f,  0.0f,  0.0f }, .tamanho = { 3.5f, 0.5f, 3.5f }, .cor = 0x264653FF, .tipo = PLATAFORMA_NORMAL };
@@ -2595,7 +2775,7 @@ static void configurar_plataformas_nível_3(DefiniçãoNível* def) {
     def->plataformas[15] = (Entidade){ .posição = {  0.0f, 11.8f, 41.2f }, .tamanho = { 3.0f, 1.8f, 0.4f }, .cor = 0xFFD166FF, .tipo = PLATAFORMA_FECHADURA, .canal_fechadura = 1 };
 }
 
-static void configurar_entidades_nível_3(DefiniçãoNível* def) {
+static void configurar_entidades_nível_4(DefiniçãoNível* def) {
     def->total_colecionáveis = 5;
     def->colecionáveis[0] = (Colecionável){ .posição_base = {  0.0f,  1.2f,  6.5f }, .valor_pontos = 150, .fase_flutuação = 0.0f };
     def->colecionáveis[1] = (Colecionável){ .posição_base = {  6.5f,  5.2f, 18.0f }, .valor_pontos = 200, .fase_flutuação = 1.0f };
@@ -2662,18 +2842,18 @@ static void configurar_entidades_nível_3(DefiniçãoNível* def) {
     };
 }
 
-static DefiniçãoNível obter_definição_nível_3(void) {
+static DefiniçãoNível obter_definição_nível_4(void) {
     DefiniçãoNível def = {
         .posição_inicial  = { 0.0f,  2.0f,  0.0f },
         .posição_objetivo = { 0.0f, 11.2f, 42.8f },
         .cor_céu          = 0x1D3557FF
     };
-    configurar_plataformas_nível_3(&def);
-    configurar_entidades_nível_3(&def);
+    configurar_plataformas_nível_4(&def);
+    configurar_entidades_nível_4(&def);
     return def;
 }
 
-static DefiniçãoNível obter_definição_nível_4(void) {
+static DefiniçãoNível obter_definição_nível_5(void) {
     return (DefiniçãoNível){
         .posição_inicial  = { 0.0f, 1.5f, 0.0f },
         .posição_objetivo = { 0.0f, 19.2f, 43.5f },
@@ -2753,96 +2933,6 @@ static DefiniçãoNível obter_definição_nível_4(void) {
             }
         }
     };
-}
-
-static void configurar_inimigos_nível_5(DefiniçãoNível* def) {
-    def->total_inimigos = 3;
-    def->inimigos[0] = (Inimigo){
-        .tipo          = INIMIGO_SALTADOR,
-        .ponto_inicial = { -2.2f, 0.45f, 2.0f },
-        .ponto_final   = {  2.2f, 0.45f, 2.0f },
-        .tamanho       = { 0.45f, 0.45f, 0.45f },
-        .velocidade    = 0.9f,
-        .altura_salto  = 1.8f,
-        .direção       = 1
-    };
-    def->inimigos[1] = (Inimigo){
-        .tipo          = INIMIGO_PERSEGUIDOR,
-        .ponto_inicial = { 0.0f, 4.95f, 34.0f },
-        .tamanho       = { 0.48f, 0.48f, 0.48f },
-        .velocidade    = 3.4f,
-        .raio_deteção  = 6.5f
-    };
-    def->inimigos[2] = (Inimigo){
-        .tipo          = INIMIGO_ESPINHOS,
-        .ponto_inicial = { -2.2f, 10.95f, 37.0f },
-        .ponto_final   = {  2.2f, 10.95f, 37.0f },
-        .tamanho       = { 0.46f, 0.46f, 0.46f },
-        .velocidade    = 1.1f,
-        .direção       = -1
-    };
-}
-
-static DefiniçãoNível obter_definição_nível_5(void) {
-    DefiniçãoNível def = (DefiniçãoNível){
-        .posição_inicial  = { 0.0f, 2.0f, 0.0f },
-        .posição_objetivo = { 0.0f, 13.0f, 40.0f },
-        .cor_céu          = 0x8ECAE6FF,
-        .total_plataformas = 14,
-        .plataformas = {
-            { .posição = { 0.0f, -0.5f, 0.0f }, .tamanho = { 3.0f, 0.5f, 3.0f }, .cor = 0x457B9DFF },
-            { .posição = { 0.0f, 0.5f, 7.0f }, .posição_base = { 0.0f, 0.5f, 7.0f }, .amplitude = { 2.5f, 0.0f, 0.0f }, .frequência = 1.8f, .tamanho = { 2.0f, 0.5f, 2.0f }, .cor = 0x2A9D8FFF },
-            { .tipo = PLATAFORMA_ELÁSTICA, .posição = { 3.5f, 1.8f, 13.0f }, .posição_base = { 3.5f, 1.8f, 13.0f }, .tamanho = { 2.0f, 0.5f, 2.0f }, .cor = 0xF77F00FF },
-            { .posição = { -2.5f, 3.0f, 19.0f }, .posição_base = { -2.5f, 3.0f, 19.0f }, .amplitude = { 0.0f, 1.2f, 0.0f }, .frequência = 1.5f, .tamanho = { 2.0f, 0.5f, 2.0f }, .cor = 0x2A9D8FFF },
-            { .tipo = PLATAFORMA_FRÁGIL, .posição = { -1.0f, 4.0f, 23.5f }, .posição_base = { -1.0f, 4.0f, 23.5f }, .tamanho = { 1.8f, 0.4f, 1.8f }, .cor = 0xBC6C25FF },
-            { .tipo = PLATAFORMA_GELO, .posição = { 0.0f, 4.0f, 34.0f }, .posição_base = { 0.0f, 4.0f, 34.0f }, .tamanho = { 9.0f, 0.5f, 7.0f }, .cor = 0xA8DADCFF },
-            { .posição = { -4.0f, 7.25f, 33.0f }, .tamanho = { 2.0f, 2.75f, 2.5f }, .cor = 0x457B9DFF },
-            { .posição = {  4.0f, 7.25f, 33.0f }, .tamanho = { 2.0f, 2.75f, 2.5f }, .cor = 0x457B9DFF },
-            { .posição = { 0.0f, 10.0f, 39.0f }, .tamanho = { 3.0f, 0.5f, 3.0f }, .cor = 0x1D3557FF },
-            { .posição = { -6.5f, 0.8f, 3.0f }, .tamanho = { 2.0f, 0.4f, 4.0f }, .rotação = { -0.35f, 0.0f, 0.0f }, .cor = 0x457B9DFF },
-            { .posição = { -6.5f, 2.2f, 11.0f }, .tamanho = { 3.5f, 0.4f, 1.4f }, .velocidade_angular = { 0.0f, 1.2f, 0.0f }, .cor = 0xE76F51FF },
-            { .tipo = PLATAFORMA_CÍCLICA, .posição = { 6.5f, 0.0f, 3.0f }, .posição_base = { 6.5f, 0.0f, 3.0f }, .tamanho = { 1.6f, 0.4f, 1.6f }, .cor = 0x9B5DE5FF, .duração_visível = 2.6f, .duração_oculta = 2.0f, .desfasamento_ciclo = 0.0f },
-            { .tipo = PLATAFORMA_CÍCLICA, .posição = { 6.5f, 1.0f, 8.0f }, .posição_base = { 6.5f, 1.0f, 8.0f }, .tamanho = { 1.6f, 0.4f, 1.6f }, .cor = 0x9B5DE5FF, .duração_visível = 2.6f, .duração_oculta = 2.0f, .desfasamento_ciclo = 2.3f },
-            { .tipo = PLATAFORMA_INTERRUPTOR, .canal_interruptor = 1, .destruída = true, .posição = { -5.0f, 0.2f, -5.0f }, .posição_base = { -5.0f, 0.2f, -5.0f }, .tamanho = { 1.5f, 0.4f, 2.2f }, .cor = 0x00F5D4FF }
-        },
-        .total_colecionáveis = 8,
-        .colecionáveis = {
-            { .posição_base = {  0.0f, 1.3f,  2.2f }, .valor_pontos = 100, .fase_flutuação = 0.0f },
-            { .posição_base = {  3.5f, 3.2f, 13.0f }, .valor_pontos = 100, .fase_flutuação = 1.0f },
-            { .posição_base = { -1.0f, 5.2f, 23.5f }, .valor_pontos = 150, .fase_flutuação = 2.0f },
-            { .posição_base = {  0.0f, 6.8f, 30.0f }, .valor_pontos = 200, .fase_flutuação = 3.0f },
-            { .posição_base = { -6.5f, 1.5f,  1.2f }, .valor_pontos = 100, .fase_flutuação = 0.5f },
-            { .posição_base = { -6.5f, 2.3f,  3.5f }, .valor_pontos = 100, .fase_flutuação = 1.5f },
-            { .posição_base = { -6.5f, 3.1f,  5.8f }, .valor_pontos = 100, .fase_flutuação = 2.5f },
-            { .posição_base = { -6.5f, 3.6f, 10.5f }, .valor_pontos = 300, .fase_flutuação = 3.5f }
-        },
-        .total_ventoinhas = 2,
-        .ventoinhas = {
-            { .posição = { 11.0f, 1.5f, 6.0f }, .tamanho_base = { 1.4f, 0.25f, 1.4f }, .altura_corrente = 8.5f, .força_ascendente = 46.0f },
-            { .posição = { 6.0f, 4.25f, 44.0f }, .tamanho_base = { 1.6f, 0.25f, 1.6f }, .altura_corrente = 8.0f, .força_ascendente = 50.0f }
-        },
-        .total_interruptores = 1,
-        .interruptores = {
-            { .posição = { -2.2f, 0.15f, -1.0f }, .tamanho_base = { 0.85f, 0.15f, 0.85f }, .canal_alvo = 1, .duração_ativa = 6.5f }
-        },
-        .total_pontos_controlo = 1,
-        .pontos_controlo = {
-            { .posição = { -6.5f, 4.62f, 28.0f }, .posição_renascimento = { -5.0f, 6.0f, 28.0f } }
-        },
-        .total_canhões = 1,
-        .canhões = {
-            {
-                .posição = { 8.0f, 5.05f, 33.5f },
-                .direção_disparo = { 0.0f, 0.0f, -1.0f },
-                .intervalo_disparo = 2.4f,
-                .desfasamento_inicial = 1.0f,
-                .velocidade_projétil = 7.5f,
-                .duração_projétil = 2.4f
-            }
-        },
-    };
-    configurar_inimigos_nível_5(&def);
-    return def;
 }
 
 static void atualizar_colecionáveis(EstadoJogo* jogo, SistemaÁudio* áudio, float delta_tempo) {
