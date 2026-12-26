@@ -633,6 +633,21 @@ Vetor3 vetor3_normalizar(Vetor3 v) {
     return vetor3_escalar(v, inv_comp);
 }
 
+static Vetor3 rodar_vetor_y(Vetor3 v, float radianos) {
+    float s = matemática_seno(radianos);
+    float c = matemática_cosseno(radianos);
+    return (Vetor3){
+        v.x * c + v.z * s,
+        v.y,
+        -v.x * s + v.z * c
+    };
+}
+
+static Vetor3 projetar_no_plano(Vetor3 vetor, Vetor3 normal) {
+    float comp_normal = vetor3_produto_interno(vetor, normal);
+    return vetor3_subtrair(vetor, vetor3_escalar(normal, comp_normal));
+}
+
 // ============================================================================
 // 3. MATRIZES 4x4 (ROW-MAJOR: v' = v * M)
 // ============================================================================
@@ -1656,6 +1671,9 @@ static void atualizar_movimento_horizontal(
     bool há_comando = (avançar != 0.0f || lateral != 0.0f);
     if (há_comando) {
         direção = vetor3_normalizar(direção);
+        if (jogador->no_chão && jogador->normal_chão.y < 0.995f) {
+            direção = vetor3_normalizar(projetar_no_plano(direção, jogador->normal_chão));
+        }
     }
 
     float velocidade_alvo_x = direção.x * VELOCIDADE_MÁXIMA;
@@ -1664,20 +1682,22 @@ static void atualizar_movimento_horizontal(
     float taxa_variação = 0.0f;
     if (jogador->no_chão) {
         if (jogador->no_gelo) {
-            if (há_comando) taxa_variação = ACELERAÇÃO_GELO;
-            else            taxa_variação = ATRITO_GELO;
+            taxa_variação = há_comando ? ACELERAÇÃO_GELO : ATRITO_GELO;
         } else {
-            if (há_comando) taxa_variação = ACELERAÇÃO_CHÃO;
-            else            taxa_variação = ATRITO_CHÃO;
+            taxa_variação = há_comando ? ACELERAÇÃO_CHÃO : ATRITO_CHÃO;
         }
     } else {
-        if (há_comando) taxa_variação = ACELERAÇÃO_AR;
-        else            taxa_variação = ATRITO_AR;
+        taxa_variação = há_comando ? ACELERAÇÃO_AR : ATRITO_AR;
     }
 
     float passo = taxa_variação * delta_tempo;
     jogador->velocidade.x = aproximar_valor(jogador->velocidade.x, velocidade_alvo_x, passo);
     jogador->velocidade.z = aproximar_valor(jogador->velocidade.z, velocidade_alvo_z, passo);
+
+    if (jogador->no_chão && jogador->normal_chão.y < 0.995f && !jogador->a_saltar) {
+        float velocidade_alvo_y = direção.y * VELOCIDADE_MÁXIMA;
+        jogador->velocidade.y = aproximar_valor(jogador->velocidade.y, velocidade_alvo_y, passo);
+    }
 }
 
 static void atualizar_temporizadores_salto(
@@ -2336,6 +2356,52 @@ static bool tentar_escalar_aresta(
     return true;
 }
 
+static void aplicar_dinâmica_superfície(
+    Entidade* jogador,
+    const Entidade* plat,
+    Vetor3 normal_superfície,
+    float delta_tempo
+) {
+    constexpr float GRAVIDADE_RAMPA        = 28.0f;
+    constexpr float LIMIAR_INCLINAÇÃO      = 0.995f;
+    constexpr float ATRITO_ESTÁTICO_NORMAL = 6.5f;
+    constexpr float ATRITO_ESTÁTICO_GELO   = 1.2f;
+
+    // 1. Arrasto translacional e angular da plataforma
+    Vetor3 raio_contacto   = vetor3_subtrair(jogador->posição, plat->posição);
+    Vetor3 vel_tangencial  = vetor3_produto_externo(plat->velocidade_angular, raio_contacto);
+    Vetor3 arrasto_rotação = vetor3_escalar(vel_tangencial, delta_tempo);
+
+    jogador->posição = vetor3_somar(jogador->posição, plat->velocidade);
+    jogador->posição = vetor3_somar(jogador->posição, arrasto_rotação);
+
+    if (valor_absoluto(plat->velocidade_angular.y) > 1e-5f) {
+        float delta_guinada = plat->velocidade_angular.y * delta_tempo;
+        jogador->velocidade     = rodar_vetor_y(jogador->velocidade, delta_guinada);
+        jogador->guinada_visual = matemática_normalizar_ângulo(jogador->guinada_visual + delta_guinada);
+    }
+
+    // 2. Deslizamento gravitacional ao longo de rampas inclinadas
+    if (normal_superfície.y < LIMIAR_INCLINAÇÃO) {
+        Vetor3 gravidade_mundo = { 0.0f, -GRAVIDADE_RAMPA, 0.0f };
+        Vetor3 acel_rampa      = projetar_no_plano(gravidade_mundo, normal_superfície);
+        float mag_acel         = raiz_quadrada(vetor3_produto_interno(acel_rampa, acel_rampa));
+        float atrito_estático  = jogador->no_gelo ? ATRITO_ESTÁTICO_GELO : ATRITO_ESTÁTICO_NORMAL;
+
+        if (mag_acel > atrito_estático) {
+            float fator_efetivo = (mag_acel - atrito_estático) / mag_acel;
+            Vetor3 impulso = vetor3_escalar(acel_rampa, fator_efetivo * delta_tempo);
+            jogador->velocidade = vetor3_somar(jogador->velocidade, impulso);
+        }
+
+        // Mantém a velocidade aderente ao plano da rampa para evitar saltos indesejados na descida
+        if (jogador->velocidade.y <= 0.5f) {
+            jogador->velocidade = projetar_no_plano(jogador->velocidade, normal_superfície);
+            jogador->velocidade.y -= 1.2f;
+        }
+    }
+}
+
 static void aplicar_resposta_plataforma(
     Entidade* jogador,
     Entidade* plat,
@@ -2376,14 +2442,11 @@ static void aplicar_resposta_plataforma(
             if (!plat->pisada) tocar_som(áudio, SOM_PLATAFORMA_FRÁGIL);
             plat->pisada = true;
         }
-        if (plat->tipo == PLATAFORMA_GELO) jogador->no_gelo = true;
+        if (plat->tipo == PLATAFORMA_GELO) {
+            jogador->no_gelo = true;
+        }
 
-        Vetor3 raio_contacto   = vetor3_subtrair(jogador->posição, plat->posição);
-        Vetor3 vel_tangencial  = vetor3_produto_externo(plat->velocidade_angular, raio_contacto);
-        Vetor3 arrasto_rotação = vetor3_escalar(vel_tangencial, delta_tempo);
-
-        jogador->posição = vetor3_somar(jogador->posição, plat->velocidade);
-        jogador->posição = vetor3_somar(jogador->posição, arrasto_rotação);
+        aplicar_dinâmica_superfície(jogador, plat, res.normal_mundo, delta_tempo);
     } else if (!jogador->no_chão && valor_absoluto(res.normal_mundo.y) < 0.35f) {
         Vetor3 normal_horiz = vetor3_normalizar((Vetor3){ res.normal_mundo.x, 0.0f, res.normal_mundo.z });
         if (!tentar_escalar_aresta(jogador, plat, normal_horiz, áudio)) {
@@ -2401,10 +2464,9 @@ void resolver_colisões_jogador(
     SistemaÁudio* áudio,
     float delta_tempo
 ) {
-    jogador->no_chão     = false;
-    jogador->na_parede   = false;
-    jogador->no_gelo     = false;
-    jogador->normal_chão = (Vetor3){ 0.0f, 1.0f, 0.0f };
+    jogador->no_chão   = false;
+    jogador->na_parede = false;
+    jogador->no_gelo   = false;
 
     for (size_t i = 0; i < total_plataformas; i++) {
         if (plataformas[i].destruída) continue;
@@ -2413,6 +2475,10 @@ void resolver_colisões_jogador(
         if (res.colidiu) {
             aplicar_resposta_plataforma(jogador, &plataformas[i], res, áudio, delta_tempo);
         }
+    }
+
+    if (!jogador->no_chão) {
+        jogador->normal_chão = (Vetor3){ 0.0f, 1.0f, 0.0f };
     }
 }
 
