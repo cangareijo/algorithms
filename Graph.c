@@ -119,6 +119,21 @@ bool is_line_graph(const Graph *g);
 bool is_series_parallel(const Graph *g);
 bool is_triangle_free(const Graph *g);
 
+bool is_clique(const Graph *g, const bool *set);
+bool is_maximal_clique(const Graph *g, const bool *set);
+bool is_maximum_clique(const Graph *g, const bool *set);
+bool isIndependentSet(const Graph *g, const bool *set);
+bool isVertexCover(const Graph *g, const bool *set);
+bool is_dominating_set(const Graph *g, const bool *set);
+bool is_total_dominating_set(const Graph *g, const bool *set);
+bool is_connected_dominating_set(const Graph *g, const bool *set);
+bool is_feedback_vertex_set(const Graph *g, const bool *set);
+bool is_vertex_cut(const Graph *g, const bool *set);
+bool is_dominated_vertex(const Graph *g, const bool *set, unsigned v);
+bool is_totally_dominated_vertex(const Graph *g, const bool *set, unsigned v);
+bool is_clique_extension(const Graph *g, const bool *set, unsigned v);
+bool is_roman_dominating_set(const Graph *g, const char *set);
+bool is_roman_dominated_vertex(const Graph *g, const char *set, unsigned v);
 bool isKRegular(const Graph *g, unsigned k);
 bool is_k_connected(const Graph *g, unsigned k);
 bool is_isolated(const Graph *g, unsigned v);
@@ -152,21 +167,6 @@ bool hasConstantWeights(const Graph *g, double x);
 bool isDense(const Graph *g, double threshold);
 bool dijkstra_shortest_paths(const Graph *g, unsigned source, double dist[], unsigned prev[], unsigned count[]);
 bool floyd_warshall_with_paths(const Graph *g, unsigned n, double dist[n][n], unsigned next[n][n]);
-bool is_clique(const Graph *g, const bool *set);
-bool is_maximal_clique(const Graph *g, const bool *set);
-bool is_maximum_clique(const Graph *g, const bool *set);
-bool isIndependentSet(const Graph *g, const bool *set);
-bool isVertexCover(const Graph *g, const bool *set);
-bool is_dominating_set(const Graph *g, const bool *set);
-bool is_total_dominating_set(const Graph *g, const bool *set);
-bool is_connected_dominating_set(const Graph *g, const bool *set);
-bool is_feedback_vertex_set(const Graph *g, const bool *set);
-bool is_vertex_cut(const Graph *g, const bool *set);
-bool is_dominated_vertex(const Graph *g, const bool *set, unsigned v);
-bool is_totally_dominated_vertex(const Graph *g, const bool *set, unsigned v);
-bool is_clique_extension(const Graph *g, const bool *set, unsigned v);
-bool is_roman_dominating_set(const Graph *g, const char *set);
-bool is_roman_dominated_vertex(const Graph *g, const char *set, unsigned v);
 bool is_topological_sort(const Graph *g, const unsigned *ordering);
 bool is_valid_matching(const Graph *g, const unsigned *matching);
 bool is_maximal_matching(const Graph *g, const unsigned *matching);
@@ -2032,6 +2032,153 @@ bool is_triangle_free(const Graph *g) {
   return is_valid(g) && countTriangles(g) == 0;
 }
 
+
+
+bool is_clique(const Graph *g, const bool *set) {
+  if (!g) return false;
+  if (g->size == 0) return true;
+  if (!set) return false;
+  for (unsigned u = 0; u < g->size; u++)
+    if (set[u])
+      for (unsigned v = u + 1; v < g->size; v++)
+        if (set[v])
+          if (!has_directed_edge(g, u, v) || !has_directed_edge(g, v, u))
+            return false;
+  return true;
+}
+
+bool is_maximal_clique(const Graph *g, const bool *set) {
+  if (!g) return false;
+  if (g->size == 0) return true;
+  if (!is_clique(g, set)) return false;
+  for (unsigned v = 0; v < g->size; v++)
+    if (!set[v] && is_clique_extension(g, set, v))
+      return false;
+  return true;
+}
+
+bool is_maximum_clique(const Graph *g, const bool *set) {
+  return is_clique(g, set) && count_subset_elements(g->size, set) == calculate_clique_number(g);
+}
+
+bool isIndependentSet(const Graph *g, const bool *set) {
+  if (!g || !g->edges || !set) return true;
+  for (unsigned u = 0; u < g->size; u++)
+    if (set[u])
+      for (Edge *e = g->edges[u]; e; e = e->next)
+        if (e->destination < g->size && set[e->destination])
+          return false;
+  return true;
+}
+
+bool isVertexCover(const Graph *g, const bool *set) {
+  if (!g || !g->edges) return true;
+  for (unsigned u = 0; u < g->size; u++)
+    if (!set || !set[u])
+      for (Edge *e = g->edges[u]; e; e = e->next)
+        if (!set || e->destination >= g->size || !set[e->destination])
+          return false;
+  return true;
+}
+
+bool is_dominating_set(const Graph *g, const bool *set) {
+  if (!g || (g->size > 0 && (!g->edges || !set))) return false;
+  for (unsigned v = 0; v < g->size; v++)
+    if (!is_dominated_vertex(g, set, v))
+      return false;
+  return true;
+}
+
+bool is_total_dominating_set(const Graph *g, const bool *set) {
+  if (!g || (g->size > 0 && (!g->edges || !set))) return false;
+  for (unsigned v = 0; v < g->size; v++)
+    if (!is_totally_dominated_vertex(g, set, v))
+      return false;
+  return true;
+}
+
+bool is_dominated_vertex(const Graph *g, const bool *set, unsigned v) {
+  if (!g || !g->edges || !set || v >= g->size) return false;
+  if (set[v]) return true;
+  for (Edge *e = g->edges[v]; e; e = e->next)
+    if (set[e->destination])
+      return true;
+  return false;
+}
+
+bool is_totally_dominated_vertex(const Graph *g, const bool *set, unsigned v) {
+  if (!g || !g->edges || !set || v >= g->size) return false;
+  for (Edge *e = g->edges[v]; e; e = e->next)
+    if (e->destination < g->size && set[e->destination])
+      return true;
+  return false;
+}
+
+bool is_connected_dominating_set(const Graph *g, const bool *set) {
+  if (!is_valid(g) || g->size == 0 || !set) return false;
+  if (count_subset_elements(g->size, set) == 0 || !is_dominating_set(g, set)) return false;
+
+  Graph *sub = create_induced_subgraph(g, set);
+  if (!sub) return false;
+
+  bool connected = is_weakly_connected(sub);
+  delete_graph(sub);
+  return connected;
+}
+
+bool is_feedback_vertex_set(const Graph *g, const bool *set) {
+  if (!is_valid(g) || (g->size > 0 && !set)) return false;
+
+  bool kept[g->size];
+  for (unsigned v = 0; v < g->size; v++) kept[v] = !set[v];
+
+  Graph *subgraph = create_induced_subgraph(g, kept);
+  if (!subgraph) return false;
+
+  bool acyclic = !has_directed_cycle(subgraph);
+  delete_graph(subgraph);
+  return acyclic;
+}
+
+bool is_vertex_cut(const Graph *g, const bool *set) {
+  if (!is_valid(g) || (g->size > 0 && !set)) return false;
+
+  bool kept[g->size];
+  for (unsigned v = 0; v < g->size; v++) kept[v] = !set[v];
+
+  Graph *sub = create_induced_subgraph(g, kept);
+  if (!sub) return false;
+
+  bool cut = sub->size > 1 && !is_weakly_connected(sub);
+  delete_graph(sub);
+  return cut;
+}
+
+bool is_clique_extension(const Graph *g, const bool *set, unsigned v) {
+  if (!g || !g->edges || !set || v >= g->size) return false;
+  for (unsigned u = 0; u < g->size; u++)
+    if (set[u] && !has_undirected_edge(g, u, v))
+      return false;
+  return true;
+}
+
+bool is_roman_dominating_set(const Graph *g, const char *set) {
+  if (!g || (g->size > 0 && !set)) return false;
+  for (unsigned v = 0; v < g->size; v++)
+    if (set[v] < 0 || set[v] > 2 || !is_roman_dominated_vertex(g, set, v))
+      return false;
+  return true;
+}
+
+bool is_roman_dominated_vertex(const Graph *g, const char *set, unsigned v) {
+  if (!g || !g->edges || !set || v >= g->size) return false;
+  if (set[v] == 1 || set[v] == 2) return true;
+  for (Edge *e = g->edges[v]; e; e = e->next)
+    if (e->destination < g->size && set[e->destination] == 2)
+      return true;
+  return false;
+}
+
 bool isKRegular(const Graph *g, unsigned k) {
   if (!g) return true;
   for (unsigned v = 0; v < g->size; v++)
@@ -2378,151 +2525,6 @@ bool floyd_warshall_with_paths(const Graph *g, unsigned n, double dist[n][n], un
       return false;
 
   return true;
-}
-
-bool is_clique(const Graph *g, const bool *set) {
-  if (!g) return false;
-  if (g->size == 0) return true;
-  if (!set) return false;
-  for (unsigned u = 0; u < g->size; u++)
-    if (set[u])
-      for (unsigned v = u + 1; v < g->size; v++)
-        if (set[v])
-          if (!has_directed_edge(g, u, v) || !has_directed_edge(g, v, u))
-            return false;
-  return true;
-}
-
-bool is_maximal_clique(const Graph *g, const bool *set) {
-  if (!g) return false;
-  if (g->size == 0) return true;
-  if (!is_clique(g, set)) return false;
-  for (unsigned v = 0; v < g->size; v++)
-    if (!set[v] && is_clique_extension(g, set, v))
-      return false;
-  return true;
-}
-
-bool is_maximum_clique(const Graph *g, const bool *set) {
-  return is_clique(g, set) && count_subset_elements(g->size, set) == calculate_clique_number(g);
-}
-
-bool isIndependentSet(const Graph *g, const bool *set) {
-  if (!g || !g->edges || !set) return true;
-  for (unsigned u = 0; u < g->size; u++)
-    if (set[u])
-      for (Edge *e = g->edges[u]; e; e = e->next)
-        if (e->destination < g->size && set[e->destination])
-          return false;
-  return true;
-}
-
-bool isVertexCover(const Graph *g, const bool *set) {
-  if (!g || !g->edges) return true;
-  for (unsigned u = 0; u < g->size; u++)
-    if (!set || !set[u])
-      for (Edge *e = g->edges[u]; e; e = e->next)
-        if (!set || e->destination >= g->size || !set[e->destination])
-          return false;
-  return true;
-}
-
-bool is_dominating_set(const Graph *g, const bool *set) {
-  if (!g || (g->size > 0 && (!g->edges || !set))) return false;
-  for (unsigned v = 0; v < g->size; v++)
-    if (!is_dominated_vertex(g, set, v))
-      return false;
-  return true;
-}
-
-bool is_total_dominating_set(const Graph *g, const bool *set) {
-  if (!g || (g->size > 0 && (!g->edges || !set))) return false;
-  for (unsigned v = 0; v < g->size; v++)
-    if (!is_totally_dominated_vertex(g, set, v))
-      return false;
-  return true;
-}
-
-bool is_dominated_vertex(const Graph *g, const bool *set, unsigned v) {
-  if (!g || !g->edges || !set || v >= g->size) return false;
-  if (set[v]) return true;
-  for (Edge *e = g->edges[v]; e; e = e->next)
-    if (set[e->destination])
-      return true;
-  return false;
-}
-
-bool is_totally_dominated_vertex(const Graph *g, const bool *set, unsigned v) {
-  if (!g || !g->edges || !set || v >= g->size) return false;
-  for (Edge *e = g->edges[v]; e; e = e->next)
-    if (e->destination < g->size && set[e->destination])
-      return true;
-  return false;
-}
-
-bool is_connected_dominating_set(const Graph *g, const bool *set) {
-  if (!is_valid(g) || g->size == 0 || !set) return false;
-  if (count_subset_elements(g->size, set) == 0 || !is_dominating_set(g, set)) return false;
-
-  Graph *sub = create_induced_subgraph(g, set);
-  if (!sub) return false;
-
-  bool connected = is_weakly_connected(sub);
-  delete_graph(sub);
-  return connected;
-}
-
-bool is_feedback_vertex_set(const Graph *g, const bool *set) {
-  if (!is_valid(g) || (g->size > 0 && !set)) return false;
-
-  bool kept[g->size];
-  for (unsigned v = 0; v < g->size; v++) kept[v] = !set[v];
-
-  Graph *subgraph = create_induced_subgraph(g, kept);
-  if (!subgraph) return false;
-
-  bool acyclic = !has_directed_cycle(subgraph);
-  delete_graph(subgraph);
-  return acyclic;
-}
-
-bool is_vertex_cut(const Graph *g, const bool *set) {
-  if (!is_valid(g) || (g->size > 0 && !set)) return false;
-
-  bool kept[g->size];
-  for (unsigned v = 0; v < g->size; v++) kept[v] = !set[v];
-
-  Graph *sub = create_induced_subgraph(g, kept);
-  if (!sub) return false;
-
-  bool cut = sub->size > 1 && !is_weakly_connected(sub);
-  delete_graph(sub);
-  return cut;
-}
-
-bool is_clique_extension(const Graph *g, const bool *set, unsigned v) {
-  if (!g || !g->edges || !set || v >= g->size) return false;
-  for (unsigned u = 0; u < g->size; u++)
-    if (set[u] && !has_undirected_edge(g, u, v))
-      return false;
-  return true;
-}
-
-bool is_roman_dominating_set(const Graph *g, const char *set) {
-  if (!g || (g->size > 0 && !set)) return false;
-  for (unsigned v = 0; v < g->size; v++)
-    if (set[v] < 0 || set[v] > 2 || !is_roman_dominated_vertex(g, set, v))
-      return false;
-  return true;
-}
-
-bool is_roman_dominated_vertex(const Graph *g, const char *set, unsigned v) {
-  if (!g || !g->edges || !set || v >= g->size) return false;
-  if (set[v] == 1 || set[v] == 2) return true;
-  for (Edge *e = g->edges[v]; e; e = e->next)
-    if (e->destination < g->size && set[e->destination] == 2)
-      return true;
-  return false;
 }
 
 bool is_topological_sort(const Graph *g, const unsigned *sequence) {
