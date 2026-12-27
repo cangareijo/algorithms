@@ -108,7 +108,9 @@ typedef enum {
     INIMIGO_PATRULHA = 0,
     INIMIGO_SALTADOR,
     INIMIGO_PERSEGUIDOR,
-    INIMIGO_ESPINHOS
+    INIMIGO_ESPINHOS,
+    INIMIGO_BLINDADO,
+    INIMIGO_ESCUDO,
 } TipoInimigo;
 
 typedef struct {
@@ -124,6 +126,8 @@ typedef struct {
     float fase_salto;
     float altura_salto;
     float raio_deteção;
+    bool blindagem_ativa;
+    float temporizador_atordoamento;
     bool derrotado;
 } Inimigo;
 
@@ -235,6 +239,7 @@ typedef enum {
     SOM_CHAVE,
     SOM_FECHADURA,
     SOM_DANO,
+    SOM_ESCUDO_RICOCHETE,
 } TipoSom;
 
 typedef enum {
@@ -2282,6 +2287,11 @@ void tocar_som(SistemaÁudio* áudio, TipoSom tipo) {
             novo.freq_inicial = 210.0f; novo.freq_final = 85.0f;
             novo.volume = 0.26f; novo.duração = 0.24f;
             break;
+        case SOM_ESCUDO_RICOCHETE:
+            novo.onda = ONDA_TRIANGULAR;
+            novo.freq_inicial = 920.0f; novo.freq_final = 310.0f;
+            novo.volume = 0.36f; novo.duração = 0.16f;
+            break;
     }
 
     for (size_t i = 0; i < MÁX_CANAIS_ÁUDIO; i++) {
@@ -2872,9 +2882,9 @@ static constexpr DefiniçãoNível NÍVEL_2 = {
     },
     .total_inimigos = 3,
     .inimigos = {
-        { .ponto_inicial = { -2.8f,  1.95f, 23.0f }, .ponto_final = { 2.8f,  1.95f, 23.0f }, .tamanho = { 0.46f, 0.46f, 0.46f }, .velocidade = 1.5f, .direção = 1 },
-        { .ponto_inicial = { -2.2f, 10.45f, 35.0f }, .ponto_final = { 2.2f, 10.45f, 35.0f }, .tamanho = { 0.46f, 0.46f, 0.46f }, .velocidade = 1.3f, .direção = -1 },
-        { .ponto_inicial = { -3.2f,  2.95f, 44.0f }, .ponto_final = { 3.2f,  2.95f, 44.0f }, .tamanho = { 0.48f, 0.48f, 0.48f }, .velocidade = 1.7f, .direção = 1 }
+        { .tipo = INIMIGO_BLINDADO, .ponto_inicial = { -2.8f,  1.95f, 23.0f }, .ponto_final = { 2.8f,  1.95f, 23.0f }, .tamanho = { 0.48f, 0.48f, 0.48f }, .velocidade = 1.3f, .direção = 1 },
+        { .tipo = INIMIGO_PATRULHA, .ponto_inicial = { -2.2f, 10.45f, 35.0f }, .ponto_final = { 2.2f, 10.45f, 35.0f }, .tamanho = { 0.46f, 0.46f, 0.46f }, .velocidade = 1.3f, .direção = -1 },
+        { .tipo = INIMIGO_ESCUDO,   .ponto_inicial = { -3.2f,  2.95f, 44.0f }, .ponto_final = { 3.2f,  2.95f, 44.0f }, .tamanho = { 0.50f, 0.50f, 0.50f }, .velocidade = 1.4f, .direção = 1 }
     },
     .total_canhões = 2,
     .canhões = {
@@ -2925,8 +2935,8 @@ static constexpr DefiniçãoNível NÍVEL_3 = {
     },
     .total_inimigos = 2,
     .inimigos = {
-        { .ponto_inicial = { -2.4f, 4.75f, 25.0f }, .ponto_final = { 2.4f, 4.75f, 25.0f }, .tamanho = { 0.45f, 0.45f, 0.45f }, .velocidade = 1.7f, .direção = 1 },
-        { .ponto_inicial = { -2.6f, 8.55f, 44.0f }, .ponto_final = { 2.6f, 8.55f, 44.0f }, .tamanho = { 0.48f, 0.48f, 0.48f }, .velocidade = 1.9f, .direção = -1 }
+        { .tipo = INIMIGO_ESCUDO,   .ponto_inicial = { -2.4f, 4.75f, 25.0f }, .ponto_final = { 2.4f, 4.75f, 25.0f }, .tamanho = { 0.48f, 0.48f, 0.48f }, .velocidade = 1.5f, .direção = 1 },
+        { .tipo = INIMIGO_BLINDADO, .ponto_inicial = { -2.6f, 8.55f, 44.0f }, .ponto_final = { 2.6f, 8.55f, 44.0f }, .tamanho = { 0.50f, 0.50f, 0.50f }, .velocidade = 1.6f, .direção = -1 }
     },
     .total_interruptores = 1,
     .interruptores = {
@@ -2973,8 +2983,8 @@ static constexpr DefiniçãoNível NÍVEL_4 = {
     },
     .total_inimigos = 2,
     .inimigos = {
-        { .ponto_inicial = { -2.2f, 4.95f, 18.0f }, .ponto_final = { 2.2f, 4.95f, 18.0f }, .tamanho = { 0.45f, 0.45f, 0.45f }, .velocidade = 1.6f, .direção = 1 },
-        { .ponto_inicial = { -2.2f, 4.95f, 32.0f }, .ponto_final = { 2.2f, 4.95f, 32.0f }, .tamanho = { 0.45f, 0.45f, 0.45f }, .velocidade = 1.8f, .direção = -1 }
+        { .tipo = INIMIGO_BLINDADO, .ponto_inicial = { -2.2f, 4.95f, 18.0f }, .ponto_final = { 2.2f, 4.95f, 18.0f }, .tamanho = { 0.48f, 0.48f, 0.48f }, .velocidade = 1.4f, .direção = 1 },
+        { .tipo = INIMIGO_ESCUDO,   .ponto_inicial = { -2.2f, 4.95f, 32.0f }, .ponto_final = { 2.2f, 4.95f, 32.0f }, .tamanho = { 0.48f, 0.48f, 0.48f }, .velocidade = 1.5f, .direção = -1 }
     },
     .total_ventoinhas = 1,
     .ventoinhas = {
@@ -3038,8 +3048,8 @@ static constexpr DefiniçãoNível NÍVEL_5 = {
     },
     .total_inimigos = 2,
     .inimigos = {
-        { .ponto_inicial = { -2.4f, 14.55f, 31.2f }, .ponto_final = { 2.4f, 14.55f, 31.2f }, .tamanho = { 0.45f, 0.45f, 0.45f }, .velocidade = 1.6f, .direção = 1 },
-        { .ponto_inicial = { -2.5f, 16.75f, 42.8f }, .ponto_final = { 2.5f, 16.75f, 42.8f }, .tamanho = { 0.48f, 0.48f, 0.48f }, .velocidade = 1.8f, .direção = -1 }
+        { .tipo = INIMIGO_ESCUDO,   .ponto_inicial = { -2.4f, 14.55f, 31.2f }, .ponto_final = { 2.4f, 14.55f, 31.2f }, .tamanho = { 0.48f, 0.48f, 0.48f }, .velocidade = 1.6f, .direção = 1 },
+        { .tipo = INIMIGO_BLINDADO, .ponto_inicial = { -2.5f, 16.75f, 42.8f }, .ponto_final = { 2.5f, 16.75f, 42.8f }, .tamanho = { 0.50f, 0.50f, 0.50f }, .velocidade = 1.6f, .direção = -1 }
     },
     .total_ventoinhas = 1,
     .ventoinhas = {
@@ -3109,6 +3119,8 @@ static void reiniciar_entidades_nível(EstadoJogo* jogo, bool restaurar_colecion
     for (size_t i = 0; i < def->total_inimigos; i++) {
         jogo->inimigos[i] = def->inimigos[i];
         jogo->inimigos[i].posição = def->inimigos[i].ponto_inicial;
+        jogo->inimigos[i].blindagem_ativa = (def->inimigos[i].tipo == INIMIGO_BLINDADO);
+        jogo->inimigos[i].temporizador_atordoamento = 0.0f;
         jogo->inimigos[i].derrotado = false;
     }
 
@@ -3172,6 +3184,11 @@ static void aplicar_dano_jogador(
 }
 
 static void atualizar_movimento_inimigo(Inimigo* inimigo, Vetor3 posição_jogador, float delta_tempo) {
+    if (inimigo->temporizador_atordoamento > 0.0f) {
+        inimigo->temporizador_atordoamento = máximo(0.0f, inimigo->temporizador_atordoamento - delta_tempo);
+        return;
+    }
+
     if (inimigo->tipo == INIMIGO_PERSEGUIDOR) {
         float raio = (inimigo->raio_deteção > 0.1f) ? inimigo->raio_deteção : 5.5f;
         Vetor3 para_jogador = {
@@ -3199,7 +3216,8 @@ static void atualizar_movimento_inimigo(Inimigo* inimigo, Vetor3 posição_jogad
         return;
     }
 
-    inimigo->progresso += (float)inimigo->direção * inimigo->velocidade * delta_tempo;
+    float mult_velocidade = (inimigo->tipo == INIMIGO_BLINDADO && !inimigo->blindagem_ativa) ? 1.45f : 1.0f;
+    inimigo->progresso += (float)inimigo->direção * inimigo->velocidade * mult_velocidade * delta_tempo;
     if (inimigo->progresso >= 1.0f) {
         inimigo->progresso = 1.0f;
         inimigo->direção = -1;
@@ -3210,13 +3228,50 @@ static void atualizar_movimento_inimigo(Inimigo* inimigo, Vetor3 posição_jogad
 
     Vetor3 deslocamento = vetor3_subtrair(inimigo->ponto_final, inimigo->ponto_inicial);
     inimigo->posição = vetor3_somar(inimigo->ponto_inicial, vetor3_escalar(deslocamento, inimigo->progresso));
-    inimigo->rotação.y = matemática_normalizar_ângulo(inimigo->rotação.y + 3.2f * (float)inimigo->direção * delta_tempo);
+
+    if (inimigo->tipo == INIMIGO_ESCUDO) {
+        Vetor3 sentido = vetor3_escalar(deslocamento, (float)inimigo->direção);
+        inimigo->rotação.y = matemática_arco_tangente2(sentido.x, sentido.z);
+    } else {
+        inimigo->rotação.y = matemática_normalizar_ângulo(inimigo->rotação.y + 3.2f * (float)inimigo->direção * delta_tempo);
+    }
 
     if (inimigo->tipo == INIMIGO_SALTADOR) {
         float alt = (inimigo->altura_salto > 0.1f) ? inimigo->altura_salto : 1.6f;
         inimigo->fase_salto = matemática_normalizar_ângulo(inimigo->fase_salto + 3.4f * delta_tempo);
         inimigo->posição.y = inimigo->ponto_inicial.y + valor_absoluto(matemática_seno(inimigo->fase_salto)) * alt;
     }
+}
+
+static bool tratar_contacto_escudo(EstadoJogo* jogo, const Inimigo* inimigo, SistemaÁudio* áudio) {
+    if (inimigo->tipo != INIMIGO_ESCUDO) return false;
+
+    Vetor3 frente_escudo = {
+        matemática_seno(inimigo->rotação.y),
+        0.0f,
+        matemática_cosseno(inimigo->rotação.y)
+    };
+    Vetor3 para_jogador = {
+        jogo->jogador.posição.x - inimigo->posição.x,
+        0.0f,
+        jogo->jogador.posição.z - inimigo->posição.z
+    };
+    para_jogador = vetor3_normalizar(para_jogador);
+
+    if (vetor3_produto_interno(frente_escudo, para_jogador) <= 0.35f) {
+        return false;
+    }
+
+    jogo->jogador.velocidade.x = frente_escudo.x * 9.5f;
+    jogo->jogador.velocidade.y = 5.2f;
+    jogo->jogador.velocidade.z = frente_escudo.z * 9.5f;
+    jogo->jogador.no_chão      = false;
+    jogo->jogador.a_planar     = false;
+
+    Vetor3 ponto_impacto = vetor3_somar(inimigo->posição, vetor3_escalar(frente_escudo, inimigo->tamanho.z));
+    emitir_partículas(jogo, ponto_impacto, vetor3_escalar(frente_escudo, 3.0f), 10, 0x4CC9F0FF);
+    tocar_som(áudio, SOM_ESCUDO_RICOCHETE);
+    return true;
 }
 
 static void atualizar_inimigos(EstadoJogo* jogo, SistemaÁudio* áudio, float delta_tempo) {
@@ -3242,15 +3297,24 @@ static void atualizar_inimigos(EstadoJogo* jogo, SistemaÁudio* áudio, float de
                               (inimigo->tipo != INIMIGO_ESPINHOS);
 
         if (pisou_por_cima) {
-            inimigo->derrotado = true;
-            jogo->jogador.velocidade.y = IMPULSO_PISAR;
-            jogo->jogador.a_saltar = true;
-            jogo->jogador.a_planar = false;
+            jogo->jogador.velocidade.y     = IMPULSO_PISAR;
+            jogo->jogador.a_saltar         = true;
+            jogo->jogador.a_planar         = false;
             jogo->jogador.saltos_restantes = 1;
-            jogo->pontuação += PONTOS_INIMIGO;
-            emitir_partículas(jogo, inimigo->posição, (Vetor3){ 0.0f, 2.5f, 0.0f }, 14, 0xD90429FF);
-            tocar_som(áudio, SOM_DERROTAR_INIMIGO);
-        } else {
+
+            if (inimigo->tipo == INIMIGO_BLINDADO && inimigo->blindagem_ativa) {
+                inimigo->blindagem_ativa           = false;
+                inimigo->temporizador_atordoamento = 0.55f;
+                jogo->pontuação += 100;
+                emitir_partículas(jogo, inimigo->posição, (Vetor3){ 0.0f, 3.5f, 0.0f }, 14, 0xADB5BDFF);
+                tocar_som(áudio, SOM_ESCUDO_RICOCHETE);
+            } else {
+                inimigo->derrotado = true;
+                jogo->pontuação += PONTOS_INIMIGO;
+                emitir_partículas(jogo, inimigo->posição, (Vetor3){ 0.0f, 2.5f, 0.0f }, 14, 0xD90429FF);
+                tocar_som(áudio, SOM_DERROTAR_INIMIGO);
+            }
+        } else if (!tratar_contacto_escudo(jogo, inimigo, áudio)) {
             aplicar_dano_jogador(jogo, áudio, inimigo->posição, false);
             return;
         }
@@ -3271,6 +3335,8 @@ static void renderizar_inimigos(
         if (inimigo->tipo == INIMIGO_SALTADOR)    cor_corpo = 0xF77F00FF;
         if (inimigo->tipo == INIMIGO_PERSEGUIDOR) cor_corpo = 0x7209B7FF;
         if (inimigo->tipo == INIMIGO_ESPINHOS)    cor_corpo = 0x3D405BFF;
+        if (inimigo->tipo == INIMIGO_BLINDADO)    cor_corpo = inimigo->blindagem_ativa ? 0x4A5759FF : 0xD62828FF;
+        if (inimigo->tipo == INIMIGO_ESCUDO)      cor_corpo = 0x1D3557FF;
 
         Entidade cubo = {
             .posição = inimigo->posição,
@@ -3290,6 +3356,24 @@ static void renderizar_inimigos(
                 .cor     = 0xE0E1DDFF
             };
             desenhar_caixa(tela, espinho, vista_projeção, jogo->câmara.posição, direção_luz, TEXTURA_NENHUMA, 0.0f);
+        } else if (inimigo->tipo == INIMIGO_BLINDADO && inimigo->blindagem_ativa) {
+            Entidade capacete = {
+                .posição = { inimigo->posição.x, inimigo->posição.y + inimigo->tamanho.y + 0.08f, inimigo->posição.z },
+                .tamanho = { inimigo->tamanho.x * 1.12f, 0.11f, inimigo->tamanho.z * 1.12f },
+                .rotação = inimigo->rotação,
+                .cor     = 0xCED4DAFF
+            };
+            desenhar_caixa(tela, capacete, vista_projeção, jogo->câmara.posição, direção_luz, TEXTURA_NENHUMA, 0.0f);
+        } else if (inimigo->tipo == INIMIGO_ESCUDO) {
+            Matriz4 rot = obter_matriz_rotação(inimigo->rotação);
+            Vetor3 deslocamento_escudo = { 0.0f, 0.02f, inimigo->tamanho.z + 0.10f };
+            Entidade escudo = {
+                .posição = vetor3_somar(inimigo->posição, rodar_local_para_mundo(deslocamento_escudo, rot)),
+                .tamanho = { inimigo->tamanho.x * 1.05f, inimigo->tamanho.y * 0.92f, 0.08f },
+                .rotação = inimigo->rotação,
+                .cor     = 0x4CC9F0FF
+            };
+            desenhar_caixa(tela, escudo, vista_projeção, jogo->câmara.posição, direção_luz, TEXTURA_NENHUMA, 0.0f);
         }
     }
 }
