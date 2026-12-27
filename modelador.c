@@ -181,6 +181,7 @@ typedef struct Câmara {
     float distância_órbita;
     float guinada_rad;
     float arfagem_rad;
+    bool ortográfica;
 } Câmara;
 
 typedef struct Tela {
@@ -316,12 +317,22 @@ typedef enum Ação_Barra : uint8_t {
     AÇÃO_FERRAMENTA_RODAR,
     AÇÃO_FERRAMENTA_ESCALAR,
     AÇÃO_ALTERNAR_VISTA,
+    AÇÃO_ALTERNAR_PROJEÇÃO,
     AÇÃO_ALTERNAR_ESPELHO,
     AÇÃO_ADICIONAR_CUBO,
     AÇÃO_ADICIONAR_PLANO,
     AÇÃO_ADICIONAR_CILINDRO,
     AÇÃO_ADICIONAR_ESFERA,
 } Ação_Barra;
+
+typedef enum Vista_Rápida : uint8_t {
+    VISTA_RÁPIDA_FRENTE = 0,
+    VISTA_RÁPIDA_TRÁS,
+    VISTA_RÁPIDA_DIREITA,
+    VISTA_RÁPIDA_ESQUERDA,
+    VISTA_RÁPIDA_TOPO,
+    VISTA_RÁPIDA_BASE,
+} Vista_Rápida;
 
 typedef struct {
     int32_t x, y, largura, altura;
@@ -393,10 +404,6 @@ float  vetor3_produto_escalar(Vetor3 a, Vetor3 b);
 Vetor3 vetor3_produto_vetorial(Vetor3 a, Vetor3 b);
 float  vetor3_comprimento(Vetor3 v);
 Vetor3 vetor3_normalizar(Vetor3 v);
-static inline Vetor3 vetor3_espelhar(Vetor3 v, Eixo_Gizmo eixo);
-static inline float vetor3_obter_eixo(Vetor3 v, Eixo_Gizmo eixo);
-static inline Vetor3 vetor3_definir_eixo(Vetor3 v, Eixo_Gizmo eixo, float valor);
-static inline Vetor3 aplicar_recorte_espelho(Vetor3 original, Vetor3 novo, Configuração_Espelho espelho);
 
 Vetor4 vetor4_interpolar(Vetor4 a, Vetor4 b, float t);
 
@@ -410,9 +417,7 @@ Matriz4 matriz4_rotação_y(float ângulo_rad);
 Matriz4 matriz4_rotação_z(float ângulo_rad);
 Matriz4 matriz4_olhar_para(Vetor3 posição, Vetor3 alvo, Vetor3 cima);
 Matriz4 matriz4_perspetiva(float fov_rad, float aspeto, float próximo, float distante);
-static bool ponto_3d_para_ecrã(Matriz4 vp, Vetor3 ponto, uint32_t largura, uint32_t altura, int32_t *x_saída, int32_t *y_saída);
-
-Raio câmara_gerar_raio(const Câmara *câmara, float rato_x, float rato_y, uint32_t largura, uint32_t altura);
+Matriz4 matriz4_ortográfica(float meia_largura, float meia_altura, float próximo, float distante);
 
 bool raio_interseta_segmento(Raio raio, Vetor3 p0, Vetor3 p1, float raio_tolerância, float *distância_saída);
 bool raio_interseta_triângulo(Raio raio, Vetor3 v0, Vetor3 v1, Vetor3 v2, float *distância_saída);
@@ -464,8 +469,10 @@ void tela_desenhar_triângulo_transparente(Tela *tela, Vetor4 v0, Vetor4 v1, Vet
 
 void câmara_atualizar_órbita(Câmara *câmara, Estado_Rato rato);
 void câmara_inicializar(Câmara *câmara, Vetor3 alvo, float distância_órbita);
+Raio câmara_gerar_raio(const Câmara *câmara, float rato_x, float rato_y, uint32_t largura, uint32_t altura);
+Matriz4 câmara_matriz_projeção(const Câmara *câmara, float aspeto);
+void câmara_definir_vista_rápida(Câmara *câmara, Vista_Rápida vista);
 
-static void renderizar_cena_objetos(Tela *tela, const Modelador *modelador, Matriz4 vp);
 void modelador_renderizar_cena(Modelador *modelador);
 void modelador_aplicar_seleção_caixa(Modelador *modelador);
 void modelador_processar_interação(Modelador *modelador);
@@ -826,6 +833,16 @@ Matriz4 matriz4_perspetiva(float fov_rad, float aspeto, float próximo, float di
     }};
 }
 
+Matriz4 matriz4_ortográfica(float meia_largura, float meia_altura, float próximo, float distante) {
+    float alcance = próximo - distante;
+    return (Matriz4){ .m = {
+        { 1.0f / meia_largura, 0.0f,                0.0f,              0.0f },
+        { 0.0f,                1.0f / meia_altura,  0.0f,              0.0f },
+        { 0.0f,                0.0f,                1.0f / alcance,    0.0f },
+        { 0.0f,                0.0f,                próximo / alcance, 1.0f }
+    }};
+}
+
 /* Projeta um ponto 3D do mundo para coordenadas de píxel no ecrã */
 static bool ponto_3d_para_ecrã(Matriz4 vp, Vetor3 ponto, uint32_t largura, uint32_t altura, int32_t *x_saída, int32_t *y_saída) {
     Vetor4 clip = matriz4_multiplicar_vetor4(vp, (Vetor4){ ponto.x, ponto.y, ponto.z, 1.0f });
@@ -849,30 +866,31 @@ static bool ponto_dentro_caixa(int32_t px, int32_t py, int32_t mín_x, int32_t m
 /* --- Interseção e Ray Picking --- */
 
 Raio câmara_gerar_raio(const Câmara *câmara, float rato_x, float rato_y, uint32_t largura, uint32_t altura) {
-    /* Converter píxeis do ecrã para Coordenadas Normalizadas de Dispositivo (NDC) [-1, 1] */
     float ndc_x = (2.0f * rato_x) / (float)largura - 1.0f;
-    float ndc_y = 1.0f - (2.0f * rato_y) / (float)altura; /* Y invertido (0 no topo) */
+    float ndc_y = 1.0f - (2.0f * rato_y) / (float)altura;
 
     float aspeto = (float)largura / (float)altura;
     float tan_meio_fov = matemática_tangente(câmara->fov_radianos * 0.5f);
 
-    /* Direção no espaço da câmara */
-    Vetor3 dir_câmara = {
-        ndc_x * aspeto * tan_meio_fov,
-        ndc_y * tan_meio_fov,
-        -1.0f
-    };
-
-    /* Reconstruir base ortonormal da câmara para transformar o raio para o espaço do mundo */
     Vetor3 frente = vetor3_normalizar(vetor3_subtrair(câmara->alvo, câmara->posição));
     Vetor3 direita = vetor3_normalizar(vetor3_produto_vetorial(frente, câmara->cima));
     Vetor3 cima_real = vetor3_produto_vetorial(direita, frente);
 
+    if (câmara->ortográfica) {
+        float meia_altura = câmara->distância_órbita * tan_meio_fov;
+        float meia_largura = meia_altura * aspeto;
+        Vetor3 desl_x = vetor3_escalar(direita, ndc_x * meia_largura);
+        Vetor3 desl_y = vetor3_escalar(cima_real, ndc_y * meia_altura);
+
+        return (Raio){
+            .origem = vetor3_somar(câmara->posição, vetor3_somar(desl_x, desl_y)),
+            .direção = frente
+        };
+    }
+
+    Vetor3 dir_câmara = { ndc_x * aspeto * tan_meio_fov, ndc_y * tan_meio_fov, -1.0f };
     Vetor3 dir_mundo = vetor3_somar(
-        vetor3_somar(
-            vetor3_escalar(direita, dir_câmara.x),
-            vetor3_escalar(cima_real, dir_câmara.y)
-        ),
+        vetor3_somar(vetor3_escalar(direita, dir_câmara.x), vetor3_escalar(cima_real, dir_câmara.y)),
         frente
     );
 
@@ -4219,10 +4237,12 @@ static void renderizar_triângulo_objeto(
         normal_local = vetor3_espelhar(normal_local, eixo);
     }
 
-    Vetor3 pos0_mundo = transformar_ponto(mat_modelo, v0.posição);
     Vetor3 normal_mundo = transformar_direção(mat_rot, normal_local);
+    Vetor3 dir_visão = câmara->ortográfica
+        ? vetor3_subtrair(câmara->posição, câmara->alvo)
+        : vetor3_subtrair(câmara->posição, transformar_ponto(mat_modelo, v0.posição));
 
-    if (vista != VISTA_ARAME && vetor3_produto_escalar(normal_mundo, vetor3_subtrair(câmara->posição, pos0_mundo)) <= 0.0f) {
+    if (vista != VISTA_ARAME && vetor3_produto_escalar(normal_mundo, dir_visão) <= 0.0f) {
         return;
     }
 
@@ -4484,13 +4504,14 @@ static void renderizar_gizmo(Tela *tela, const Modelador *modelador, Matriz4 vp)
     }
 }
 
-
 static size_t barra_superior_obter_botões(const Modelador *mod, Botão_Barra botões[16]) {
     const char *rótulo_vista = "VISTA: SOL+AR";
     if (mod->modo_visualização == VISTA_SÓLIDO)       rótulo_vista = "VISTA: SOLIDO";
     else if (mod->modo_visualização == VISTA_ARAME)   rótulo_vista = "VISTA: ARAME";
     else if (mod->modo_visualização == VISTA_RAIO_X)  rótulo_vista = "VISTA: RAIO-X";
     else if (mod->modo_visualização == VISTA_NORMAIS) rótulo_vista = "VISTA: NORMAIS";
+
+    const char *rótulo_proj = mod->câmara.ortográfica ? "ORTO" : "PERSP";
 
     const char *rótulo_espelho = "ESPELHO: OFF";
     if (mod->espelho.ativo) {
@@ -4508,6 +4529,7 @@ static size_t barra_superior_obter_botões(const Modelador *mod, Botão_Barra bo
         { "RODAR",        AÇÃO_FERRAMENTA_RODAR,   mod->ferramenta == FERRAMENTA_RODAR,   false },
         { "ESCALAR",      AÇÃO_FERRAMENTA_ESCALAR, mod->ferramenta == FERRAMENTA_ESCALAR, true  },
         { rótulo_vista,   AÇÃO_ALTERNAR_VISTA,     false,                             false },
+        { rótulo_proj,    AÇÃO_ALTERNAR_PROJEÇÃO,  mod->câmara.ortográfica,           false },
         { rótulo_espelho, AÇÃO_ALTERNAR_ESPELHO,   mod->espelho.ativo,                true  },
         { "+CUBO",        AÇÃO_ADICIONAR_CUBO,     false,                             false },
         { "+PLANO",       AÇÃO_ADICIONAR_PLANO,    false,                             false },
@@ -5266,7 +5288,7 @@ void modelador_renderizar_cena(Modelador *modelador) {
     uint32_t larg_vp = viewport_largura_útil(tela);
     float aspeto = (float)larg_vp / (float)tela->altura;
     Matriz4 vista = matriz4_olhar_para(câmara->posição, câmara->alvo, câmara->cima);
-    Matriz4 projeção = matriz4_perspetiva(câmara->fov_radianos, aspeto, câmara->plano_próximo, câmara->plano_distante);
+    Matriz4 projeção = câmara_matriz_projeção(câmara, aspeto);
     Matriz4 vp = matriz4_multiplicar(vista, projeção);
 
     renderizar_grelha(tela, vp, câmara->plano_próximo);
@@ -5391,7 +5413,7 @@ void modelador_aplicar_seleção_caixa(Modelador *modelador) {
     uint32_t larg_vp = viewport_largura_útil(&modelador->tela);
     float aspeto = (float)larg_vp / (float)modelador->tela.altura;
     Matriz4 vista = matriz4_olhar_para(modelador->câmara.posição, modelador->câmara.alvo, modelador->câmara.cima);
-    Matriz4 proj = matriz4_perspetiva(modelador->câmara.fov_radianos, aspeto, modelador->câmara.plano_próximo, modelador->câmara.plano_distante);
+    Matriz4 proj = câmara_matriz_projeção(&modelador->câmara, aspeto);
     Matriz4 vp = matriz4_multiplicar(vista, proj);
 
     if (modelador->modo == MODO_OBJETO) {
@@ -5576,6 +5598,31 @@ void malha_limpar_seleção(Malha *malha) {
     for (size_t i = 0; i < malha->contagem_triângulos; ++i) {
         malha->triângulos[i].selecionado = false;
     }
+}
+
+Matriz4 câmara_matriz_projeção(const Câmara *câmara, float aspeto) {
+    if (câmara->ortográfica) {
+        float meia_altura = câmara->distância_órbita * matemática_tangente(câmara->fov_radianos * 0.5f);
+        float meia_largura = meia_altura * aspeto;
+        return matriz4_ortográfica(meia_largura, meia_altura, câmara->plano_próximo, câmara->plano_distante);
+    }
+    return matriz4_perspetiva(câmara->fov_radianos, aspeto, câmara->plano_próximo, câmara->plano_distante);
+}
+
+void câmara_definir_vista_rápida(Câmara *câmara, Vista_Rápida vista) {
+    if (!câmara) return;
+    const float limite_arfagem = (float)MEIO_PI - 0.02f;
+
+    switch (vista) {
+        case VISTA_RÁPIDA_FRENTE:   câmara->guinada_rad = 0.0f;            câmara->arfagem_rad = 0.0f; break;
+        case VISTA_RÁPIDA_TRÁS:     câmara->guinada_rad = (float)PI;       câmara->arfagem_rad = 0.0f; break;
+        case VISTA_RÁPIDA_DIREITA:  câmara->guinada_rad = (float)MEIO_PI;  câmara->arfagem_rad = 0.0f; break;
+        case VISTA_RÁPIDA_ESQUERDA: câmara->guinada_rad = -(float)MEIO_PI; câmara->arfagem_rad = 0.0f; break;
+        case VISTA_RÁPIDA_TOPO:     câmara->guinada_rad = 0.0f;            câmara->arfagem_rad = limite_arfagem; break;
+        case VISTA_RÁPIDA_BASE:     câmara->guinada_rad = 0.0f;            câmara->arfagem_rad = -limite_arfagem; break;
+    }
+
+    câmara_atualizar_órbita(câmara, (Estado_Rato){ 0 });
 }
 
 static bool modelador_selecionar_elemento(Modelador *modelador, Raio raio, bool manter_seleção) {
@@ -6189,6 +6236,7 @@ static void aplicação_executar_ação_barra(Aplicação *app, Ação_Barra aç
         case AÇÃO_FERRAMENTA_RODAR:   mod->ferramenta = FERRAMENTA_RODAR; break;
         case AÇÃO_FERRAMENTA_ESCALAR: mod->ferramenta = FERRAMENTA_ESCALAR; break;
         case AÇÃO_ALTERNAR_VISTA:     mod->modo_visualização = (Modo_Visualização)((mod->modo_visualização + 1) % VISTA_CONTAGEM); break;
+        case AÇÃO_ALTERNAR_PROJEÇÃO:  mod->câmara.ortográfica = !mod->câmara.ortográfica; break;
         case AÇÃO_ALTERNAR_ESPELHO:
             if (!mod->espelho.ativo) {
                 mod->espelho.ativo = true;
@@ -7218,6 +7266,10 @@ static void aplicação_processar_teclado(Aplicação *app, SDL_KeyboardEvent te
         case SDLK_3: mod->modo = MODO_ARESTA; break;
         case SDLK_4: mod->modo = MODO_OBJETO; break;
         case SDLK_5: mod->modo = MODO_ESCULTURA; break;
+        case SDLK_KP_1: câmara_definir_vista_rápida(&mod->câmara, ctrl ? VISTA_RÁPIDA_TRÁS : VISTA_RÁPIDA_FRENTE); break;
+        case SDLK_KP_3: câmara_definir_vista_rápida(&mod->câmara, ctrl ? VISTA_RÁPIDA_ESQUERDA : VISTA_RÁPIDA_DIREITA); break;
+        case SDLK_KP_7: câmara_definir_vista_rápida(&mod->câmara, ctrl ? VISTA_RÁPIDA_BASE : VISTA_RÁPIDA_TOPO); break;
+        case SDLK_KP_5: case SDLK_P: mod->câmara.ortográfica = !mod->câmara.ortográfica; break;
         case SDLK_V: mod->modo_visualização = (Modo_Visualização)((mod->modo_visualização + 1) % VISTA_CONTAGEM); break;
         case SDLK_G: entrada_numérica_iniciar(app, FERRAMENTA_MOVER, EIXO_X); break;
         case SDLK_T: entrada_numérica_iniciar(app, FERRAMENTA_RODAR, EIXO_Y); break;
@@ -7468,10 +7520,14 @@ int main(int argc, char *argv[]) {
  * COMPILAÇÃO (GCC / Clang com C23 e sanitizadores):
  *   gcc -fsanitize=address,leak -g -lSDL3 -O3 -std=c23 -Wall -Wextra -Wpedantic modelador.c -o modelador
  *
- * CONTROLOS DA CÂMARA (Rato):
+ * CONTROLOS DA CÂMARA E VISTAS RÁPIDAS:
  *   - Botão Direito (arrastar) : Orbitar em torno do alvo
  *   - Botão do Meio (arrastar) : Translação lateral (Pan)
  *   - Roda do Rato             : Aproximar / Afastar (Zoom)
+ *   - [Numpad 5] / [P]         : Alternar projeção Perspetiva / Ortográfica
+ *   - [Numpad 1]               : Vista Frontal (com Ctrl: Vista Traseira)
+ *   - [Numpad 3]               : Vista Direita (com Ctrl: Vista Esquerda)
+ *   - [Numpad 7]               : Vista de Topo (com Ctrl: Vista de Base)
  *
  * SELEÇÃO E MANIPULAÇÃO (Rato):
  *   - Botão Esquerdo (clicar)   : Selecionar Objeto, Face, Vértice ou Aresta
@@ -7479,6 +7535,13 @@ int main(int argc, char *argv[]) {
  *   - Shift + Botão Esquerdo    : Adicionar ou remover elemento/objeto da seleção múltipla
  *   - Arrastar no Vazio         : Seleção por Caixa (retângulo 2D no ecrã)
  *   - Shift + Caixa             : Acumular elementos/objetos da caixa na seleção atual
+ *
+ * PAINEL LATERAL E OUTLINER (Rato / Teclado):
+ *   - Clicar no objeto         : Selecionar e tornar objeto ativo
+ *   - Clicar em [V] / [ ]      : Alternar visibilidade do objeto na cena
+ *   - Duplo clique / [Ctrl+F2] : Renomear objeto ativo (Enter confirma, Esc cancela)
+ *   - Campos Numéricos         : Clicar em Posição, Rotação, Escala, Raio ou Força para editar
+ *   - Paleta de Cores          : Aplicar cor às faces selecionadas (ou a todo o objeto)
  *
  * MODOS DE EDIÇÃO E VISUALIZAÇÃO (Teclado / Barra Superior):
  *   - [Tab]       : Alternar entre Modo Objeto e Modo Face
