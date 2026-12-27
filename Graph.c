@@ -158,15 +158,13 @@ bool is_undirected_bridge(const Graph *g, unsigned u, unsigned v);
 bool is_triangle(const Graph *g, unsigned u, unsigned v, unsigned w);
 bool has_weighted_directed_edge(const Graph *g, unsigned u, unsigned v, double weight);
 bool hasWeightedUndirectedEdge(const Graph *g, unsigned u, unsigned v, double weight);
+bool dijkstra_shortest_paths(const Graph *g, unsigned v, double dist[], unsigned prev[], unsigned count[]);
+bool floyd_warshall_with_paths(const Graph *g, unsigned n, double dist[n][n], unsigned next[n][n]);
 bool is_proper_coloring(const Graph *g, const unsigned *coloring);
 bool is_proper_edge_coloring(const Graph *g, const unsigned *coloring);
 bool is_star_coloring(const Graph *g, const unsigned *coloring);
 bool is_acyclic_coloring(const Graph *g, const unsigned *coloring);
 bool is_hadwiger_partition(const Graph *g, const unsigned *partition);
-bool hasConstantWeights(const Graph *g, double x);
-bool isDense(const Graph *g, double threshold);
-bool dijkstra_shortest_paths(const Graph *g, unsigned source, double dist[], unsigned prev[], unsigned count[]);
-bool floyd_warshall_with_paths(const Graph *g, unsigned n, double dist[n][n], unsigned next[n][n]);
 bool is_topological_sort(const Graph *g, const unsigned *ordering);
 bool is_valid_matching(const Graph *g, const unsigned *matching);
 bool is_maximal_matching(const Graph *g, const unsigned *matching);
@@ -186,6 +184,8 @@ bool is_simple_undirected_cycle(const Graph *g, const unsigned *sequence, unsign
 bool is_hamiltonian_cycle(const Graph *g, const unsigned *sequence, unsigned length);
 bool isDirectedCircuit(const Graph *g, const unsigned *sequence, unsigned length);
 bool isUndirectedCircuit(const Graph *g, const unsigned *sequence, unsigned length);
+bool hasConstantWeights(const Graph *g, double x);
+bool isDense(const Graph *g, double threshold);
 bool is_fractional_vertex_cover(const Graph *g, const double *cover);
 bool is_spanning_subgraph(const Graph *subgraph, const Graph *g);
 bool is_spanning_directed_tree(const Graph *tree, const Graph *g);
@@ -2330,6 +2330,84 @@ bool hasWeightedUndirectedEdge(const Graph *g, unsigned u, unsigned v, double we
   return has_weighted_directed_edge(g, u, v, weight) && has_weighted_directed_edge(g, v, u, weight);
 }
 
+bool dijkstra_shortest_paths(const Graph *g, unsigned source, double dist[], unsigned prev[], unsigned count[]) {
+  if (!is_valid(g) || source >= g->size || has_negative_weights(g)) return false;
+
+  bool visited[g->size];
+  for (unsigned v = 0; v < g->size; v++) {
+    visited[v] = false;
+    if (dist) dist[v] = INFINITY;
+    if (prev) prev[v] = UINT_MAX;
+    if (count) count[v] = 0;
+  }
+
+  double local_dist[g->size];
+  for (unsigned v = 0; v < g->size; v++) local_dist[v] = INFINITY;
+  local_dist[source] = 0.0;
+
+  if (dist) dist[source] = 0.0;
+  if (count) count[source] = 1;
+
+  for (unsigned step = 0; step < g->size; step++) {
+    unsigned u = g->size;
+    double best = INFINITY;
+    for (unsigned v = 0; v < g->size; v++)
+      if (!visited[v] && local_dist[v] < best) {
+        best = local_dist[v];
+        u = v;
+      }
+
+    if (u == g->size) break;
+    visited[u] = true;
+
+    for (Edge *e = g->edges[u]; e; e = e->next) {
+      unsigned v = e->destination;
+      double candidate = local_dist[u] + e->weight;
+      if (candidate < local_dist[v]) {
+        local_dist[v] = candidate;
+        if (dist) dist[v] = candidate;
+        if (prev) prev[v] = u;
+        if (count) count[v] = count[u];
+      } else if (count && candidate == local_dist[v]) {
+        count[v] += count[u];
+      }
+    }
+  }
+
+  return true;
+}
+
+bool floyd_warshall_with_paths(const Graph *g, unsigned n, double dist[n][n], unsigned next[n][n]) {
+  if (!is_valid(g) || n != g->size || !dist) return false;
+
+  for (unsigned u = 0; u < n; u++)
+    for (unsigned v = 0; v < n; v++) {
+      dist[u][v] = (u == v) ? 0.0 : INFINITY;
+      if (next) next[u][v] = (u == v) ? v : UINT_MAX;
+    }
+
+  for (unsigned u = 0; u < n; u++)
+    for (Edge *e = g->edges[u]; e; e = e->next)
+      if (e->weight < dist[u][e->destination]) {
+        dist[u][e->destination] = e->weight;
+        if (next) next[u][e->destination] = e->destination;
+      }
+
+  for (unsigned w = 0; w < n; w++)
+    for (unsigned u = 0; u < n; u++)
+      for (unsigned v = 0; v < n; v++)
+        if (isfinite(dist[u][w]) && isfinite(dist[w][v]) && dist[u][w] + dist[w][v] < dist[u][v]) {
+          dist[u][v] = dist[u][w] + dist[w][v];
+          if (next) next[u][v] = next[u][w];
+        }
+
+  for (unsigned v = 0; v < n; v++)
+    if (dist[v][v] < 0.0)
+      return false;
+
+  return true;
+}
+
 bool is_proper_coloring(const Graph *g, const unsigned *coloring) {
   if (!g || (g->size > 0 && (!g->edges || !coloring))) return false;
   for (unsigned v = 0; v < g->size; v++)
@@ -2433,97 +2511,6 @@ bool is_hadwiger_partition(const Graph *g, const unsigned *partition) {
             if (partition[v] == c2 && has_undirected_edge(g, u, v)) adjacent = true;
       if (!adjacent) return false;
     }
-  return true;
-}
-
-bool hasConstantWeights(const Graph *g, double weight) {
-  if (!g || !g->edges) return true;
-  for (unsigned v = 0; v < g->size; v++)
-    for (Edge *e = g->edges[v]; e; e = e->next)
-      if (e->weight != weight)
-        return false;
-  return true;
-}
-
-bool isDense(const Graph *g, double threshold) {
-  return !g || count_directed_edges(g) >= threshold * g->size * (g->size - 1);
-}
-
-bool dijkstra_shortest_paths(const Graph *g, unsigned source, double dist[], unsigned prev[], unsigned count[]) {
-  if (!is_valid(g) || source >= g->size || has_negative_weights(g)) return false;
-
-  bool visited[g->size];
-  for (unsigned v = 0; v < g->size; v++) {
-    visited[v] = false;
-    if (dist) dist[v] = INFINITY;
-    if (prev) prev[v] = UINT_MAX;
-    if (count) count[v] = 0;
-  }
-
-  double local_dist[g->size];
-  for (unsigned v = 0; v < g->size; v++) local_dist[v] = INFINITY;
-  local_dist[source] = 0.0;
-
-  if (dist) dist[source] = 0.0;
-  if (count) count[source] = 1;
-
-  for (unsigned step = 0; step < g->size; step++) {
-    unsigned u = g->size;
-    double best = INFINITY;
-    for (unsigned v = 0; v < g->size; v++)
-      if (!visited[v] && local_dist[v] < best) {
-        best = local_dist[v];
-        u = v;
-      }
-
-    if (u == g->size) break;
-    visited[u] = true;
-
-    for (Edge *e = g->edges[u]; e; e = e->next) {
-      unsigned v = e->destination;
-      double candidate = local_dist[u] + e->weight;
-      if (candidate < local_dist[v]) {
-        local_dist[v] = candidate;
-        if (dist) dist[v] = candidate;
-        if (prev) prev[v] = u;
-        if (count) count[v] = count[u];
-      } else if (count && candidate == local_dist[v]) {
-        count[v] += count[u];
-      }
-    }
-  }
-
-  return true;
-}
-
-bool floyd_warshall_with_paths(const Graph *g, unsigned n, double dist[n][n], unsigned next[n][n]) {
-  if (!is_valid(g) || n != g->size || !dist) return false;
-
-  for (unsigned u = 0; u < n; u++)
-    for (unsigned v = 0; v < n; v++) {
-      dist[u][v] = (u == v) ? 0.0 : INFINITY;
-      if (next) next[u][v] = (u == v) ? v : UINT_MAX;
-    }
-
-  for (unsigned u = 0; u < n; u++)
-    for (Edge *e = g->edges[u]; e; e = e->next)
-      if (e->weight < dist[u][e->destination]) {
-        dist[u][e->destination] = e->weight;
-        if (next) next[u][e->destination] = e->destination;
-      }
-
-  for (unsigned w = 0; w < n; w++)
-    for (unsigned u = 0; u < n; u++)
-      for (unsigned v = 0; v < n; v++)
-        if (isfinite(dist[u][w]) && isfinite(dist[w][v]) && dist[u][w] + dist[w][v] < dist[u][v]) {
-          dist[u][v] = dist[u][w] + dist[w][v];
-          if (next) next[u][v] = next[u][w];
-        }
-
-  for (unsigned v = 0; v < n; v++)
-    if (dist[v][v] < 0.0)
-      return false;
-
   return true;
 }
 
@@ -2736,6 +2723,19 @@ bool isUndirectedCircuit(const Graph *g, const unsigned *sequence, unsigned leng
       valid = false;
   delete_graph(copy);
   return valid;
+}
+
+bool hasConstantWeights(const Graph *g, double weight) {
+  if (!g || !g->edges) return true;
+  for (unsigned v = 0; v < g->size; v++)
+    for (Edge *e = g->edges[v]; e; e = e->next)
+      if (e->weight != weight)
+        return false;
+  return true;
+}
+
+bool isDense(const Graph *g, double threshold) {
+  return !g || count_directed_edges(g) >= threshold * g->size * (g->size - 1);
 }
 
 bool is_fractional_vertex_cover(const Graph *g, const double *cover) {
