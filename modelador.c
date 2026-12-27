@@ -3331,6 +3331,9 @@ static bool estado_malha_aplicar(const Estado_Malha *origem, Objeto_3D *destino)
     destino->posição = origem->posição;
     destino->rotação_rad = origem->rotação_rad;
     destino->escala = origem->escala;
+
+    malha_reconstruir_arestas(malha);
+    malha_recalcular_normais(malha);
     return true;
 }
 
@@ -6886,6 +6889,7 @@ static void entrada_numérica_iniciar(Aplicação *app, Ferramenta ferramenta, E
     app->entrada_numérica.texto[0] = '\0';
     app->modelador.ferramenta = ferramenta;
 }
+
 static bool aplicação_processar_atalhos_ctrl(Aplicação *app, SDL_KeyboardEvent tecla) {
     Modelador *mod = &app->modelador;
     Objeto_3D *ativo = modelador_objeto_ativo(mod);
@@ -6893,9 +6897,10 @@ static bool aplicação_processar_atalhos_ctrl(Aplicação *app, SDL_KeyboardEve
 
     if ((tecla.key == SDLK_Z || tecla.key == SDLK_Y) && ativo) {
         bool refazer = (tecla.key == SDLK_Y) || shift;
-        bool alterou = refazer ? histórico_refazer(ativo) : histórico_desfazer(ativo);
-        if (alterou) {
-            malha_reconstruir_arestas(&ativo->malha);
+        if (refazer) {
+            histórico_refazer(ativo);
+        } else {
+            histórico_desfazer(ativo);
         }
         return true;
     }
