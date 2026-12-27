@@ -1190,17 +1190,75 @@ static void malha_inverter_normais_seleção(Malha *malha, bool apenas_seleciona
     }
 }
 
-static void ordenar_arestas_adjacência(Aresta_Adjacência *lista, size_t contagem) {
-    for (size_t i = 1; i < contagem; ++i) {
-        Aresta_Adjacência chave = lista[i];
-        size_t j = i;
-        while (j > 0 && (lista[j - 1].v_mín > chave.v_mín ||
-              (lista[j - 1].v_mín == chave.v_mín && lista[j - 1].v_máx > chave.v_máx))) {
-            lista[j] = lista[j - 1];
-            j--;
-        }
-        lista[j] = chave;
+static void radix_sort_passo_aresta(
+    const Aresta_Adjacência *origem,
+    Aresta_Adjacência *destino,
+    size_t contagem,
+    unsigned int deslocamento_bits
+) {
+    size_t baldes[256] = { 0 };
+
+    for (size_t i = 0; i < contagem; ++i) {
+        uint64_t chave = ((uint64_t)origem[i].v_mín << 32) | (uint64_t)origem[i].v_máx;
+        uint8_t byte = (uint8_t)((chave >> deslocamento_bits) & 0xFFu);
+        baldes[byte]++;
     }
+
+    size_t acumulado = 0;
+    for (size_t b = 0; b < 256; ++b) {
+        size_t atual = baldes[b];
+        baldes[b] = acumulado;
+        acumulado += atual;
+    }
+
+    for (size_t i = 0; i < contagem; ++i) {
+        uint64_t chave = ((uint64_t)origem[i].v_mín << 32) | (uint64_t)origem[i].v_máx;
+        uint8_t byte = (uint8_t)((chave >> deslocamento_bits) & 0xFFu);
+        destino[baldes[byte]++] = origem[i];
+    }
+}
+
+static void ordenar_arestas_adjacência(Aresta_Adjacência *lista, size_t contagem) {
+    if (!lista || contagem < 2) {
+        return;
+    }
+
+    /* Para listas muito pequenas, o Insertion Sort evita alocações */
+    if (contagem <= 32) {
+        for (size_t i = 1; i < contagem; ++i) {
+            Aresta_Adjacência chave = lista[i];
+            size_t j = i;
+            while (j > 0 && (lista[j - 1].v_mín > chave.v_mín ||
+                  (lista[j - 1].v_mín == chave.v_mín && lista[j - 1].v_máx > chave.v_máx))) {
+                lista[j] = lista[j - 1];
+                j--;
+            }
+            lista[j] = chave;
+        }
+        return;
+    }
+
+    size_t bytes = 0;
+    if (ckd_mul(&bytes, contagem, sizeof(Aresta_Adjacência))) {
+        return;
+    }
+
+    Aresta_Adjacência *auxiliar = malloc(bytes);
+    if (!auxiliar) {
+        return;
+    }
+
+    /* 8 passagens (64 bits: 32 bits inferiores de v_máx + 32 bits superiores de v_mín) */
+    for (unsigned int passagem = 0; passagem < 8; ++passagem) {
+        unsigned int deslocamento = passagem * 8u;
+        if ((passagem & 1u) == 0u) {
+            radix_sort_passo_aresta(lista, auxiliar, contagem, deslocamento);
+        } else {
+            radix_sort_passo_aresta(auxiliar, lista, contagem, deslocamento);
+        }
+    }
+
+    free(auxiliar);
 }
 
 static void malha_construir_grafo_vizinhos(const Malha *malha, uint32_t *vizinhos, uint8_t *sentidos_relativos) {
