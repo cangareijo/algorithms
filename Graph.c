@@ -52,6 +52,34 @@ typedef struct {
   Edge **edges;
 } Graph;
 
+void delete_graph(Graph *g);
+void addVertex(Graph *g);
+void deleteSelfLoops(Graph *g);
+void deleteInvalidEdges(Graph *g);
+void printGraph(const Graph *g);
+void deleteDirectedEdgeByIndex(Graph *g, unsigned i);
+void deleteOutgoingEdges(Graph *g, unsigned v);
+void deleteIncomingEdges(Graph *g, unsigned v);
+void deleteVertex(Graph *g, unsigned v);
+void add_directed_edge(Graph *g, unsigned u, unsigned v);
+void add_undirected_edge(Graph *g, unsigned u, unsigned v);
+void delete_first_directed_edge(Graph *g, unsigned u, unsigned v);
+void delete_first_undirected_edge(Graph *g, unsigned u, unsigned v);
+void delete_matching_directed_edges(Graph *g, unsigned u, unsigned v);
+void delete_matching_undirected_edges(Graph *g, unsigned u, unsigned v);
+void transfer_outgoing_edges(Graph *g, unsigned u, unsigned v);
+void transfer_incoming_edges(Graph *g, unsigned u, unsigned v);
+void transfer_undirected_edges(Graph *g, unsigned u, unsigned v);
+void contract_vertices(Graph *g, unsigned u, unsigned v);
+void subdivideEdge(Graph *g, unsigned u, unsigned v);
+void add_weighted_directed_edge(Graph *g, unsigned u, unsigned v, double weight);
+void add_weighted_undirected_edge(Graph *g, unsigned u, unsigned v, double weight);
+void delete_first_weighted_directed_edge(Graph *g, unsigned u, unsigned v, double weight);
+void delete_first_weighted_undirected_edge(Graph *g, unsigned u, unsigned v, double weight);
+void delete_matching_weighted_directed_edges(Graph *g, unsigned u, unsigned v, double weight);
+void delete_matching_weighted_undirected_edges(Graph *g, unsigned u, unsigned v, double weight);
+void fill_laplacian_matrix(const Graph *g, unsigned n, double L[n][n]);
+
 bool is_valid(const Graph *g);
 bool is_empty(const Graph *g);
 bool is_trivial(const Graph *g);
@@ -295,34 +323,6 @@ Graph *createRootedProduct(const Graph *g1, const Graph *g2);
 Graph *create_modular_product(const Graph *g1, const Graph *g2);
 Graph *create_corona_product(const Graph *g1, const Graph *g2);
 Graph *create_join(const Graph *g1, const Graph *g2);
-
-void delete_graph(Graph *g);
-void addVertex(Graph *g);
-void deleteSelfLoops(Graph *g);
-void deleteInvalidEdges(Graph *g);
-void printGraph(const Graph *g);
-void deleteDirectedEdgeByIndex(Graph *g, unsigned i);
-void deleteOutgoingEdges(Graph *g, unsigned v);
-void deleteIncomingEdges(Graph *g, unsigned v);
-void deleteVertex(Graph *g, unsigned v);
-void add_directed_edge(Graph *g, unsigned u, unsigned v);
-void add_undirected_edge(Graph *g, unsigned u, unsigned v);
-void delete_first_directed_edge(Graph *g, unsigned u, unsigned v);
-void delete_first_undirected_edge(Graph *g, unsigned u, unsigned v);
-void delete_matching_directed_edges(Graph *g, unsigned u, unsigned v);
-void delete_matching_undirected_edges(Graph *g, unsigned u, unsigned v);
-void transfer_outgoing_edges(Graph *g, unsigned u, unsigned v);
-void transfer_incoming_edges(Graph *g, unsigned u, unsigned v);
-void transfer_undirected_edges(Graph *g, unsigned u, unsigned v);
-void contract_vertices(Graph *g, unsigned u, unsigned v);
-void subdivideEdge(Graph *g, unsigned u, unsigned v);
-void add_weighted_directed_edge(Graph *g, unsigned u, unsigned v, double weight);
-void add_weighted_undirected_edge(Graph *g, unsigned u, unsigned v, double weight);
-void delete_first_weighted_directed_edge(Graph *g, unsigned u, unsigned v, double weight);
-void delete_first_weighted_undirected_edge(Graph *g, unsigned u, unsigned v, double weight);
-void delete_matching_weighted_directed_edges(Graph *g, unsigned u, unsigned v, double weight);
-void delete_matching_weighted_undirected_edges(Graph *g, unsigned u, unsigned v, double weight);
-void fill_laplacian_matrix(const Graph *g, unsigned n, double L[n][n]);
 
 unsigned getSize(const Graph *g);
 unsigned count_directed_edges(const Graph *g);
@@ -972,6 +972,266 @@ double calculate_determinant(unsigned n, const double A[n][n]) {
     }
   }
   return matrix;
+}
+
+
+
+void delete_graph(Graph *g) {
+  if (!g) return;
+  if (g->edges)
+    for (unsigned v = 0; v < g->size; v++) {
+      Edge *e = g->edges[v];
+      while (e) {
+        Edge *next = e->next;
+        free(e);
+        e = next;
+      }
+    }
+  free(g->edges);
+  free(g);
+}
+
+void addVertex(Graph *g) {
+  if (!g || (g->size > 0 && !g->edges)) return;
+  Edge **edges = realloc(g->edges, (g->size + 1) * sizeof(Edge *));
+  if (!edges) return;
+  g->edges = edges;
+  g->edges[g->size] = nullptr;
+  g->size = g->size + 1;
+}
+
+void deleteSelfLoops(Graph *g) {
+  if (!g) return;
+  for (unsigned v = 0; v < g->size; v++)
+    delete_matching_directed_edges(g, v, v);
+}
+
+void deleteInvalidEdges(Graph *g) {
+  if (!g || !g->edges) return;
+  for (unsigned v = 0; v < g->size; v++) {
+    Edge **e = &g->edges[v];
+    while (*e)
+      if ((*e)->destination >= g->size) {
+        Edge *next = (*e)->next;
+        free(*e);
+        *e = next;
+      } else {
+        e = &(*e)->next;
+      }
+  }
+}
+
+void printGraph(const Graph *g) {
+  printf("{\n");
+  if (!g || g->size == 0 || !g->edges) return;
+  for (unsigned v = 0; v < g->size; v++)
+    if (g->edges[v]) {
+      printf("  ");
+      for (Edge *e = g->edges[v]; e; e = e->next) printf("(%u, %u, %lg), ", v, e->destination, e->weight);
+      printf("\n");
+    }
+  printf("}\n");
+}
+
+void deleteDirectedEdgeByIndex(Graph *g, unsigned i) {
+  if (!g || !g->edges) return;
+  unsigned j = 0;
+  for (unsigned v = 0; v < g->size; v++)
+    for (Edge **e = &g->edges[v]; *e; e = &(*e)->next) {
+      if (j == i) {
+        Edge *edge = *e;
+        *e = edge->next;
+        free(edge);
+        return;
+      }
+      j++;
+    }
+}
+
+void deleteOutgoingEdges(Graph *g, unsigned v) {
+  if (!g || !g->edges || v >= g->size) return;
+  Edge *e = g->edges[v];
+  while (e) {
+    Edge *next = e->next;
+    free(e);
+    e = next;
+  }
+  g->edges[v] = nullptr;
+}
+
+void deleteIncomingEdges(Graph *g, unsigned v) {
+  if (!g) return;
+  for (unsigned u = 0; u < g->size; u++)
+    delete_matching_directed_edges(g, u, v);
+}
+
+void deleteVertex(Graph *g, unsigned v) {
+  if (!g || !g->edges || v >= g->size) return;
+  deleteIncomingEdges(g, v);
+  deleteOutgoingEdges(g, v);
+  for (unsigned u = 0; u < g->size; u++)
+    for (Edge *e = g->edges[u]; e; e = e->next)
+      if (e->destination > v)
+        e->destination--;
+  for (unsigned u = v + 1; u < g->size; u++)
+    g->edges[u - 1] = g->edges[u];
+  g->size--;
+}
+
+void add_directed_edge(Graph *g, unsigned u, unsigned v) {
+  add_weighted_directed_edge(g, u, v, 1);
+}
+
+void add_undirected_edge(Graph *g, unsigned u, unsigned v) {
+  add_weighted_undirected_edge(g, u, v, 1);
+}
+
+void delete_first_directed_edge(Graph *g, unsigned u, unsigned v) {
+  if (!g || !g->edges || u >= g->size) return;
+  Edge **e = &g->edges[u];
+  while (*e) {
+    Edge *current = *e;
+    if (current->destination == v) {
+      *e = current->next;
+      free(current);
+      return;
+    }
+    e = &current->next;
+  }
+}
+
+void delete_first_undirected_edge(Graph *g, unsigned u, unsigned v) {
+  delete_first_directed_edge(g, u, v);
+  delete_first_directed_edge(g, v, u);
+}
+
+void delete_matching_directed_edges(Graph *g, unsigned u, unsigned v) {
+  if (!g || !g->edges || u >= g->size || v >= g->size) return;
+  Edge **e = &g->edges[u];
+  while (*e)
+    if ((*e)->destination == v) {
+      Edge *temporary = *e;
+      *e = (*e)->next;
+      free(temporary);
+    } else {
+      e = &(*e)->next;
+    }
+}
+
+void delete_matching_undirected_edges(Graph *g, unsigned u, unsigned v) {
+  delete_matching_directed_edges(g, u, v);
+  delete_matching_directed_edges(g, v, u);
+}
+
+void transfer_outgoing_edges(Graph *g, unsigned u, unsigned v) {
+  if (!g || !g->edges || u >= g->size || v >= g->size || u == v) return;
+  while (g->edges[v]) {
+    Edge *e = g->edges[v];
+    g->edges[v] = e->next;
+    e->next = g->edges[u];
+    g->edges[u] = e;
+  }
+}
+
+void transfer_incoming_edges(Graph *g, unsigned u, unsigned v) {
+  if (!g || !g->edges || u >= g->size || v >= g->size) return;
+  for (unsigned w = 0; w < g->size; w++)
+    for (Edge *e = g->edges[w]; e; e = e->next)
+      if (e->destination == v)
+        e->destination = u;
+}
+
+void transfer_undirected_edges(Graph *g, unsigned u, unsigned v) {
+  transfer_outgoing_edges(g, u, v);
+  transfer_incoming_edges(g, u, v);
+}
+
+void contract_vertices(Graph *g, unsigned u, unsigned v) {
+  if (!g || !g->edges || u >= g->size || v >= g->size || u == v) return;
+  delete_matching_undirected_edges(g, v, u);
+  transfer_undirected_edges(g, u, v);
+  for (unsigned w = v + 1; w < g->size; w++) g->edges[w - 1] = g->edges[w];
+  g->size--;
+  for (unsigned w = 0; w < g->size; w++)
+    for (Edge *e = g->edges[w]; e; e = e->next)
+      if (e->destination > v)
+        e->destination--;
+}
+
+void subdivideEdge(Graph *g, unsigned u, unsigned v) {
+  if (!g) return;
+  double weight = get_first_edge_weight(g, u, v);
+  delete_first_weighted_directed_edge(g, u, v, weight);
+  addVertex(g);
+  add_weighted_directed_edge(g, u, g->size - 1, weight / 2);
+  add_weighted_directed_edge(g, g->size - 1, v, weight / 2);
+}
+
+void add_weighted_directed_edge(Graph *g, unsigned u, unsigned v, double weight) {
+  if (!g || !g->edges || u >= g->size || v >= g->size || isnan(weight)) return;
+  Edge *e = malloc(sizeof(Edge));
+  if (!e) return;
+  e->destination = v;
+  e->weight = weight;
+  e->next = g->edges[u];
+  g->edges[u] = e;
+}
+
+void add_weighted_undirected_edge(Graph *g, unsigned u, unsigned v, double weight) {
+  add_weighted_directed_edge(g, u, v, weight);
+  add_weighted_directed_edge(g, v, u, weight);
+}
+
+void delete_first_weighted_directed_edge(Graph *g, unsigned u, unsigned v, double weight) {
+  if (!g || !g->edges || u >= g->size || v >= g->size) return;
+  Edge **e = &g->edges[u];
+  while (*e)
+    if ((*e)->destination == v && (*e)->weight == weight) {
+      Edge *temporary = *e;
+      *e = (*e)->next;
+      free(temporary);
+      break;
+    } else {
+      e = &(*e)->next;
+    }
+}
+
+void delete_first_weighted_undirected_edge(Graph *g, unsigned u, unsigned v, double weight) {
+  delete_first_weighted_directed_edge(g, u, v, weight);
+  delete_first_weighted_directed_edge(g, v, u, weight);
+}
+
+void delete_matching_weighted_directed_edges(Graph *g, unsigned u, unsigned v, double weight) {
+  if (!g || !g->edges || u >= g->size || v >= g->size) return;
+  Edge **e = &g->edges[u];
+  while (*e)
+    if ((*e)->destination == v && (*e)->weight == weight) {
+      Edge *temporary = *e;
+      *e = (*e)->next;
+      free(temporary);
+    } else {
+      e = &(*e)->next;
+    }
+}
+
+void delete_matching_weighted_undirected_edges(Graph *g, unsigned u, unsigned v, double weight) {
+  delete_matching_weighted_directed_edges(g, u, v, weight);
+  delete_matching_weighted_directed_edges(g, v, u, weight);
+}
+
+void fill_laplacian_matrix(const Graph *g, unsigned n, double L[n][n]) {
+  if (!is_valid(g) || !L) return;
+
+  for (unsigned u = 0; u < n; u++)
+    for (unsigned v = 0; v < n; v++)
+      L[u][v] = 0.0;
+
+  for (unsigned u = 0; u < n && u < g->size; u++)
+    for (Edge *e = g->edges[u]; e; e = e->next)
+      if (e->destination < n) {
+        L[u][u] += e->weight;
+        L[u][e->destination] -= e->weight;
+      }
 }
 
 
@@ -4827,266 +5087,6 @@ static void create_cactus_graph_dfs(
       add_undirected_edge(join, u, n1 + v);
 
   return join;
-}
-
-
-
-void delete_graph(Graph *g) {
-  if (!g) return;
-  if (g->edges)
-    for (unsigned v = 0; v < g->size; v++) {
-      Edge *e = g->edges[v];
-      while (e) {
-        Edge *next = e->next;
-        free(e);
-        e = next;
-      }
-    }
-  free(g->edges);
-  free(g);
-}
-
-void addVertex(Graph *g) {
-  if (!g || (g->size > 0 && !g->edges)) return;
-  Edge **edges = realloc(g->edges, (g->size + 1) * sizeof(Edge *));
-  if (!edges) return;
-  g->edges = edges;
-  g->edges[g->size] = nullptr;
-  g->size = g->size + 1;
-}
-
-void deleteSelfLoops(Graph *g) {
-  if (!g) return;
-  for (unsigned v = 0; v < g->size; v++)
-    delete_matching_directed_edges(g, v, v);
-}
-
-void deleteInvalidEdges(Graph *g) {
-  if (!g || !g->edges) return;
-  for (unsigned v = 0; v < g->size; v++) {
-    Edge **e = &g->edges[v];
-    while (*e)
-      if ((*e)->destination >= g->size) {
-        Edge *next = (*e)->next;
-        free(*e);
-        *e = next;
-      } else {
-        e = &(*e)->next;
-      }
-  }
-}
-
-void printGraph(const Graph *g) {
-  printf("{\n");
-  if (!g || g->size == 0 || !g->edges) return;
-  for (unsigned v = 0; v < g->size; v++)
-    if (g->edges[v]) {
-      printf("  ");
-      for (Edge *e = g->edges[v]; e; e = e->next) printf("(%u, %u, %lg), ", v, e->destination, e->weight);
-      printf("\n");
-    }
-  printf("}\n");
-}
-
-void deleteDirectedEdgeByIndex(Graph *g, unsigned i) {
-  if (!g || !g->edges) return;
-  unsigned j = 0;
-  for (unsigned v = 0; v < g->size; v++)
-    for (Edge **e = &g->edges[v]; *e; e = &(*e)->next) {
-      if (j == i) {
-        Edge *edge = *e;
-        *e = edge->next;
-        free(edge);
-        return;
-      }
-      j++;
-    }
-}
-
-void deleteOutgoingEdges(Graph *g, unsigned v) {
-  if (!g || !g->edges || v >= g->size) return;
-  Edge *e = g->edges[v];
-  while (e) {
-    Edge *next = e->next;
-    free(e);
-    e = next;
-  }
-  g->edges[v] = nullptr;
-}
-
-void deleteIncomingEdges(Graph *g, unsigned v) {
-  if (!g) return;
-  for (unsigned u = 0; u < g->size; u++)
-    delete_matching_directed_edges(g, u, v);
-}
-
-void deleteVertex(Graph *g, unsigned v) {
-  if (!g || !g->edges || v >= g->size) return;
-  deleteIncomingEdges(g, v);
-  deleteOutgoingEdges(g, v);
-  for (unsigned u = 0; u < g->size; u++)
-    for (Edge *e = g->edges[u]; e; e = e->next)
-      if (e->destination > v)
-        e->destination--;
-  for (unsigned u = v + 1; u < g->size; u++)
-    g->edges[u - 1] = g->edges[u];
-  g->size--;
-}
-
-void add_directed_edge(Graph *g, unsigned u, unsigned v) {
-  add_weighted_directed_edge(g, u, v, 1);
-}
-
-void add_undirected_edge(Graph *g, unsigned u, unsigned v) {
-  add_weighted_undirected_edge(g, u, v, 1);
-}
-
-void delete_first_directed_edge(Graph *g, unsigned u, unsigned v) {
-  if (!g || !g->edges || u >= g->size) return;
-  Edge **e = &g->edges[u];
-  while (*e) {
-    Edge *current = *e;
-    if (current->destination == v) {
-      *e = current->next;
-      free(current);
-      return;
-    }
-    e = &current->next;
-  }
-}
-
-void delete_first_undirected_edge(Graph *g, unsigned u, unsigned v) {
-  delete_first_directed_edge(g, u, v);
-  delete_first_directed_edge(g, v, u);
-}
-
-void delete_matching_directed_edges(Graph *g, unsigned u, unsigned v) {
-  if (!g || !g->edges || u >= g->size || v >= g->size) return;
-  Edge **e = &g->edges[u];
-  while (*e)
-    if ((*e)->destination == v) {
-      Edge *temporary = *e;
-      *e = (*e)->next;
-      free(temporary);
-    } else {
-      e = &(*e)->next;
-    }
-}
-
-void delete_matching_undirected_edges(Graph *g, unsigned u, unsigned v) {
-  delete_matching_directed_edges(g, u, v);
-  delete_matching_directed_edges(g, v, u);
-}
-
-void transfer_outgoing_edges(Graph *g, unsigned u, unsigned v) {
-  if (!g || !g->edges || u >= g->size || v >= g->size || u == v) return;
-  while (g->edges[v]) {
-    Edge *e = g->edges[v];
-    g->edges[v] = e->next;
-    e->next = g->edges[u];
-    g->edges[u] = e;
-  }
-}
-
-void transfer_incoming_edges(Graph *g, unsigned u, unsigned v) {
-  if (!g || !g->edges || u >= g->size || v >= g->size) return;
-  for (unsigned w = 0; w < g->size; w++)
-    for (Edge *e = g->edges[w]; e; e = e->next)
-      if (e->destination == v)
-        e->destination = u;
-}
-
-void transfer_undirected_edges(Graph *g, unsigned u, unsigned v) {
-  transfer_outgoing_edges(g, u, v);
-  transfer_incoming_edges(g, u, v);
-}
-
-void contract_vertices(Graph *g, unsigned u, unsigned v) {
-  if (!g || !g->edges || u >= g->size || v >= g->size || u == v) return;
-  delete_matching_undirected_edges(g, v, u);
-  transfer_undirected_edges(g, u, v);
-  for (unsigned w = v + 1; w < g->size; w++) g->edges[w - 1] = g->edges[w];
-  g->size--;
-  for (unsigned w = 0; w < g->size; w++)
-    for (Edge *e = g->edges[w]; e; e = e->next)
-      if (e->destination > v)
-        e->destination--;
-}
-
-void subdivideEdge(Graph *g, unsigned u, unsigned v) {
-  if (!g) return;
-  double weight = get_first_edge_weight(g, u, v);
-  delete_first_weighted_directed_edge(g, u, v, weight);
-  addVertex(g);
-  add_weighted_directed_edge(g, u, g->size - 1, weight / 2);
-  add_weighted_directed_edge(g, g->size - 1, v, weight / 2);
-}
-
-void add_weighted_directed_edge(Graph *g, unsigned u, unsigned v, double weight) {
-  if (!g || !g->edges || u >= g->size || v >= g->size || isnan(weight)) return;
-  Edge *e = malloc(sizeof(Edge));
-  if (!e) return;
-  e->destination = v;
-  e->weight = weight;
-  e->next = g->edges[u];
-  g->edges[u] = e;
-}
-
-void add_weighted_undirected_edge(Graph *g, unsigned u, unsigned v, double weight) {
-  add_weighted_directed_edge(g, u, v, weight);
-  add_weighted_directed_edge(g, v, u, weight);
-}
-
-void delete_first_weighted_directed_edge(Graph *g, unsigned u, unsigned v, double weight) {
-  if (!g || !g->edges || u >= g->size || v >= g->size) return;
-  Edge **e = &g->edges[u];
-  while (*e)
-    if ((*e)->destination == v && (*e)->weight == weight) {
-      Edge *temporary = *e;
-      *e = (*e)->next;
-      free(temporary);
-      break;
-    } else {
-      e = &(*e)->next;
-    }
-}
-
-void delete_first_weighted_undirected_edge(Graph *g, unsigned u, unsigned v, double weight) {
-  delete_first_weighted_directed_edge(g, u, v, weight);
-  delete_first_weighted_directed_edge(g, v, u, weight);
-}
-
-void delete_matching_weighted_directed_edges(Graph *g, unsigned u, unsigned v, double weight) {
-  if (!g || !g->edges || u >= g->size || v >= g->size) return;
-  Edge **e = &g->edges[u];
-  while (*e)
-    if ((*e)->destination == v && (*e)->weight == weight) {
-      Edge *temporary = *e;
-      *e = (*e)->next;
-      free(temporary);
-    } else {
-      e = &(*e)->next;
-    }
-}
-
-void delete_matching_weighted_undirected_edges(Graph *g, unsigned u, unsigned v, double weight) {
-  delete_matching_weighted_directed_edges(g, u, v, weight);
-  delete_matching_weighted_directed_edges(g, v, u, weight);
-}
-
-void fill_laplacian_matrix(const Graph *g, unsigned n, double L[n][n]) {
-  if (!is_valid(g) || !L) return;
-
-  for (unsigned u = 0; u < n; u++)
-    for (unsigned v = 0; v < n; v++)
-      L[u][v] = 0.0;
-
-  for (unsigned u = 0; u < n && u < g->size; u++)
-    for (Edge *e = g->edges[u]; e; e = e->next)
-      if (e->destination < n) {
-        L[u][u] += e->weight;
-        L[u][e->destination] -= e->weight;
-      }
 }
 
 
