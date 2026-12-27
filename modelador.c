@@ -357,6 +357,12 @@ typedef struct {
     bool traço_escultura_anterior;
     Entrada_Numérica entrada_numérica;
     Edição_Painel edição_painel;
+    size_t deslocamento_outliner;
+    size_t índice_renomear_outliner;
+    char texto_renomear[64];
+    size_t comprimento_renomear;
+    uint64_t último_clique_outliner_ms;
+    size_t último_índice_clicado_outliner;
 } Aplicação;
 
 constexpr double PI = 3.14159265358979323846;
@@ -2809,7 +2815,7 @@ bool malha_exportar_obj(const Malha *malha, const char *caminho_ficheiro) {
         return false;
     }
 
-    fprintf(ficheiro, "# Exportado pelo Modelador 3D Minimalista (C23)\n");
+    fprintf(ficheiro, "# Exportado pelo Modelador\n");
     fprintf(ficheiro, "o Objeto_Modelado\n\n");
 
     /* 1. Escrever posições dos vértices (v x y z) */
@@ -4910,6 +4916,95 @@ static void painel_desenhar_linha_vetor3(
     }
 }
 
+static void outliner_garantir_limites(Aplicação *app) {
+    size_t total = app->modelador.contagem_objetos;
+    constexpr size_t máx_visíveis = 6;
+    if (total <= máx_visíveis) {
+        app->deslocamento_outliner = 0;
+    } else if (app->deslocamento_outliner > total - máx_visíveis) {
+        app->deslocamento_outliner = total - máx_visíveis;
+    }
+}
+
+static void outliner_iniciar_renomear(Aplicação *app, size_t índice) {
+    if (índice >= app->modelador.contagem_objetos) return;
+    app->índice_renomear_outliner = índice;
+    app->comprimento_renomear = texto_anexar(
+        app->texto_renomear,
+        0,
+        sizeof(app->texto_renomear),
+        app->modelador.objetos[índice].nome
+    );
+    SDL_StartTextInput(app->janela);
+}
+
+static void outliner_terminar_renomear(Aplicação *app, bool confirmar) {
+    if (app->índice_renomear_outliner == SIZE_MAX) return;
+    if (confirmar && app->comprimento_renomear > 0 &&
+        app->índice_renomear_outliner < app->modelador.contagem_objetos) {
+        texto_anexar(
+            app->modelador.objetos[app->índice_renomear_outliner].nome,
+            0,
+            sizeof(app->modelador.objetos[app->índice_renomear_outliner].nome),
+            app->texto_renomear
+        );
+    }
+    app->índice_renomear_outliner = SIZE_MAX;
+    app->comprimento_renomear = 0;
+    app->texto_renomear[0] = '\0';
+    SDL_StopTextInput(app->janela);
+}
+
+static void renderizar_lista_outliner(Tela *tela, const Aplicação *app, int32_t x_in, int32_t y) {
+    const Modelador *mod = &app->modelador;
+    constexpr int32_t alt_lista = 132;
+    constexpr size_t máx_itens = 6;
+    int32_t larg_lista = LARGURA_PAINEL_LATERAL - 16;
+
+    tela_desenhar_retângulo_preenchido(tela, x_in, y, larg_lista, alt_lista, (Cor_RGBA){ .r = 21, .g = 23, .b = 27, .a = 255 });
+    tela_desenhar_contorno_retângulo(tela, x_in, y, larg_lista, alt_lista, (Cor_RGBA){ .r = 60, .g = 65, .b = 75, .a = 255 });
+
+    size_t início = app->deslocamento_outliner;
+    if (início > mod->contagem_objetos) início = 0;
+
+    for (size_t linha = 0; linha < máx_itens && (início + linha) < mod->contagem_objetos; ++linha) {
+        size_t i = início + linha;
+        int32_t iy = y + 4 + (int32_t)linha * 20;
+        bool ativo = (i == mod->índice_ativo);
+        bool a_renomear = (i == app->índice_renomear_outliner);
+
+        if (a_renomear) {
+            tela_desenhar_retângulo_preenchido(tela, x_in + 2, iy, larg_lista - 10, 18, (Cor_RGBA){ .r = 55, .g = 48, .b = 35, .a = 255 });
+            tela_desenhar_contorno_retângulo(tela, x_in + 2, iy, larg_lista - 10, 18, (Cor_RGBA){ .r = 255, .g = 175, .b = 60, .a = 255 });
+        } else if (ativo) {
+            tela_desenhar_retângulo_preenchido(tela, x_in + 2, iy, larg_lista - 10, 18, (Cor_RGBA){ .r = 65, .g = 52, .b = 35, .a = 255 });
+        }
+
+        const char *olho = mod->objetos[i].visível ? "[V]" : "[ ]";
+        tela_desenhar_texto(tela, x_in + 6, iy + 5, olho, (Cor_RGBA){ .r = 140, .g = 200, .b = 255, .a = 255 }, 1);
+
+        if (a_renomear) {
+            char buf[72];
+            size_t pos = texto_anexar(buf, 0, sizeof(buf), app->texto_renomear);
+            texto_anexar(buf, pos, sizeof(buf), "_");
+            tela_desenhar_texto(tela, x_in + 30, iy + 5, buf, (Cor_RGBA){ .r = 255, .g = 255, .b = 255, .a = 255 }, 1);
+        } else {
+            tela_desenhar_texto(tela, x_in + 30, iy + 5, mod->objetos[i].nome, (Cor_RGBA){ .r = 230, .g = 235, .b = 240, .a = 255 }, 1);
+        }
+    }
+
+    if (mod->contagem_objetos > máx_itens) {
+        int32_t pista_x = x_in + larg_lista - 6;
+        int32_t pista_y = y + 3;
+        int32_t pista_alt = alt_lista - 6;
+        int32_t barra_alt = (int32_t)((máx_itens * (size_t)pista_alt) / mod->contagem_objetos);
+        if (barra_alt < 12) barra_alt = 12;
+        size_t máx_desl = mod->contagem_objetos - máx_itens;
+        int32_t barra_y = pista_y + (int32_t)((início * (size_t)(pista_alt - barra_alt)) / máx_desl);
+        tela_desenhar_retângulo_preenchido(tela, pista_x, barra_y, 4, barra_alt, (Cor_RGBA){ .r = 120, .g = 130, .b = 145, .a = 255 });
+    }
+}
+
 static void renderizar_painel_lateral(Tela *tela, const Aplicação *app) {
     const Modelador *mod = &app->modelador;
     int32_t x0 = (int32_t)viewport_largura_útil(tela);
@@ -4923,28 +5018,11 @@ static void renderizar_painel_lateral(Tela *tela, const Aplicação *app) {
     int32_t x_in = x0 + 8;
     int32_t y = y0 + 8;
 
-    /* 1. SECÇÃO: CENA (OUTLINER) */
     tela_desenhar_texto(tela, x_in, y, "CENA (OBJETOS)", (Cor_RGBA){ .r = 255, .g = 180, .b = 70, .a = 255 }, 1);
     y += 14;
-    int32_t alt_lista = 132;
-    tela_desenhar_retângulo_preenchido(tela, x_in, y, LARGURA_PAINEL_LATERAL - 16, alt_lista, (Cor_RGBA){ .r = 21, .g = 23, .b = 27, .a = 255 });
-    tela_desenhar_contorno_retângulo(tela, x_in, y, LARGURA_PAINEL_LATERAL - 16, alt_lista, (Cor_RGBA){ .r = 60, .g = 65, .b = 75, .a = 255 });
+    renderizar_lista_outliner(tela, app, x_in, y);
+    y += 132 + 12;
 
-    size_t máx_itens = 6;
-    for (size_t i = 0; i < mod->contagem_objetos && i < máx_itens; ++i) {
-        int32_t iy = y + 4 + (int32_t)i * 20;
-        bool ativo = (i == mod->índice_ativo);
-        if (ativo) {
-            tela_desenhar_retângulo_preenchido(tela, x_in + 2, iy, LARGURA_PAINEL_LATERAL - 20, 18, (Cor_RGBA){ .r = 65, .g = 52, .b = 35, .a = 255 });
-        }
-        const char *olho = mod->objetos[i].visível ? "[V]" : "[ ]";
-        tela_desenhar_texto(tela, x_in + 6, iy + 5, olho, (Cor_RGBA){ .r = 140, .g = 200, .b = 255, .a = 255 }, 1);
-        tela_desenhar_texto(tela, x_in + 30, iy + 5, mod->objetos[i].nome, (Cor_RGBA){ .r = 230, .g = 235, .b = 240, .a = 255 }, 1);
-    }
-
-    y += alt_lista + 12;
-
-    /* 2. SECÇÃO: PROPRIEDADES DO OBJETO ATIVO */
     tela_desenhar_texto(tela, x_in, y, "PROPRIEDADES", (Cor_RGBA){ .r = 255, .g = 180, .b = 70, .a = 255 }, 1);
     y += 14;
 
@@ -4956,7 +5034,6 @@ static void renderizar_painel_lateral(Tela *tela, const Aplicação *app) {
         painel_desenhar_linha_vetor3(tela, app, x_in, y, "ESCALA", CAMPO_ESC_X, CAMPO_ESC_Y, CAMPO_ESC_Z);
         y += 46;
 
-        /* 3. SECÇÃO: COR DO MATERIAL / FACES */
         tela_desenhar_texto(tela, x_in, y, "COR FACE / OBJETO", (Cor_RGBA){ .r = 185, .g = 192, .b = 204, .a = 255 }, 1);
         y += 14;
         const Cor_RGBA paleta[6] = {
@@ -4975,7 +5052,6 @@ static void renderizar_painel_lateral(Tela *tela, const Aplicação *app) {
         y += 30;
     }
 
-    /* 4. SECÇÃO: ESCULTURA */
     tela_desenhar_texto(tela, x_in, y, "ESCULTURA", (Cor_RGBA){ .r = 255, .g = 180, .b = 70, .a = 255 }, 1);
     y += 14;
     const Tipo_Campo_Painel campos_esc[2] = { CAMPO_ESCULTURA_RAIO, CAMPO_ESCULTURA_FORÇA };
@@ -5025,11 +5101,48 @@ static void painel_aplicar_cor_seleção(Aplicação *app, Cor_RGBA cor) {
     histórico_registar(ativo);
 }
 
+static bool outliner_verificar_clique(Aplicação *app, int32_t rx, int32_t ry, int32_t x_in, int32_t y) {
+    Modelador *mod = &app->modelador;
+    outliner_garantir_limites(app);
+    size_t início = app->deslocamento_outliner;
+
+    for (size_t linha = 0; linha < 6 && (início + linha) < mod->contagem_objetos; ++linha) {
+        size_t i = início + linha;
+        int32_t iy = y + 4 + (int32_t)linha * 20;
+        if (!ponto_dentro_caixa(rx, ry, x_in + 2, iy, x_in + LARGURA_PAINEL_LATERAL - 18, iy + 17)) {
+            continue;
+        }
+
+        if (rx <= x_in + 28) {
+            outliner_terminar_renomear(app, true);
+            mod->objetos[i].visível = !mod->objetos[i].visível;
+            return true;
+        }
+
+        if (app->índice_renomear_outliner != i) {
+            outliner_terminar_renomear(app, true);
+            modelador_limpar_seleção_objetos(mod);
+            mod->objetos[i].selecionado = true;
+            mod->índice_ativo = i;
+
+            uint64_t agora = SDL_GetTicks();
+            if (app->último_índice_clicado_outliner == i && (agora - app->último_clique_outliner_ms) <= 400) {
+                outliner_iniciar_renomear(app, i);
+            }
+            app->último_clique_outliner_ms = agora;
+            app->último_índice_clicado_outliner = i;
+        }
+        return true;
+    }
+    return false;
+}
+
 static bool painel_lateral_verificar_clique(Aplicação *app) {
     Modelador *mod = &app->modelador;
     int32_t x0 = (int32_t)viewport_largura_útil(&mod->tela);
     if (mod->rato.x < x0 || mod->rato.y < ALTURA_BARRA_SUPERIOR) {
         app->edição_painel.campo_ativo = CAMPO_NENHUM;
+        outliner_terminar_renomear(app, true);
         return false;
     }
 
@@ -5038,22 +5151,12 @@ static bool painel_lateral_verificar_clique(Aplicação *app) {
     int32_t x_in = x0 + 8;
     int32_t y = ALTURA_BARRA_SUPERIOR + 22;
 
-    /* 1. Cliques na lista de objetos da Cena */
-    for (size_t i = 0; i < mod->contagem_objetos && i < 6; ++i) {
-        int32_t iy = y + 4 + (int32_t)i * 20;
-        if (ponto_dentro_caixa(rx, ry, x_in + 2, iy, x_in + LARGURA_PAINEL_LATERAL - 18, iy + 17)) {
-            if (rx <= x_in + 28) {
-                mod->objetos[i].visível = !mod->objetos[i].visível;
-            } else {
-                modelador_limpar_seleção_objetos(mod);
-                mod->objetos[i].selecionado = true;
-                mod->índice_ativo = i;
-            }
-            app->edição_painel.campo_ativo = CAMPO_NENHUM;
-            return true;
-        }
+    if (outliner_verificar_clique(app, rx, ry, x_in, y)) {
+        app->edição_painel.campo_ativo = CAMPO_NENHUM;
+        return true;
     }
 
+    outliner_terminar_renomear(app, true);
     y += 144 + 14;
     const Tipo_Campo_Painel grupos[3][3] = {
         { CAMPO_POS_X, CAMPO_POS_Y, CAMPO_POS_Z },
@@ -5077,7 +5180,6 @@ static bool painel_lateral_verificar_clique(Aplicação *app) {
         }
         y += 126 + 14;
 
-        /* Cliques na paleta de cores */
         const Cor_RGBA paleta[6] = {
             { .r = 185, .g = 190, .b = 200, .a = 255 },
             { .r = 215, .g = 75,  .b = 75,  .a = 255 },
@@ -5097,7 +5199,6 @@ static bool painel_lateral_verificar_clique(Aplicação *app) {
         y += 30;
     }
 
-    /* Cliques nos campos de Escultura */
     y += 14;
     const Tipo_Campo_Painel campos_esc[2] = { CAMPO_ESCULTURA_RAIO, CAMPO_ESCULTURA_FORÇA };
     int32_t larg_esc = (LARGURA_PAINEL_LATERAL - 20) / 2;
@@ -5931,7 +6032,7 @@ static void janela_atualizar_título(const Aplicação *app) {
         return;
     }
 
-    pos = texto_anexar(título, pos, sizeof(título), "Modelador 3D  |  Objetos: ");
+    pos = texto_anexar(título, pos, sizeof(título), "Modelador  |  Objetos: ");
     pos = texto_anexar_inteiro(título, pos, sizeof(título), mod->contagem_objetos);
     pos = texto_anexar(título, pos, sizeof(título), "  |  Ativo: ");
     pos = texto_anexar(título, pos, sizeof(título), ativo ? ativo->nome : "Nenhum");
@@ -5951,13 +6052,16 @@ static void janela_atualizar_título(const Aplicação *app) {
 }
 
 static bool aplicação_inicializar(Aplicação *app, uint32_t largura, uint32_t altura) {
-    *app = (Aplicação){ 0 };
+    *app = (Aplicação){
+        .índice_renomear_outliner = SIZE_MAX,
+        .último_índice_clicado_outliner = SIZE_MAX
+    };
 
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         return false;
     }
 
-    app->janela = SDL_CreateWindow("Modelador 3D Minimalista (C23)", (int)largura, (int)altura, SDL_WINDOW_RESIZABLE);
+    app->janela = SDL_CreateWindow("Modelador", (int)largura, (int)altura, SDL_WINDOW_RESIZABLE);
     if (!app->janela) return false;
 
     app->renderizador_sdl = SDL_CreateRenderer(app->janela, nullptr);
@@ -7039,8 +7143,52 @@ static bool aplicação_processar_atalhos_ctrl(Aplicação *app, SDL_KeyboardEve
     return false;
 }
 
+static void outliner_anexar_texto_utf8(Aplicação *app, const char *entrada) {
+    if (app->índice_renomear_outliner == SIZE_MAX || !entrada) return;
+    const uint8_t *p = (const uint8_t *)entrada;
+
+    while (*p != 0) {
+        size_t bytes_char = 1;
+        if ((*p & 0xE0) == 0xC0 && (p[1] & 0xC0) == 0x80) bytes_char = 2;
+        else if ((*p & 0xF0) == 0xE0) bytes_char = 3;
+        else if ((*p & 0xF8) == 0xF0) bytes_char = 4;
+
+        if (*p >= 32 && app->comprimento_renomear + bytes_char < sizeof(app->texto_renomear)) {
+            for (size_t b = 0; b < bytes_char; ++b) {
+                app->texto_renomear[app->comprimento_renomear++] = (char)p[b];
+            }
+            app->texto_renomear[app->comprimento_renomear] = '\0';
+        }
+        p += bytes_char;
+    }
+}
+
+static bool outliner_processar_tecla(Aplicação *app, SDL_KeyboardEvent tecla) {
+    if (app->índice_renomear_outliner == SIZE_MAX) return false;
+
+    if (tecla.key == SDLK_ESCAPE) {
+        outliner_terminar_renomear(app, false);
+        return true;
+    }
+    if (tecla.key == SDLK_RETURN || tecla.key == SDLK_KP_ENTER) {
+        outliner_terminar_renomear(app, true);
+        return true;
+    }
+    if (tecla.key == SDLK_BACKSPACE) {
+        while (app->comprimento_renomear > 0) {
+            uint8_t último = (uint8_t)app->texto_renomear[--app->comprimento_renomear];
+            app->texto_renomear[app->comprimento_renomear] = '\0';
+            if ((último & 0xC0) != 0x80) break; /* Recua um ponto de código UTF-8 inteiro */
+        }
+        return true;
+    }
+    return true;
+}
+
 static void aplicação_processar_teclado(Aplicação *app, SDL_KeyboardEvent tecla) {
-    if (painel_lateral_processar_tecla(app, tecla) || entrada_numérica_processar_tecla(app, tecla)) {
+    if (outliner_processar_tecla(app, tecla) ||
+        painel_lateral_processar_tecla(app, tecla) ||
+        entrada_numérica_processar_tecla(app, tecla)) {
         return;
     }
 
@@ -7049,6 +7197,11 @@ static void aplicação_processar_teclado(Aplicação *app, SDL_KeyboardEvent te
     bool ctrl = (tecla.mod & SDL_KMOD_CTRL) != 0;
     bool shift = (tecla.mod & SDL_KMOD_SHIFT) != 0;
     bool alt = (tecla.mod & SDL_KMOD_ALT) != 0;
+
+    if (ctrl && tecla.key == SDLK_F2 && ativo) {
+        outliner_iniciar_renomear(app, mod->índice_ativo);
+        return;
+    }
 
     if ((ctrl && aplicação_processar_atalhos_ctrl(app, tecla)) || aplicação_processar_tecla_escultura(mod, tecla.key)) {
         return;
@@ -7191,6 +7344,7 @@ static void aplicação_processar_eventos(Aplicação *app) {
                     mod->rato.x = (int32_t)evento.button.x;
                     mod->rato.y = (int32_t)evento.button.y;
                     if (mod->rato.y < ALTURA_BARRA_SUPERIOR) {
+                        outliner_terminar_renomear(app, true);
                         Ação_Barra ação = barra_superior_verificar_clique(mod);
                         if (ação != AÇÃO_NENHUMA) {
                             aplicação_executar_ação_barra(app, ação);
@@ -7209,8 +7363,23 @@ static void aplicação_processar_eventos(Aplicação *app) {
                 if (evento.button.button == SDL_BUTTON_MIDDLE) mod->rato.botão_meio = false;
                 break;
 
-            case SDL_EVENT_MOUSE_WHEEL:
-                mod->rato.roda += evento.wheel.y;
+            case SDL_EVENT_MOUSE_WHEEL: {
+                int32_t x0 = (int32_t)viewport_largura_útil(&mod->tela);
+                if (ponto_dentro_caixa(mod->rato.x, mod->rato.y, x0 + 8, ALTURA_BARRA_SUPERIOR + 22, x0 + LARGURA_PAINEL_LATERAL - 8, ALTURA_BARRA_SUPERIOR + 154)) {
+                    if (evento.wheel.y > 0.0f && app->deslocamento_outliner > 0) {
+                        app->deslocamento_outliner--;
+                    } else if (evento.wheel.y < 0.0f) {
+                        app->deslocamento_outliner++;
+                        outliner_garantir_limites(app);
+                    }
+                } else {
+                    mod->rato.roda += evento.wheel.y;
+                }
+                break;
+            }
+
+            case SDL_EVENT_TEXT_INPUT:
+                outliner_anexar_texto_utf8(app, evento.text.text);
                 break;
 
             case SDL_EVENT_KEY_DOWN:
@@ -7221,6 +7390,7 @@ static void aplicação_processar_eventos(Aplicação *app) {
                 break;
         }
     }
+    outliner_garantir_limites(app);
 }
 
 static void aplicação_atualizar_e_renderizar(Aplicação *app) {
