@@ -126,13 +126,6 @@ bool is_source(const Graph *g, unsigned v);
 bool is_sink(const Graph *g, unsigned v);
 bool is_source_leaf(const Graph *g, unsigned v);
 bool is_sink_leaf(const Graph *g, unsigned v);
-bool is_proper_coloring(const Graph *g, const unsigned *coloring);
-bool is_proper_edge_coloring(const Graph *g, const unsigned *coloring);
-bool is_star_coloring(const Graph *g, const unsigned *coloring);
-bool is_acyclic_coloring(const Graph *g, const unsigned *coloring);
-bool is_hadwiger_partition(const Graph *g, const unsigned *partition);
-bool hasConstantWeights(const Graph *g, double x);
-bool isDense(const Graph *g, double threshold);
 bool isUniversalSource(const Graph *g, unsigned v);
 bool isUniversalSink(const Graph *g, unsigned v);
 bool isDirectedLeaf(const Graph *g, unsigned v);
@@ -150,6 +143,13 @@ bool is_undirected_bridge(const Graph *g, unsigned u, unsigned v);
 bool is_triangle(const Graph *g, unsigned u, unsigned v, unsigned w);
 bool has_weighted_directed_edge(const Graph *g, unsigned u, unsigned v, double weight);
 bool hasWeightedUndirectedEdge(const Graph *g, unsigned u, unsigned v, double weight);
+bool is_proper_coloring(const Graph *g, const unsigned *coloring);
+bool is_proper_edge_coloring(const Graph *g, const unsigned *coloring);
+bool is_star_coloring(const Graph *g, const unsigned *coloring);
+bool is_acyclic_coloring(const Graph *g, const unsigned *coloring);
+bool is_hadwiger_partition(const Graph *g, const unsigned *partition);
+bool hasConstantWeights(const Graph *g, double x);
+bool isDense(const Graph *g, double threshold);
 bool dijkstra_shortest_paths(const Graph *g, unsigned source, double dist[], unsigned prev[], unsigned count[]);
 bool floyd_warshall_with_paths(const Graph *g, unsigned n, double dist[n][n], unsigned next[n][n]);
 bool is_clique(const Graph *g, const bool *set);
@@ -2064,125 +2064,6 @@ bool is_sink_leaf(const Graph *g, unsigned v) {
   return get_out_degree(g, v) == 0 && getInDegree(g, v) == 1;
 }
 
-bool is_proper_coloring(const Graph *g, const unsigned *coloring) {
-  if (!g || (g->size > 0 && (!g->edges || !coloring))) return false;
-  for (unsigned v = 0; v < g->size; v++)
-    for (Edge *e = g->edges[v]; e; e = e->next)
-      if (e->destination >= g->size || coloring[v] == coloring[e->destination])
-        return false;
-  return true;
-}
-
-bool is_proper_edge_coloring(const Graph *g, const unsigned *coloring) {
-  if (!g || (g->size > 0 && (!g->edges || !coloring))) return false;
-  unsigned i = 0;
-  for (unsigned u = 0; u < g->size; u++)
-    for (Edge *e1 = g->edges[u]; e1; e1 = e1->next) {
-      if (u == e1->destination) return false;
-      if (u > e1->destination) continue;
-      unsigned j = 0;
-      for (unsigned v = 0; v < g->size; v++)
-        for (Edge *e2 = g->edges[v]; e2; e2 = e2->next) {
-          if (v > e2->destination) continue;
-          if (i < j && coloring[i] == coloring[j])
-            if (u == v || u == e2->destination || e1->destination == v || e1->destination == e2->destination)
-              return false;
-          j++;
-        }
-      i++;
-    }
-  return true;
-}
-
-bool is_star_coloring(const Graph *g, const unsigned *coloring) {
-  if (!is_valid(g) || (g->size > 0 && !coloring)) return false;
-  if (!is_proper_coloring(g, coloring)) return false;
-
-  for (unsigned a = 0; a < g->size; a++)
-    for (Edge *e1 = g->edges[a]; e1; e1 = e1->next) {
-      unsigned b = e1->destination;
-      if (b == a) continue;
-      for (Edge *e2 = g->edges[b]; e2; e2 = e2->next) {
-        unsigned c = e2->destination;
-        if (c == a || c == b || coloring[c] != coloring[a]) continue;
-        for (Edge *e3 = g->edges[c]; e3; e3 = e3->next) {
-          unsigned d = e3->destination;
-          if (d != a && d != b && d != c && coloring[d] == coloring[b])
-            return false;
-        }
-      }
-    }
-
-  return true;
-}
-
-static bool has_bicolored_cycle_dfs(const Graph *g, const unsigned *coloring, unsigned u, unsigned parent, unsigned c1, unsigned c2, bool *visited) {
-  visited[u] = true;
-  for (Edge *e = g->edges[u]; e; e = e->next) {
-    unsigned v = e->destination;
-    if (v == parent || (coloring[v] != c1 && coloring[v] != c2)) continue;
-    if (visited[v]) return true;
-    if (has_bicolored_cycle_dfs(g, coloring, v, u, c1, c2, visited)) return true;
-  }
-  return false;
-}
-
-bool is_acyclic_coloring(const Graph *g, const unsigned *coloring) {
-  if (!is_valid(g) || (g->size > 0 && !coloring)) return false;
-  if (!is_proper_coloring(g, coloring)) return false;
-
-  bool visited[g->size];
-  for (unsigned u = 0; u < g->size; u++)
-    for (unsigned v = u + 1; v < g->size; v++) {
-      if (coloring[u] == coloring[v]) continue;
-      for (unsigned i = 0; i < g->size; i++) visited[i] = false;
-      if (has_bicolored_cycle_dfs(g, coloring, u, UINT_MAX, coloring[u], coloring[v], visited))
-        return false;
-    }
-
-  return true;
-}
-
-bool is_hadwiger_partition(const Graph *g, const unsigned *partition) {
-  unsigned k = get_max_array_value(g->size, partition) + 1;
-  for (unsigned c = 0; c < k; c++) {
-    bool in_partition[g->size];
-    bool has_vertex = false;
-    for (unsigned v = 0; v < g->size; v++) {
-      in_partition[v] = (partition[v] == c);
-      if (in_partition[v]) has_vertex = true;
-    }
-    if (!has_vertex) return false;
-    Graph *sub = create_induced_subgraph(g, in_partition);
-    bool conn = is_connected(sub);
-    delete_graph(sub);
-    if (!conn) return false;
-  }
-  for (unsigned c1 = 0; c1 < k; c1++)
-    for (unsigned c2 = c1 + 1; c2 < k; c2++) {
-      bool adjacent = false;
-      for (unsigned u = 0; u < g->size && !adjacent; u++)
-        if (partition[u] == c1)
-          for (unsigned v = 0; v < g->size && !adjacent; v++)
-            if (partition[v] == c2 && has_undirected_edge(g, u, v)) adjacent = true;
-      if (!adjacent) return false;
-    }
-  return true;
-}
-
-bool hasConstantWeights(const Graph *g, double weight) {
-  if (!g || !g->edges) return true;
-  for (unsigned v = 0; v < g->size; v++)
-    for (Edge *e = g->edges[v]; e; e = e->next)
-      if (e->weight != weight)
-        return false;
-  return true;
-}
-
-bool isDense(const Graph *g, double threshold) {
-  return !g || count_directed_edges(g) >= threshold * g->size * (g->size - 1);
-}
-
 bool isUniversalSource(const Graph *g, unsigned v) {
   return g && getInDegree(g, v) == 0 && get_out_degree(g, v) == g->size - 1;
 }
@@ -2300,6 +2181,125 @@ bool has_weighted_directed_edge(const Graph *g, unsigned u, unsigned v, double w
 
 bool hasWeightedUndirectedEdge(const Graph *g, unsigned u, unsigned v, double weight) {
   return has_weighted_directed_edge(g, u, v, weight) && has_weighted_directed_edge(g, v, u, weight);
+}
+
+bool is_proper_coloring(const Graph *g, const unsigned *coloring) {
+  if (!g || (g->size > 0 && (!g->edges || !coloring))) return false;
+  for (unsigned v = 0; v < g->size; v++)
+    for (Edge *e = g->edges[v]; e; e = e->next)
+      if (e->destination >= g->size || coloring[v] == coloring[e->destination])
+        return false;
+  return true;
+}
+
+bool is_proper_edge_coloring(const Graph *g, const unsigned *coloring) {
+  if (!g || (g->size > 0 && (!g->edges || !coloring))) return false;
+  unsigned i = 0;
+  for (unsigned u = 0; u < g->size; u++)
+    for (Edge *e1 = g->edges[u]; e1; e1 = e1->next) {
+      if (u == e1->destination) return false;
+      if (u > e1->destination) continue;
+      unsigned j = 0;
+      for (unsigned v = 0; v < g->size; v++)
+        for (Edge *e2 = g->edges[v]; e2; e2 = e2->next) {
+          if (v > e2->destination) continue;
+          if (i < j && coloring[i] == coloring[j])
+            if (u == v || u == e2->destination || e1->destination == v || e1->destination == e2->destination)
+              return false;
+          j++;
+        }
+      i++;
+    }
+  return true;
+}
+
+bool is_star_coloring(const Graph *g, const unsigned *coloring) {
+  if (!is_valid(g) || (g->size > 0 && !coloring)) return false;
+  if (!is_proper_coloring(g, coloring)) return false;
+
+  for (unsigned a = 0; a < g->size; a++)
+    for (Edge *e1 = g->edges[a]; e1; e1 = e1->next) {
+      unsigned b = e1->destination;
+      if (b == a) continue;
+      for (Edge *e2 = g->edges[b]; e2; e2 = e2->next) {
+        unsigned c = e2->destination;
+        if (c == a || c == b || coloring[c] != coloring[a]) continue;
+        for (Edge *e3 = g->edges[c]; e3; e3 = e3->next) {
+          unsigned d = e3->destination;
+          if (d != a && d != b && d != c && coloring[d] == coloring[b])
+            return false;
+        }
+      }
+    }
+
+  return true;
+}
+
+static bool has_bicolored_cycle_dfs(const Graph *g, const unsigned *coloring, unsigned u, unsigned parent, unsigned c1, unsigned c2, bool *visited) {
+  visited[u] = true;
+  for (Edge *e = g->edges[u]; e; e = e->next) {
+    unsigned v = e->destination;
+    if (v == parent || (coloring[v] != c1 && coloring[v] != c2)) continue;
+    if (visited[v]) return true;
+    if (has_bicolored_cycle_dfs(g, coloring, v, u, c1, c2, visited)) return true;
+  }
+  return false;
+}
+
+bool is_acyclic_coloring(const Graph *g, const unsigned *coloring) {
+  if (!is_valid(g) || (g->size > 0 && !coloring)) return false;
+  if (!is_proper_coloring(g, coloring)) return false;
+
+  bool visited[g->size];
+  for (unsigned u = 0; u < g->size; u++)
+    for (unsigned v = u + 1; v < g->size; v++) {
+      if (coloring[u] == coloring[v]) continue;
+      for (unsigned i = 0; i < g->size; i++) visited[i] = false;
+      if (has_bicolored_cycle_dfs(g, coloring, u, UINT_MAX, coloring[u], coloring[v], visited))
+        return false;
+    }
+
+  return true;
+}
+
+bool is_hadwiger_partition(const Graph *g, const unsigned *partition) {
+  unsigned k = get_max_array_value(g->size, partition) + 1;
+  for (unsigned c = 0; c < k; c++) {
+    bool in_partition[g->size];
+    bool has_vertex = false;
+    for (unsigned v = 0; v < g->size; v++) {
+      in_partition[v] = (partition[v] == c);
+      if (in_partition[v]) has_vertex = true;
+    }
+    if (!has_vertex) return false;
+    Graph *sub = create_induced_subgraph(g, in_partition);
+    bool conn = is_connected(sub);
+    delete_graph(sub);
+    if (!conn) return false;
+  }
+  for (unsigned c1 = 0; c1 < k; c1++)
+    for (unsigned c2 = c1 + 1; c2 < k; c2++) {
+      bool adjacent = false;
+      for (unsigned u = 0; u < g->size && !adjacent; u++)
+        if (partition[u] == c1)
+          for (unsigned v = 0; v < g->size && !adjacent; v++)
+            if (partition[v] == c2 && has_undirected_edge(g, u, v)) adjacent = true;
+      if (!adjacent) return false;
+    }
+  return true;
+}
+
+bool hasConstantWeights(const Graph *g, double weight) {
+  if (!g || !g->edges) return true;
+  for (unsigned v = 0; v < g->size; v++)
+    for (Edge *e = g->edges[v]; e; e = e->next)
+      if (e->weight != weight)
+        return false;
+  return true;
+}
+
+bool isDense(const Graph *g, double threshold) {
+  return !g || count_directed_edges(g) >= threshold * g->size * (g->size - 1);
 }
 
 bool dijkstra_shortest_paths(const Graph *g, unsigned source, double dist[], unsigned prev[], unsigned count[]) {
