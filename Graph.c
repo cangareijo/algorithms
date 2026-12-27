@@ -121,6 +121,11 @@ bool is_triangle_free(const Graph *g);
 
 bool isKRegular(const Graph *g, unsigned k);
 bool is_k_connected(const Graph *g, unsigned k);
+bool is_isolated(const Graph *g, unsigned v);
+bool is_source(const Graph *g, unsigned v);
+bool is_sink(const Graph *g, unsigned v);
+bool is_source_leaf(const Graph *g, unsigned v);
+bool is_sink_leaf(const Graph *g, unsigned v);
 bool is_proper_coloring(const Graph *g, const unsigned *coloring);
 bool is_proper_edge_coloring(const Graph *g, const unsigned *coloring);
 bool is_star_coloring(const Graph *g, const unsigned *coloring);
@@ -128,11 +133,6 @@ bool is_acyclic_coloring(const Graph *g, const unsigned *coloring);
 bool is_hadwiger_partition(const Graph *g, const unsigned *partition);
 bool hasConstantWeights(const Graph *g, double x);
 bool isDense(const Graph *g, double threshold);
-bool isIsolated(const Graph *g, unsigned v);
-bool is_source(const Graph *g, unsigned v);
-bool is_sink(const Graph *g, unsigned v);
-bool is_source_leaf(const Graph *g, unsigned v);
-bool is_sink_leaf(const Graph *g, unsigned v);
 bool isUniversalSource(const Graph *g, unsigned v);
 bool isUniversalSink(const Graph *g, unsigned v);
 bool isDirectedLeaf(const Graph *g, unsigned v);
@@ -2044,6 +2044,26 @@ bool is_k_connected(const Graph *g, unsigned k) {
   return g && g->size > k && calculate_vertex_connectivity(g) >= k;
 }
 
+bool is_isolated(const Graph *g, unsigned v) {
+  return get_out_degree(g, v) == 0 && getInDegree(g, v) == 0;
+}
+
+bool is_source(const Graph *g, unsigned v) {
+  return getInDegree(g, v) == 0 && get_out_degree(g, v) > 0;
+}
+
+bool is_sink(const Graph *g, unsigned v) {
+  return get_out_degree(g, v) == 0 && getInDegree(g, v) > 0;
+}
+
+bool is_source_leaf(const Graph *g, unsigned v) {
+  return getInDegree(g, v) == 0 && get_out_degree(g, v) == 1;
+}
+
+bool is_sink_leaf(const Graph *g, unsigned v) {
+  return get_out_degree(g, v) == 0 && getInDegree(g, v) == 1;
+}
+
 bool is_proper_coloring(const Graph *g, const unsigned *coloring) {
   if (!g || (g->size > 0 && (!g->edges || !coloring))) return false;
   for (unsigned v = 0; v < g->size; v++)
@@ -2161,26 +2181,6 @@ bool hasConstantWeights(const Graph *g, double weight) {
 
 bool isDense(const Graph *g, double threshold) {
   return !g || count_directed_edges(g) >= threshold * g->size * (g->size - 1);
-}
-
-bool isIsolated(const Graph *g, unsigned v) {
-  return get_out_degree(g, v) == 0 && getInDegree(g, v) == 0;
-}
-
-bool is_source(const Graph *g, unsigned v) {
-  return getInDegree(g, v) == 0 && get_out_degree(g, v) > 0;
-}
-
-bool is_sink(const Graph *g, unsigned v) {
-  return get_out_degree(g, v) == 0 && getInDegree(g, v) > 0;
-}
-
-bool is_source_leaf(const Graph *g, unsigned v) {
-  return getInDegree(g, v) == 0 && get_out_degree(g, v) == 1;
-}
-
-bool is_sink_leaf(const Graph *g, unsigned v) {
-  return get_out_degree(g, v) == 0 && getInDegree(g, v) == 1;
 }
 
 bool isUniversalSource(const Graph *g, unsigned v) {
@@ -2911,7 +2911,7 @@ bool is_isomorphism(const Graph *g1, const Graph *g2, const unsigned *mapping) {
   if (!g) return nullptr;
   bool *isolated = calloc(g->size, sizeof(bool));
   if (!isolated) return nullptr;
-  for (unsigned v = 0; v < g->size; v++) isolated[v] = isIsolated(g, v);
+  for (unsigned v = 0; v < g->size; v++) isolated[v] = is_isolated(g, v);
   return isolated;
 }
 
@@ -5196,7 +5196,7 @@ unsigned count_isolated_vertices(const Graph *g) {
   if (!g) return 0;
   unsigned count = 0;
   for (unsigned v = 0; v < g->size; v++)
-    if (isIsolated(g, v))
+    if (is_isolated(g, v))
       count++;
   return count;
 }
