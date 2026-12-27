@@ -192,7 +192,7 @@ typedef struct {
     float passo_x_w2, passo_y_w2;
     float dz_dx, dinv_w_dx;
     float duw_dx, dvw_dx;
-    float dluz_dx, despecular_dx;
+    float dluz_dx;
     uint32_t cor;
     TipoTextura textura;
     float tempo;
@@ -202,13 +202,12 @@ typedef struct {
     Vetor4 posição;
     PontoPlano2D uv;
     float luz;
-    float especular;
 } VérticeProjeção;
 
 typedef struct {
     float x, y, z, inv_w;
     float u_sobre_w, v_sobre_w;
-    float luz_sobre_w, especular_sobre_w;
+    float luz_sobre_w;
 } VérticeEcrã;
 
 typedef struct {
@@ -927,18 +926,17 @@ static GradientesTriângulo calcular_gradientes_triângulo(
     float db2_dx = px_w2 * inv_área;
 
     return (GradientesTriângulo){
-        .passo_x_w0    = px_w0, .passo_y_w0 = py_w0,
-        .passo_x_w1    = px_w1, .passo_y_w1 = py_w1,
-        .passo_x_w2    = px_w2, .passo_y_w2 = py_w2,
-        .dz_dx         = db0_dx * v0.z               + db1_dx * v1.z               + db2_dx * v2.z,
-        .dinv_w_dx     = db0_dx * v0.inv_w           + db1_dx * v1.inv_w           + db2_dx * v2.inv_w,
-        .duw_dx        = db0_dx * v0.u_sobre_w       + db1_dx * v1.u_sobre_w       + db2_dx * v2.u_sobre_w,
-        .dvw_dx        = db0_dx * v0.v_sobre_w       + db1_dx * v1.v_sobre_w       + db2_dx * v2.v_sobre_w,
-        .dluz_dx       = db0_dx * v0.luz_sobre_w     + db1_dx * v1.luz_sobre_w     + db2_dx * v2.luz_sobre_w,
-        .despecular_dx = db0_dx * v0.especular_sobre_w + db1_dx * v1.especular_sobre_w + db2_dx * v2.especular_sobre_w,
-        .cor           = cor,
-        .textura       = textura,
-        .tempo         = tempo
+        .passo_x_w0 = px_w0, .passo_y_w0 = py_w0,
+        .passo_x_w1 = px_w1, .passo_y_w1 = py_w1,
+        .passo_x_w2 = px_w2, .passo_y_w2 = py_w2,
+        .dz_dx      = db0_dx * v0.z           + db1_dx * v1.z           + db2_dx * v2.z,
+        .dinv_w_dx  = db0_dx * v0.inv_w       + db1_dx * v1.inv_w       + db2_dx * v2.inv_w,
+        .duw_dx     = db0_dx * v0.u_sobre_w   + db1_dx * v1.u_sobre_w   + db2_dx * v2.u_sobre_w,
+        .dvw_dx     = db0_dx * v0.v_sobre_w   + db1_dx * v1.v_sobre_w   + db2_dx * v2.v_sobre_w,
+        .dluz_dx    = db0_dx * v0.luz_sobre_w + db1_dx * v1.luz_sobre_w + db2_dx * v2.luz_sobre_w,
+        .cor        = cor,
+        .textura    = textura,
+        .tempo      = tempo
     };
 }
 
@@ -958,6 +956,19 @@ static inline uint32_t aplicar_luz_gouraud_especular(
     return (r << 24) | (g << 16) | (b << 8) | a;
 }
 
+// Função auxiliar estática para modular os canais RGB de uma cor RGBA8888 pela intensidade da luz
+static inline uint32_t aplicar_iluminação_rgba(uint32_t cor, float intensidade) {
+    // Garante uma luz ambiente mínima de 25% para que as faces na sombra não fiquem totalmente pretas
+    float fator = limitar(intensidade, 0.25f, 1.0f);
+
+    uint32_t r = (uint32_t)((float)((cor >> 24) & 0xFF) * fator);
+    uint32_t g = (uint32_t)((float)((cor >> 16) & 0xFF) * fator);
+    uint32_t b = (uint32_t)((float)((cor >> 8)  & 0xFF) * fator);
+    uint32_t a = cor & 0xFF;
+
+    return (r << 24) | (g << 16) | (b << 8) | a;
+}
+
 static inline void processar_amostra_varrimento(
     uint32_t* píxeis_linha,
     float* profundidade_linha,
@@ -967,7 +978,6 @@ static inline void processar_amostra_varrimento(
     float uw,
     float vw,
     float luz_w,
-    float especular_w,
     const GradientesTriângulo* grad
 ) {
     constexpr uint32_t COR_NEVOEIRO  = 0x8ECAE6FF;
@@ -987,9 +997,7 @@ static inline void processar_amostra_varrimento(
         );
     }
 
-    cor_final = aplicar_luz_gouraud_especular(
-        cor_final, luz_w * w_real, especular_w * w_real
-    );
+    cor_final = aplicar_iluminação_rgba(cor_final, luz_w * w_real);
 
     if (w_real > DISTÂNCIA_INÍCIO) {
         float fator = (w_real - DISTÂNCIA_INÍCIO) / (DISTÂNCIA_FIM - DISTÂNCIA_INÍCIO);
@@ -1051,33 +1059,32 @@ static void preencher_bloco_triângulo(
         float b1 = linha_w1 * inv_área;
         float b2 = linha_w2 * inv_área;
 
-        float z           = b0 * v0.z               + b1 * v1.z               + b2 * v2.z;
-        float inv_w       = b0 * v0.inv_w           + b1 * v1.inv_w           + b2 * v2.inv_w;
-        float uw          = b0 * v0.u_sobre_w       + b1 * v1.u_sobre_w       + b2 * v2.u_sobre_w;
-        float vw          = b0 * v0.v_sobre_w       + b1 * v1.v_sobre_w       + b2 * v2.v_sobre_w;
-        float luz_w       = b0 * v0.luz_sobre_w     + b1 * v1.luz_sobre_w     + b2 * v2.luz_sobre_w;
-        float especular_w = b0 * v0.especular_sobre_w + b1 * v1.especular_sobre_w + b2 * v2.especular_sobre_w;
+        float z     = b0 * v0.z           + b1 * v1.z           + b2 * v2.z;
+        float inv_w = b0 * v0.inv_w       + b1 * v1.inv_w       + b2 * v2.inv_w;
+        float uw    = b0 * v0.u_sobre_w   + b1 * v1.u_sobre_w   + b2 * v2.u_sobre_w;
+        float vw    = b0 * v0.v_sobre_w   + b1 * v1.v_sobre_w   + b2 * v2.v_sobre_w;
+        float luz_w = b0 * v0.luz_sobre_w + b1 * v1.luz_sobre_w + b2 * v2.luz_sobre_w;
 
         uint32_t* píxeis_linha    = tela->píxeis + deslocamento;
         float* profundidade_linha = tela->profundidade + deslocamento;
 
         if (totalmente_dentro) {
             for (int x = x0; x <= x1; x++) {
-                processar_amostra_varrimento(píxeis_linha, profundidade_linha, x, z, inv_w, uw, vw, luz_w, especular_w, grad);
+                processar_amostra_varrimento(píxeis_linha, profundidade_linha, x, z, inv_w, uw, vw, luz_w, grad);
                 z += grad->dz_dx; inv_w += grad->dinv_w_dx;
                 uw += grad->duw_dx; vw += grad->dvw_dx;
-                luz_w += grad->dluz_dx; especular_w += grad->despecular_dx;
+                luz_w += grad->dluz_dx;
             }
         } else {
             float w0 = linha_w0, w1 = linha_w1, w2 = linha_w2;
             for (int x = x0; x <= x1; x++) {
                 if (w0 >= 0.0f && w1 >= 0.0f && w2 >= 0.0f) {
-                    processar_amostra_varrimento(píxeis_linha, profundidade_linha, x, z, inv_w, uw, vw, luz_w, especular_w, grad);
+                    processar_amostra_varrimento(píxeis_linha, profundidade_linha, x, z, inv_w, uw, vw, luz_w, grad);
                 }
                 w0 += grad->passo_x_w0; w1 += grad->passo_x_w1; w2 += grad->passo_x_w2;
                 z += grad->dz_dx; inv_w += grad->dinv_w_dx;
                 uw += grad->duw_dx; vw += grad->dvw_dx;
-                luz_w += grad->dluz_dx; especular_w += grad->despecular_dx;
+                luz_w += grad->dluz_dx;
             }
         }
 
@@ -1152,8 +1159,7 @@ static VérticeProjeção interpolar_vértice_projeção(
             .x = a.uv.x + (b.uv.x - a.uv.x) * fator,
             .z = a.uv.z + (b.uv.z - a.uv.z) * fator
         },
-        .luz       = a.luz + (b.luz - a.luz) * fator,
-        .especular = a.especular + (b.especular - a.especular) * fator
+        .luz = a.luz + (b.luz - a.luz) * fator
     };
 }
 
@@ -1248,33 +1254,19 @@ void rasterizar_triângulo(
     for (size_t i = 0; i < total_vértices; i++) {
         float inv_w = 1.0f / recortados[i].posição.w;
         ve[i] = (VérticeEcrã){
-            .x                 = (recortados[i].posição.x * inv_w + 1.0f) * meia_largura,
-            .y                 = (1.0f - recortados[i].posição.y * inv_w) * meia_altura,
-            .z                 = recortados[i].posição.z * inv_w,
-            .inv_w             = inv_w,
-            .u_sobre_w         = recortados[i].uv.x * inv_w,
-            .v_sobre_w         = recortados[i].uv.z * inv_w,
-            .luz_sobre_w       = recortados[i].luz * inv_w,
-            .especular_sobre_w = recortados[i].especular * inv_w
+            .x           = (recortados[i].posição.x * inv_w + 1.0f) * meia_largura,
+            .y           = (1.0f - recortados[i].posição.y * inv_w) * meia_altura,
+            .z           = recortados[i].posição.z * inv_w,
+            .inv_w       = inv_w,
+            .u_sobre_w   = recortados[i].uv.x * inv_w,
+            .v_sobre_w   = recortados[i].uv.z * inv_w,
+            .luz_sobre_w = recortados[i].luz * inv_w
         };
     }
 
     for (size_t i = 1; i + 1 < total_vértices; i++) {
         preencher_varrimento_triângulo(tela, ve[0], ve[i], ve[i + 1], cor, textura, tempo);
     }
-}
-
-// Função auxiliar estática para modular os canais RGB de uma cor RGBA8888 pela intensidade da luz
-static inline uint32_t aplicar_iluminação_rgba(uint32_t cor, float intensidade) {
-    // Garante uma luz ambiente mínima de 25% para que as faces na sombra não fiquem totalmente pretas
-    float fator = limitar(intensidade, 0.25f, 1.0f);
-
-    uint32_t r = (uint32_t)((float)((cor >> 24) & 0xFF) * fator);
-    uint32_t g = (uint32_t)((float)((cor >> 16) & 0xFF) * fator);
-    uint32_t b = (uint32_t)((float)((cor >> 8)  & 0xFF) * fator);
-    uint32_t a = cor & 0xFF;
-
-    return (r << 24) | (g << 16) | (b << 8) | a;
 }
 
 static void obter_escala_uv_face(int face, Vetor3 tamanho, float* escala_u, float* escala_v) {
@@ -1291,12 +1283,9 @@ static void obter_escala_uv_face(int face, Vetor3 tamanho, float* escala_u, floa
 }
 
 static void calcular_iluminação_vértices_caixa(
-    Entidade caixa,
     Matriz4 rotação,
-    Vetor3 posição_câmara,
     Vetor3 luz_norm,
-    float out_luz[8],
-    float out_especular[8]
+    float out_luz[8]
 ) {
     constexpr float INV_RAIZ_3 = 0.577350269f;
     static constexpr Vetor3 cantos_locais[8] = {
@@ -1312,25 +1301,6 @@ static void calcular_iluminação_vértices_caixa(
 
         float difusa = máximo(0.0f, vetor3_produto_interno(normal_mundo, luz_norm));
         out_luz[i] = 0.28f + 0.72f * difusa;
-
-        if (difusa > 0.0f) {
-            Vetor3 deslocamento = {
-                cantos_locais[i].x * caixa.tamanho.x,
-                cantos_locais[i].y * caixa.tamanho.y,
-                cantos_locais[i].z * caixa.tamanho.z
-            };
-            Vetor3 pos_mundo = vetor3_somar(caixa.posição, rodar_local_para_mundo(deslocamento, rotação));
-            Vetor3 vista_dir = vetor3_normalizar(vetor3_subtrair(posição_câmara, pos_mundo));
-            Vetor3 meio_vetor = vetor3_normalizar(vetor3_somar(luz_norm, vista_dir));
-
-            float n_dot_h = máximo(0.0f, vetor3_produto_interno(normal_mundo, meio_vetor));
-            float p2 = n_dot_h * n_dot_h;
-            float p4 = p2 * p2;
-            float p8 = p4 * p4;
-            out_especular[i] = (p8 * p8) * 0.42f;
-        } else {
-            out_especular[i] = 0.0f;
-        }
     }
 }
 
@@ -1362,10 +1332,7 @@ void desenhar_caixa(
     }
 
     float luz_v[8];
-    float esp_v[8];
-    calcular_iluminação_vértices_caixa(
-        caixa, rotação, posição_câmara, vetor3_normalizar(direção_luz), luz_v, esp_v
-    );
+    calcular_iluminação_vértices_caixa(rotação, vetor3_normalizar(direção_luz), luz_v);
 
     typedef struct {
         int índices[4];
@@ -1405,10 +1372,10 @@ void desenhar_caixa(
         int i0 = faces[i].índices[0], i1 = faces[i].índices[1];
         int i2 = faces[i].índices[2], i3 = faces[i].índices[3];
 
-        VérticeProjeção p0 = { v[i0], { 0.0f, ev   }, luz_v[i0], esp_v[i0] };
-        VérticeProjeção p1 = { v[i1], { 0.0f, 0.0f }, luz_v[i1], esp_v[i1] };
-        VérticeProjeção p2 = { v[i2], { eu,   0.0f }, luz_v[i2], esp_v[i2] };
-        VérticeProjeção p3 = { v[i3], { eu,   ev   }, luz_v[i3], esp_v[i3] };
+        VérticeProjeção p0 = { v[i0], { 0.0f, ev   }, luz_v[i0] };
+        VérticeProjeção p1 = { v[i1], { 0.0f, 0.0f }, luz_v[i1] };
+        VérticeProjeção p2 = { v[i2], { eu,   0.0f }, luz_v[i2] };
+        VérticeProjeção p3 = { v[i3], { eu,   ev   }, luz_v[i3] };
 
         TipoTextura tex_face = (i == 4 || textura == TEXTURA_XADREZ || textura == TEXTURA_GELO)
             ? textura : TEXTURA_NENHUMA;
@@ -1608,9 +1575,9 @@ void desenhar_sombra_projetada(
     uint32_t cor_sombra = aplicar_iluminação_rgba(alvo->cor, escurecimento);
 
     for (size_t i = 1; i + 1 < total_vértices; i++) {
-        VérticeProjeção p0 = { v_clip[0],     { 0.0f, 0.0f }, 1.0f, 0.0f };
-        VérticeProjeção p1 = { v_clip[i],     { 0.0f, 0.0f }, 1.0f, 0.0f };
-        VérticeProjeção p2 = { v_clip[i + 1], { 0.0f, 0.0f }, 1.0f, 0.0f };
+        VérticeProjeção p0 = { v_clip[0],     { 0.0f, 0.0f }, 1.0f };
+        VérticeProjeção p1 = { v_clip[i],     { 0.0f, 0.0f }, 1.0f };
+        VérticeProjeção p2 = { v_clip[i + 1], { 0.0f, 0.0f }, 1.0f };
         rasterizar_triângulo(tela, p0, p1, p2, cor_sombra, TEXTURA_NENHUMA, 0.0f);
     }
 }
