@@ -4357,57 +4357,127 @@ static void renderizar_sobreposição_edição(Tela *tela, const Modelador *mode
     }
 }
 
-static void renderizar_gizmo(Tela *tela, const Modelador *modelador, Matriz4 vp) {
-    const Estado_Gizmo *gizmo = &modelador->gizmo;
-    if (!gizmo->visível) {
+static void gizmo_obter_base_eixo(Eixo_Gizmo eixo, Vetor3 *u, Vetor3 *v) {
+    if (eixo == EIXO_X) {
+        *u = (Vetor3){ 0.0f, 1.0f, 0.0f };
+        *v = (Vetor3){ 0.0f, 0.0f, 1.0f };
+    } else if (eixo == EIXO_Y) {
+        *u = (Vetor3){ 0.0f, 0.0f, 1.0f };
+        *v = (Vetor3){ 1.0f, 0.0f, 0.0f };
+    } else {
+        *u = (Vetor3){ 1.0f, 0.0f, 0.0f };
+        *v = (Vetor3){ 0.0f, 1.0f, 0.0f };
+    }
+}
+
+static void renderizar_anel_gizmo(
+    Tela *tela,
+    Matriz4 vp,
+    float plano_próximo,
+    Vetor3 centro,
+    Eixo_Gizmo eixo,
+    float raio,
+    Cor_RGBA cor
+) {
+    constexpr uint32_t segmentos = 36;
+    const float passo = (float)(DOIS_PI / (double)segmentos);
+    Vetor3 u = { 0 }, v = { 0 };
+    gizmo_obter_base_eixo(eixo, &u, &v);
+
+    Vetor3 anterior = vetor3_somar(centro, vetor3_escalar(u, raio));
+    for (uint32_t i = 1; i <= segmentos; ++i) {
+        float ang = (float)i * passo;
+        Vetor3 desl = vetor3_somar(
+            vetor3_escalar(u, matemática_cosseno(ang) * raio),
+            vetor3_escalar(v, matemática_seno(ang) * raio)
+        );
+        Vetor3 atual = vetor3_somar(centro, desl);
+        tela_desenhar_segmento_3d(tela, vp, plano_próximo, anterior, atual, cor);
+        anterior = atual;
+    }
+}
+
+static void renderizar_ponta_seta_gizmo(
+    Tela *tela,
+    int32_t ox,
+    int32_t oy,
+    int32_t px,
+    int32_t py,
+    Cor_RGBA cor
+) {
+    float dx = (float)(px - ox);
+    float dy = (float)(py - oy);
+    float comp = matemática_raiz_quadrada(dx * dx + dy * dy);
+    if (comp < 1e-4f) {
+        tela_desenhar_retângulo_preenchido(tela, px - 3, py - 3, 7, 7, cor);
         return;
     }
 
+    float ux = dx / comp;
+    float uy = dy / comp;
+    float nx = -uy;
+    float ny = ux;
+
+    int32_t bx = (int32_t)((float)px - ux * 10.0f);
+    int32_t by = (int32_t)((float)py - uy * 10.0f);
+    int32_t x_esq = (int32_t)((float)bx + nx * 4.5f);
+    int32_t y_esq = (int32_t)((float)by + ny * 4.5f);
+    int32_t x_dir = (int32_t)((float)bx - nx * 4.5f);
+    int32_t y_dir = (int32_t)((float)by - ny * 4.5f);
+
+    tela_desenhar_linha(tela, px, py, x_esq, y_esq, cor);
+    tela_desenhar_linha(tela, px, py, x_dir, y_dir, cor);
+    tela_desenhar_linha(tela, x_esq, y_esq, x_dir, y_dir, cor);
+}
+
+static void renderizar_gizmo(Tela *tela, const Modelador *modelador, Matriz4 vp) {
+    const Estado_Gizmo *gizmo = &modelador->gizmo;
+    if (!gizmo->visível) return;
+
     const float plano_próximo = modelador->câmara.plano_próximo;
     const int32_t larg_vp = (int32_t)viewport_largura_útil(tela);
-    const float meia_largura = (float)larg_vp * 0.5f;
-    const float meia_altura = (float)tela->altura * 0.5f;
-
-    Vetor4 clip_origem = matriz4_multiplicar_vetor4(vp, (Vetor4){ gizmo->origem.x, gizmo->origem.y, gizmo->origem.z, 1.0f });
-    if (clip_origem.w <= plano_próximo) return;
-
-    int32_t ox = (int32_t)(((clip_origem.x / clip_origem.w) + 1.0f) * meia_largura);
-    int32_t oy = (int32_t)((1.0f - (clip_origem.y / clip_origem.w)) * meia_altura);
-
-    const Vetor3 direções[3] = {
-        { gizmo->comprimento, 0.0f, 0.0f },
-        { 0.0f, gizmo->comprimento, 0.0f },
-        { 0.0f, 0.0f, gizmo->comprimento }
-    };
     const Cor_RGBA cores[3] = {
         { .r = 230, .g = 60, .b = 60, .a = 255 },
         { .r = 60, .g = 220, .b = 80, .a = 255 },
         { .r = 70, .g = 130, .b = 240, .a = 255 }
     };
+    const Cor_RGBA cor_destaque = { .r = 255, .g = 230, .b = 50, .a = 255 };
+
+    if (modelador->ferramenta == FERRAMENTA_RODAR) {
+        for (size_t eixo = 0; eixo < 3; ++eixo) {
+            Eixo_Gizmo eixo_atual = (Eixo_Gizmo)(eixo + 1);
+            bool destacado = (gizmo->eixo_ativo == eixo_atual) || (gizmo->eixo_sob_rato == eixo_atual);
+            Cor_RGBA cor = destacado ? cor_destaque : cores[eixo];
+            renderizar_anel_gizmo(tela, vp, plano_próximo, gizmo->origem, eixo_atual, gizmo->comprimento * 0.85f, cor);
+        }
+        return;
+    }
+
+    int32_t ox = 0, oy = 0;
+    if (!ponto_3d_para_ecrã(vp, gizmo->origem, (uint32_t)larg_vp, tela->altura, &ox, &oy)) return;
 
     for (size_t eixo = 0; eixo < 3; ++eixo) {
-        Vetor3 ponta = vetor3_somar(gizmo->origem, direções[eixo]);
-        Vetor4 clip_ponta = matriz4_multiplicar_vetor4(vp, (Vetor4){ ponta.x, ponta.y, ponta.z, 1.0f });
-        if (clip_ponta.w <= plano_próximo) continue;
-
-        int32_t px = (int32_t)(((clip_ponta.x / clip_ponta.w) + 1.0f) * meia_largura);
-        int32_t py = (int32_t)((1.0f - (clip_ponta.y / clip_ponta.w)) * meia_altura);
-
         Eixo_Gizmo eixo_atual = (Eixo_Gizmo)(eixo + 1);
+        Vetor3 ponta = vetor3_somar(gizmo->origem, vetor3_escalar(gizmo_direção_eixo(eixo_atual), gizmo->comprimento));
+        int32_t px = 0, py = 0;
+        if (!ponto_3d_para_ecrã(vp, ponta, (uint32_t)larg_vp, tela->altura, &px, &py)) continue;
+
         bool destacado = (gizmo->eixo_ativo == eixo_atual) || (gizmo->eixo_sob_rato == eixo_atual);
-
-        Cor_RGBA cor = destacado
-            ? (Cor_RGBA){ .r = 255, .g = 230, .b = 50, .a = 255 }
-            : cores[eixo];
-
+        Cor_RGBA cor = destacado ? cor_destaque : cores[eixo];
         tela_desenhar_linha(tela, ox, oy, px, py, cor);
-        for (int32_t dy = -3; dy <= 3; ++dy) {
-            for (int32_t dx = -3; dx <= 3; ++dx) {
-                tela_desenhar_píxel_limite_x(tela, px + dx, py + dy, 0.0f, cor, larg_vp);
+
+        if (modelador->ferramenta == FERRAMENTA_ESCALAR) {
+            for (int32_t dy = -4; dy <= 4; ++dy) {
+                for (int32_t dx = -4; dx <= 4; ++dx) {
+                    tela_desenhar_píxel_limite_x(tela, px + dx, py + dy, 0.0f, cor, larg_vp);
+                }
             }
+        } else {
+            renderizar_ponta_seta_gizmo(tela, ox, oy, px, py, cor);
         }
     }
 }
+
 
 static size_t barra_superior_obter_botões(const Modelador *mod, Botão_Barra botões[16]) {
     const char *rótulo_vista = "VISTA: SOL+AR";
@@ -5682,6 +5752,54 @@ static void modelador_processar_escultura(Modelador *modelador, bool clique_novo
     }
 }
 
+static Eixo_Gizmo gizmo_detectar_eixo_sob_rato(const Modelador *modelador, Raio raio) {
+    const Estado_Gizmo *gizmo = &modelador->gizmo;
+    if (!gizmo->visível) return EIXO_NENHUM;
+
+    const Eixo_Gizmo eixos[3] = { EIXO_X, EIXO_Y, EIXO_Z };
+    Eixo_Gizmo melhor_eixo = EIXO_NENHUM;
+    float menor_dist = 1e30f;
+
+    if (modelador->ferramenta == FERRAMENTA_RODAR) {
+        constexpr uint32_t segmentos = 36;
+        const float passo = (float)(DOIS_PI / (double)segmentos);
+        const float raio_anel = gizmo->comprimento * 0.85f;
+        const float tol = gizmo->comprimento * 0.10f;
+
+        for (int i = 0; i < 3; ++i) {
+            Vetor3 u = { 0 }, v = { 0 };
+            gizmo_obter_base_eixo(eixos[i], &u, &v);
+            Vetor3 anterior = vetor3_somar(gizmo->origem, vetor3_escalar(u, raio_anel));
+
+            for (uint32_t s = 1; s <= segmentos; ++s) {
+                float ang = (float)s * passo;
+                Vetor3 atual = vetor3_somar(gizmo->origem, vetor3_somar(
+                    vetor3_escalar(u, matemática_cosseno(ang) * raio_anel),
+                    vetor3_escalar(v, matemática_seno(ang) * raio_anel)
+                ));
+                float dist_raio = 0.0f;
+                if (raio_interseta_segmento(raio, anterior, atual, tol, &dist_raio) && dist_raio < menor_dist) {
+                    menor_dist = dist_raio;
+                    melhor_eixo = eixos[i];
+                }
+                anterior = atual;
+            }
+        }
+        return melhor_eixo;
+    }
+
+    float tol_reta = gizmo->comprimento * 0.12f;
+    for (int i = 0; i < 3; ++i) {
+        float dist_reta = 0.0f;
+        float t = reta_ponto_mais_próximo_do_raio(gizmo->origem, gizmo_direção_eixo(eixos[i]), raio, &dist_reta);
+        if (t >= 0.0f && t <= gizmo->comprimento && dist_reta < tol_reta) {
+            tol_reta = dist_reta;
+            melhor_eixo = eixos[i];
+        }
+    }
+    return melhor_eixo;
+}
+
 void modelador_processar_interação(Modelador *modelador) {
     static bool botão_esquerdo_anterior = false;
     bool clique_novo = modelador->rato.botão_esquerdo && !botão_esquerdo_anterior;
@@ -5751,27 +5869,11 @@ void modelador_processar_interação(Modelador *modelador) {
         return;
     }
 
-    gizmo->eixo_sob_rato = EIXO_NENHUM;
-
-    if (gizmo->visível) {
-        float menor_dist = gizmo->comprimento * 0.12f;
-        const Eixo_Gizmo eixos[3] = { EIXO_X, EIXO_Y, EIXO_Z };
-
-        for (int i = 0; i < 3; ++i) {
-            float dist_reta = 0.0f;
-            float t = reta_ponto_mais_próximo_do_raio(gizmo->origem, gizmo_direção_eixo(eixos[i]), raio, &dist_reta);
-
-            if (t >= 0.0f && t <= gizmo->comprimento && dist_reta < menor_dist) {
-                menor_dist = dist_reta;
-                gizmo->eixo_sob_rato = eixos[i];
-            }
-        }
-
-        if (clique_novo && gizmo->eixo_sob_rato != EIXO_NENHUM) {
-            gizmo->eixo_ativo = gizmo->eixo_sob_rato;
-            gizmo->parâmetro_anterior = reta_ponto_mais_próximo_do_raio(gizmo->origem, gizmo_direção_eixo(gizmo->eixo_ativo), raio, nullptr);
-            return;
-        }
+    gizmo->eixo_sob_rato = gizmo_detectar_eixo_sob_rato(modelador, raio);
+    if (clique_novo && gizmo->eixo_sob_rato != EIXO_NENHUM) {
+        gizmo->eixo_ativo = gizmo->eixo_sob_rato;
+        gizmo->parâmetro_anterior = reta_ponto_mais_próximo_do_raio(gizmo->origem, gizmo_direção_eixo(gizmo->eixo_ativo), raio, nullptr);
+        return;
     }
 
     if (clique_novo) {
