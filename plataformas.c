@@ -342,6 +342,7 @@ typedef struct {
     Vetor3 posição_inicial_jogador;
     uint32_t cor_céu;
     size_t nível_atual;
+    size_t nível_selecionado_menu;
     FaseJogo fase_atual;
 
     Entidade plataformas[MÁX_PLATAFORMAS];
@@ -3872,6 +3873,7 @@ static void renderizar_canhões_e_projéteis(
 void inicializar_nível(EstadoJogo* jogo, int largura_tela, int altura_tela) {
     jogo->semente_aleatória = 0x9E3779B9u;
     jogo->pontuação = 0;
+    jogo->nível_selecionado_menu = 0;
     jogo->fase_atual = FASE_MENU;
 
     carregar_nível(jogo, 0);
@@ -4231,9 +4233,21 @@ static void renderizar_sobreposição_estado(Tela* tela, const EstadoJogo* jogo)
     desenhar_retângulo_2d(tela, x0 + 4, y0 + 4, largura_caixa - 8, altura_caixa - 8, 0x0B132BFF);
 
     if (jogo->fase_atual == FASE_MENU) {
-        desenhar_botão_play_2d(tela, cx, y0 + 75, 24, cor_destaque);
+        desenhar_botão_play_2d(tela, cx, y0 + 62, 22, cor_destaque);
+
+        desenhar_retângulo_2d(tela, cx - 94, y0 + 135, 8, 12, cor_destaque);
+        desenhar_retângulo_2d(tela, cx + 86, y0 + 135, 8, 12, cor_destaque);
+
         for (size_t i = 0; i < TOTAL_NÍVEIS; i++) {
-            desenhar_retângulo_2d(tela, cx - 68 + (int)i * 28, y0 + 135, 20, 12, 0x3A506BFF);
+            int sx = cx - 68 + (int)i * 28;
+            bool selecionado = (i == jogo->nível_selecionado_menu);
+            if (selecionado) {
+                desenhar_retângulo_2d(tela, sx - 3, y0 + 129, 26, 24, 0xFFD166FF);
+                desenhar_retângulo_2d(tela, sx,     y0 + 132, 20, 18, cor_destaque);
+                desenhar_dígito_2d(tela, (int)i + 1, sx + 7, y0 + 108, 3, 0xFFD166FF);
+            } else {
+                desenhar_retângulo_2d(tela, sx, y0 + 135, 20, 12, 0x3A506BFF);
+            }
         }
     } else if (jogo->fase_atual == FASE_PAUSA) {
         desenhar_ícone_pausa_2d(tela, cx, y0 + 75, cor_destaque);
@@ -4524,6 +4538,19 @@ void renderizar_jogo(Tela* tela, const EstadoJogo* jogo) {
     renderizar_sobreposição_estado(tela, jogo);
 }
 
+static void alternar_nível_menu(EstadoJogo* jogo, SistemaÁudio* áudio, int delta) {
+    if (delta < 0) {
+        jogo->nível_selecionado_menu = (jogo->nível_selecionado_menu == 0)
+            ? (TOTAL_NÍVEIS - 1)
+            : (jogo->nível_selecionado_menu - 1);
+    } else {
+        jogo->nível_selecionado_menu = (jogo->nível_selecionado_menu + 1) % TOTAL_NÍVEIS;
+    }
+
+    carregar_nível(jogo, jogo->nível_selecionado_menu);
+    tocar_som(áudio, SOM_COLECIONÁVEL);
+}
+
 static void processar_tecla_estado(
     SDL_Scancode tecla,
     EstadoJogo* jogo,
@@ -4535,6 +4562,12 @@ static void processar_tecla_estado(
         áudio->música_ativa = !áudio->música_ativa;
     } else if (tecla == SDL_SCANCODE_Q) {
         *a_correr = false;
+    } else if (jogo->fase_atual == FASE_MENU &&
+               (tecla == SDL_SCANCODE_LEFT || tecla == SDL_SCANCODE_A)) {
+        alternar_nível_menu(jogo, áudio, -1);
+    } else if (jogo->fase_atual == FASE_MENU &&
+               (tecla == SDL_SCANCODE_RIGHT || tecla == SDL_SCANCODE_D)) {
+        alternar_nível_menu(jogo, áudio, 1);
     } else if (tecla == SDL_SCANCODE_P || tecla == SDL_SCANCODE_ESCAPE) {
         if (jogo->fase_atual == FASE_A_JOGAR) {
             jogo->fase_atual = FASE_PAUSA;
@@ -4546,13 +4579,18 @@ static void processar_tecla_estado(
             *a_correr = false;
         }
     } else if (tecla == SDL_SCANCODE_RETURN || tecla == SDL_SCANCODE_SPACE) {
-        if (jogo->fase_atual == FASE_MENU || jogo->fase_atual == FASE_VITÓRIA) {
+        if (jogo->fase_atual == FASE_MENU) {
             jogo->pontuação = 0;
-            carregar_nível(jogo, 0);
+            carregar_nível(jogo, jogo->nível_selecionado_menu);
             jogo->câmara.guinada = 0.0f;
             jogo->fase_atual = FASE_A_JOGAR;
             SDL_SetWindowRelativeMouseMode(janela, true);
             tocar_som(áudio, SOM_PONTO_CONTROLO);
+        } else if (jogo->fase_atual == FASE_VITÓRIA) {
+            jogo->pontuação = 0;
+            jogo->nível_selecionado_menu = 0;
+            carregar_nível(jogo, 0);
+            jogo->fase_atual = FASE_MENU;
         } else if (jogo->fase_atual == FASE_DERROTA) {
             jogo->pontuação = (jogo->pontuação >= 300) ? (jogo->pontuação - 300) : 0;
             carregar_nível(jogo, jogo->nível_atual);
