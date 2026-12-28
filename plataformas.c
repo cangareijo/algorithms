@@ -494,6 +494,7 @@ void renderizar_jogo(Tela* tela, const EstadoJogo* jogo);
 bool inicializar_áudio(SistemaÁudio* áudio);
 void libertar_áudio(SistemaÁudio* áudio);
 void tocar_som(SistemaÁudio* áudio, TipoSom tipo);
+void tocar_som_posicional(SistemaÁudio* áudio, TipoSom tipo, Vetor3 origem_som, Vetor3 posição_ouvinte, float alcance_máximo);
 void atualizar_áudio(SistemaÁudio* áudio, float delta_tempo);
 void resolver_colisões_jogador(Entidade* jogador, Entidade* plataformas, size_t total_plataformas, SistemaÁudio* áudio, float delta_tempo);
 
@@ -2453,6 +2454,36 @@ void tocar_som(SistemaÁudio* áudio, TipoSom tipo) {
     áudio->canais[0] = novo;
 }
 
+void tocar_som_posicional(
+    SistemaÁudio* áudio,
+    TipoSom tipo,
+    Vetor3 origem_som,
+    Vetor3 posição_ouvinte,
+    float alcance_máximo
+) {
+    if (!áudio || !áudio->fluxo || alcance_máximo <= 0.0f) return;
+
+    Vetor3 delta = vetor3_subtrair(origem_som, posição_ouvinte);
+    float dist_quad = vetor3_produto_interno(delta, delta);
+    float alcance_quad = alcance_máximo * alcance_máximo;
+
+    if (dist_quad >= alcance_quad) return;
+
+    float distância = raiz_quadrada(dist_quad);
+    float fator = 1.0f - (distância / alcance_máximo);
+    float ganho = fator * fator;
+
+    tocar_som(áudio, tipo);
+
+    for (size_t i = MÁX_CANAIS_ÁUDIO; i > 0; i--) {
+        CanalÁudio* canal = &áudio->canais[i - 1];
+        if (canal->ativo && canal->tempo_decorrido == 0.0f) {
+            canal->volume *= ganho;
+            break;
+        }
+    }
+}
+
 static float gerar_amostra_canal(CanalÁudio* canal, uint32_t* semente) {
     float progresso  = canal->tempo_decorrido / canal->duração;
     float envoltória = (1.0f - progresso) * (1.0f - progresso);
@@ -3988,13 +4019,15 @@ static void disparar_projétil(EstadoJogo* jogo, const Canhão* canhão) {
 }
 
 static void atualizar_canhões_e_projéteis(EstadoJogo* jogo, SistemaÁudio* áudio, float delta_tempo) {
+    constexpr float ALCANCE_SOM_CANHÃO = 28.0f;
+
     for (size_t i = 0; i < jogo->total_canhões; i++) {
         Canhão* c = &jogo->canhões[i];
         c->temporizador -= delta_tempo;
         if (c->temporizador <= 0.0f) {
             c->temporizador += c->intervalo_disparo;
             disparar_projétil(jogo, c);
-            tocar_som(áudio, SOM_DISPARO_CANHÃO);
+            tocar_som_posicional(áudio, SOM_DISPARO_CANHÃO, c->posição, jogo->jogador.posição, ALCANCE_SOM_CANHÃO);
         }
     }
 
