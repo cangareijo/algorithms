@@ -63,6 +63,15 @@ typedef struct {
 } Colecionável;
 
 typedef struct {
+    Vetor3 ponto_inicial;
+    Vetor3 ponto_final;
+    float velocidade;
+    uint32_t cor;
+} Tirolesa;
+
+constexpr size_t MÁX_TIROLESAS = 4;
+
+typedef struct {
     Vetor3 posição;
     Vetor3 posição_base;
     Vetor3 amplitude;
@@ -83,6 +92,15 @@ typedef struct {
     bool a_planar;
     bool pode_planar;
 
+    bool agarrado_borda;
+    Vetor3 normal_borda;
+    float tempo_largar_borda;
+
+    bool na_tirolesa;
+    int índice_tirolesa;
+    float progresso_tirolesa;
+    float tempo_largar_tirolesa;
+
     TipoPlataforma tipo;
     bool pisada;
     bool destruída;
@@ -90,8 +108,8 @@ typedef struct {
     float duração_visível;
     float duração_oculta;
     float desfasamento_ciclo;
-    int canal_interruptor;     // > 0: controlada por um interruptor com este canal
-    int canal_fechadura;       // > 0: aberta permanentemente pela chave com este canal
+    int canal_interruptor;
+    int canal_fechadura;
 
     float temporizador_coyote;
     float temporizador_buffer_salto;
@@ -338,6 +356,9 @@ typedef struct {
 
     Chave chaves[MÁX_CHAVES];
     size_t total_chaves;
+
+    Tirolesa tirolesas[MÁX_TIROLESAS];
+    size_t total_tirolesas;
 } DefiniçãoNível;
 
 typedef struct {
@@ -362,6 +383,8 @@ typedef struct {
     Canhão canhões[MÁX_CANHÕES];
     size_t total_canhões;
     Projétil projéteis[MÁX_PROJÉTEIS];
+    Tirolesa tirolesas[MÁX_TIROLESAS];
+    size_t total_tirolesas;
 
     int pontuação;
     int vidas;
@@ -1791,10 +1814,46 @@ static inline float aproximar_valor(float atual, float alvo, float passo_máximo
     return alvo;
 }
 
+static void atualizar_movimento_borda(
+    Entidade* jogador,
+    const bool* estado_teclado,
+    SistemaÁudio* áudio,
+    float delta_tempo
+) {
+    constexpr float VELOCIDADE_DESLIZE_BORDA = 3.2f;
+
+    Vetor3 tangente = { -jogador->normal_borda.z, 0.0f, jogador->normal_borda.x };
+    float lateral = 0.0f;
+    if (estado_teclado[SDL_SCANCODE_D] || estado_teclado[SDL_SCANCODE_RIGHT]) lateral += 1.0f;
+    if (estado_teclado[SDL_SCANCODE_A] || estado_teclado[SDL_SCANCODE_LEFT ]) lateral -= 1.0f;
+
+    jogador->velocidade.x = tangente.x * lateral * VELOCIDADE_DESLIZE_BORDA - jogador->normal_borda.x * 0.8f;
+    jogador->velocidade.z = tangente.z * lateral * VELOCIDADE_DESLIZE_BORDA - jogador->normal_borda.z * 0.8f;
+    jogador->velocidade.y = 0.0f;
+    jogador->guinada_visual = matemática_arco_tangente2(-jogador->normal_borda.x, -jogador->normal_borda.z);
+
+    if (estado_teclado[SDL_SCANCODE_S] || estado_teclado[SDL_SCANCODE_DOWN]) {
+        jogador->agarrado_borda     = false;
+        jogador->tempo_largar_borda = 0.30f;
+        jogador->velocidade.x       = jogador->normal_borda.x * 2.5f;
+        jogador->velocidade.z       = jogador->normal_borda.z * 2.5f;
+    } else if (estado_teclado[SDL_SCANCODE_W] || estado_teclado[SDL_SCANCODE_UP]) {
+        jogador->agarrado_borda     = false;
+        jogador->tempo_largar_borda = 0.25f;
+        jogador->velocidade.y       = 8.5f;
+        jogador->velocidade.x       = -jogador->normal_borda.x * 4.5f;
+        jogador->velocidade.z       = -jogador->normal_borda.z * 4.5f;
+        tocar_som(áudio, SOM_SALTO);
+    }
+
+    (void)delta_tempo;
+}
+
 static void atualizar_movimento_horizontal(
     Entidade* jogador,
     const bool* estado_teclado,
     float guinada_câmara,
+    SistemaÁudio* áudio,
     float delta_tempo
 ) {
     constexpr float VELOCIDADE_MÁXIMA = 7.0f;
@@ -1804,6 +1863,22 @@ static void atualizar_movimento_horizontal(
     constexpr float ATRITO_GELO       = 4.0f;
     constexpr float ACELERAÇÃO_AR     = 22.0f;
     constexpr float ATRITO_AR         = 6.0f;
+
+    if (jogador->tempo_largar_borda > 0.0f) {
+        jogador->tempo_largar_borda = máximo(0.0f, jogador->tempo_largar_borda - delta_tempo);
+    }
+    if (jogador->tempo_largar_tirolesa > 0.0f) {
+        jogador->tempo_largar_tirolesa = máximo(0.0f, jogador->tempo_largar_tirolesa - delta_tempo);
+    }
+
+    if (jogador->na_tirolesa) {
+        return;
+    }
+
+    if (jogador->agarrado_borda) {
+        atualizar_movimento_borda(jogador, estado_teclado, áudio, delta_tempo);
+        return;
+    }
 
     if (jogador->tempo_salto_parede > 0.0f) {
         jogador->tempo_salto_parede -= delta_tempo;
@@ -1885,7 +1960,13 @@ static void aplicar_gravidade_e_integrar(Entidade* jogador, float delta_tempo) {
     constexpr float VELOCIDADE_DESLIZE_MÁX = -3.5f;
     constexpr float VELOCIDADE_PLANAR_MÁX  = -2.4f;
 
-    jogador->velocidade.y -= GRAVIDADE * delta_tempo;
+    if (jogador->na_tirolesa) {
+        return;
+    }
+
+    if (!jogador->agarrado_borda) {
+        jogador->velocidade.y -= GRAVIDADE * delta_tempo;
+    }
 
     if (jogador->na_parede && jogador->velocidade.y < VELOCIDADE_DESLIZE_MÁX) {
         jogador->velocidade.y = VELOCIDADE_DESLIZE_MÁX;
@@ -2565,6 +2646,50 @@ static void aplicar_dinâmica_superfície(
     }
 }
 
+static bool tentar_agarrar_borda(
+    Entidade* jogador,
+    const Entidade* plat,
+    Vetor3 normal_parede,
+    SistemaÁudio* áudio
+) {
+    if (plat->tipo == PLATAFORMA_FECHADURA ||
+        jogador->tempo_largar_borda > 0.0f ||
+        jogador->velocidade.y > 2.2f) {
+        return false;
+    }
+
+    Matriz4 rot = obter_matriz_rotação(plat->rotação);
+    Vetor3 cima_plat = rodar_local_para_mundo((Vetor3){ 0.0f, 1.0f, 0.0f }, rot);
+    if (cima_plat.y < 0.85f) {
+        return false;
+    }
+
+    float topo_jogador_mundo = jogador->posição.y + jogador->tamanho.y;
+    Vetor3 mãos_mundo = { jogador->posição.x, topo_jogador_mundo, jogador->posição.z };
+    Vetor3 mãos_local = rodar_mundo_para_local(vetor3_subtrair(mãos_mundo, plat->posição), rot);
+    float diff_topo = mãos_local.y - plat->tamanho.y;
+
+    if (diff_topo < -0.35f || diff_topo > 0.35f) {
+        return false;
+    }
+
+    Vetor3 alvo_local = { mãos_local.x, plat->tamanho.y - jogador->tamanho.y * 0.85f, mãos_local.z };
+    Vetor3 alvo_mundo = vetor3_somar(plat->posição, rodar_local_para_mundo(alvo_local, rot));
+
+    jogador->posição.y        = alvo_mundo.y;
+    jogador->velocidade       = (Vetor3){ 0.0f, 0.0f, 0.0f };
+    jogador->agarrado_borda   = true;
+    jogador->normal_borda     = normal_parede;
+    jogador->na_parede        = false;
+    jogador->a_saltar         = false;
+    jogador->a_planar         = false;
+    jogador->saltos_restantes = 1;
+    jogador->guinada_visual   = matemática_arco_tangente2(-normal_parede.x, -normal_parede.z);
+
+    tocar_som(áudio, SOM_ATERRAGEM);
+    return true;
+}
+
 static void aplicar_resposta_plataforma(
     Entidade* jogador,
     Entidade* plat,
@@ -2589,6 +2714,7 @@ static void aplicar_resposta_plataforma(
         jogador->saltos_restantes = 1;
         jogador->a_planar         = false;
         jogador->pode_planar      = false;
+        jogador->agarrado_borda   = false;
 
         if (plat->tipo == PLATAFORMA_ELÁSTICA) {
             jogador->velocidade = vetor3_escalar(res.normal_mundo, 18.5f);
@@ -2613,7 +2739,10 @@ static void aplicar_resposta_plataforma(
         aplicar_dinâmica_superfície(jogador, plat, res.normal_mundo, delta_tempo);
     } else if (!jogador->no_chão && valor_absoluto(res.normal_mundo.y) < 0.35f) {
         Vetor3 normal_horiz = vetor3_normalizar((Vetor3){ res.normal_mundo.x, 0.0f, res.normal_mundo.z });
-        if (!tentar_escalar_aresta(jogador, plat, normal_horiz, áudio)) {
+        if (jogador->agarrado_borda) {
+            jogador->normal_borda = normal_horiz;
+            jogador->posição = vetor3_somar(jogador->posição, plat->velocidade);
+        } else if (!tentar_agarrar_borda(jogador, plat, normal_horiz, áudio)) {
             jogador->na_parede     = true;
             jogador->a_planar      = false;
             jogador->pode_planar   = false;
@@ -2629,6 +2758,9 @@ void resolver_colisões_jogador(
     SistemaÁudio* áudio,
     float delta_tempo
 ) {
+    bool estava_agarrado = jogador->agarrado_borda;
+    bool tocou_parede    = false;
+
     jogador->no_chão   = false;
     jogador->na_parede = false;
     jogador->no_gelo   = false;
@@ -2639,7 +2771,14 @@ void resolver_colisões_jogador(
         ResultadoColisão res = testar_colisão_obb_jogador(*jogador, plataformas[i]);
         if (res.colidiu) {
             aplicar_resposta_plataforma(jogador, &plataformas[i], res, áudio, delta_tempo);
+            if (valor_absoluto(res.normal_mundo.y) < 0.35f) {
+                tocou_parede = true;
+            }
         }
+    }
+
+    if (estava_agarrado && !tocou_parede) {
+        jogador->agarrado_borda = false;
     }
 
     if (!jogador->no_chão) {
@@ -2668,6 +2807,32 @@ static void atualizar_salto(
     jogador->salto_premido_antes = tecla_salto_premida;
 
     atualizar_temporizadores_salto(jogador, acabou_de_premir_salto, delta_tempo);
+
+    if (jogador->na_tirolesa) {
+        if (acabou_de_premir_salto) {
+            jogador->na_tirolesa           = false;
+            jogador->tempo_largar_tirolesa = 0.35f;
+            jogador->velocidade.y          = FORÇA_SALTO * 0.92f;
+            jogador->a_saltar              = true;
+            jogador->saltos_restantes      = 1;
+            tocar_som(áudio, SOM_SALTO);
+        }
+        return;
+    }
+
+    if (jogador->agarrado_borda) {
+        if (acabou_de_premir_salto) {
+            jogador->agarrado_borda     = false;
+            jogador->tempo_largar_borda = 0.25f;
+            jogador->velocidade.y       = FORÇA_SALTO * 0.95f;
+            jogador->velocidade.x       = -jogador->normal_borda.x * 4.5f;
+            jogador->velocidade.z       = -jogador->normal_borda.z * 4.5f;
+            jogador->a_saltar           = true;
+            jogador->saltos_restantes   = 1;
+            tocar_som(áudio, SOM_SALTO);
+        }
+        return;
+    }
 
     bool pode_saltar_chão = jogador->no_chão || jogador->temporizador_coyote > 0.0f;
 
@@ -2727,7 +2892,7 @@ void atualizar_física(
     SistemaÁudio* áudio,
     float delta_tempo
 ) {
-    atualizar_movimento_horizontal(jogador, estado_teclado, guinada_câmara, delta_tempo);
+    atualizar_movimento_horizontal(jogador, estado_teclado, guinada_câmara, áudio, delta_tempo);
     atualizar_salto(jogador, estado_teclado, áudio, delta_tempo);
     aplicar_gravidade_e_integrar(jogador, delta_tempo);
 }
@@ -2949,7 +3114,11 @@ static constexpr DefiniçãoNível NÍVEL_1 = {
     .pontos_controlo = {
         { .posição = { -2.0f, 6.12f, 12.0f }, .posição_renascimento = { -1.0f, 7.5f, 12.0f } },
         { .posição = {  3.2f, 7.12f, 27.2f }, .posição_renascimento = {  2.0f, 8.5f, 28.0f } }
-    }
+    },
+    .total_tirolesas = 1,
+    .tirolesas = {
+        { .ponto_inicial = { 5.2f, 9.8f, 6.5f }, .ponto_final = { 0.8f, 8.2f, 11.2f }, .velocidade = 9.5f, .cor = 0xFFD166FF }
+    },
 };
 
 static constexpr DefiniçãoNível NÍVEL_2 = {
@@ -3251,6 +3420,124 @@ static void reiniciar_entidades_nível(EstadoJogo* jogo, bool restaurar_colecion
     }
 }
 
+static float projetar_ponto_no_segmento(
+    Vetor3 ponto,
+    Vetor3 a,
+    Vetor3 b,
+    Vetor3* out_ponto_próximo
+) {
+    Vetor3 ab = vetor3_subtrair(b, a);
+    float comp_quad = vetor3_produto_interno(ab, ab);
+    if (comp_quad < 1e-6f) {
+        *out_ponto_próximo = a;
+        return 0.0f;
+    }
+
+    float t = limitar(vetor3_produto_interno(vetor3_subtrair(ponto, a), ab) / comp_quad, 0.0f, 1.0f);
+    *out_ponto_próximo = vetor3_somar(a, vetor3_escalar(ab, t));
+    return t;
+}
+
+static void atualizar_tirolesas(EstadoJogo* jogo, SistemaÁudio* áudio, float delta_tempo) {
+    Entidade* jog = &jogo->jogador;
+
+    if (jog->na_tirolesa) {
+        const Tirolesa* tir = &jogo->tirolesas[jog->índice_tirolesa];
+        Vetor3 delta = vetor3_subtrair(tir->ponto_final, tir->ponto_inicial);
+        float comprimento = raiz_quadrada(vetor3_produto_interno(delta, delta));
+        float vel = (tir->velocidade > 0.1f) ? tir->velocidade : 9.5f;
+
+        if (comprimento > 0.01f) {
+            jog->progresso_tirolesa += (vel / comprimento) * delta_tempo;
+        } else {
+            jog->progresso_tirolesa = 1.0f;
+        }
+
+        float t = limitar(jog->progresso_tirolesa, 0.0f, 1.0f);
+        Vetor3 ponto_cabo = vetor3_somar(tir->ponto_inicial, vetor3_escalar(delta, t));
+        Vetor3 dir = vetor3_normalizar(delta);
+
+        jog->posição          = (Vetor3){ ponto_cabo.x, ponto_cabo.y - jog->tamanho.y - 0.12f, ponto_cabo.z };
+        jog->velocidade       = vetor3_escalar(dir, vel);
+        jog->guinada_visual   = matemática_arco_tangente2(dir.x, dir.z);
+        jog->no_chão          = false;
+        jog->na_parede        = false;
+        jog->agarrado_borda   = false;
+        jog->saltos_restantes = 1;
+
+        if (jog->progresso_tirolesa >= 1.0f) {
+            jog->na_tirolesa           = false;
+            jog->tempo_largar_tirolesa = 0.35f;
+            jog->velocidade.y          = máximo(jog->velocidade.y, 4.5f);
+            tocar_som(áudio, SOM_SALTO);
+        }
+        return;
+    }
+
+    if (jog->tempo_largar_tirolesa > 0.0f || jog->no_chão) {
+        return;
+    }
+
+    Vetor3 mãos = { jog->posição.x, jog->posição.y + jog->tamanho.y, jog->posição.z };
+
+    for (size_t i = 0; i < jogo->total_tirolesas; i++) {
+        const Tirolesa* tir = &jogo->tirolesas[i];
+        Vetor3 próximo = {0};
+        float t = projetar_ponto_no_segmento(mãos, tir->ponto_inicial, tir->ponto_final, &próximo);
+        if (t > 0.92f) continue;
+
+        Vetor3 diff = vetor3_subtrair(mãos, próximo);
+        if (vetor3_produto_interno(diff, diff) <= 0.42f * 0.42f) {
+            jog->na_tirolesa        = true;
+            jog->índice_tirolesa    = (int)i;
+            jog->progresso_tirolesa = t;
+            jog->a_planar           = false;
+            jog->agarrado_borda     = false;
+            emitir_partículas(jogo, próximo, (Vetor3){ 0.0f, 1.5f, 0.0f }, 8, 0xFFD166FF);
+            tocar_som(áudio, SOM_INTERRUPTOR);
+            break;
+        }
+    }
+}
+
+static void renderizar_tirolesas(
+    Tela* tela,
+    const EstadoJogo* jogo,
+    Matriz4 vista_projeção,
+    Vetor3 direção_luz
+) {
+    for (size_t i = 0; i < jogo->total_tirolesas; i++) {
+        const Tirolesa* tir = &jogo->tirolesas[i];
+        uint32_t cor_cabo = (tir->cor != 0) ? tir->cor : 0xFFD166FF;
+
+        Vetor3 ext[2] = { tir->ponto_inicial, tir->ponto_final };
+        for (int k = 0; k < 2; k++) {
+            Entidade poste = {
+                .posição = { ext[k].x, ext[k].y - 1.1f, ext[k].z },
+                .tamanho = { 0.14f, 1.2f, 0.14f },
+                .cor     = 0x2B2D42FF
+            };
+            desenhar_caixa(tela, poste, vista_projeção, jogo->câmara.posição, direção_luz, TEXTURA_NENHUMA, 0.0f);
+        }
+
+        Vetor3 delta = vetor3_subtrair(tir->ponto_final, tir->ponto_inicial);
+        float comp = raiz_quadrada(vetor3_produto_interno(delta, delta));
+        if (comp < 0.05f) continue;
+
+        Vetor3 dir = vetor3_escalar(delta, 1.0f / comp);
+        float guinada = matemática_arco_tangente2(dir.x, dir.z);
+        float arfagem = -matemática_arco_tangente2(dir.y, raiz_quadrada(dir.x * dir.x + dir.z * dir.z));
+
+        Entidade cabo = {
+            .posição = vetor3_escalar(vetor3_somar(tir->ponto_inicial, tir->ponto_final), 0.5f),
+            .tamanho = { 0.05f, 0.05f, comp * 0.5f },
+            .rotação = { arfagem, guinada, 0.0f },
+            .cor     = cor_cabo
+        };
+        desenhar_caixa(tela, cabo, vista_projeção, jogo->câmara.posição, direção_luz, TEXTURA_NENHUMA, 0.0f);
+    }
+}
+
 static void aplicar_dano_jogador(
     EstadoJogo* jogo,
     SistemaÁudio* áudio,
@@ -3260,6 +3547,8 @@ static void aplicar_dano_jogador(
     if (!queda_abismo && jogo->tempo_invulnerável > 0.0f) return;
 
     jogo->vidas--;
+    jogo->jogador.agarrado_borda = false;
+    jogo->jogador.na_tirolesa    = false;
     emitir_partículas(jogo, jogo->jogador.posição, (Vetor3){ 0.0f, 2.5f, 0.0f }, 16, 0xE63946FF);
 
     if (jogo->vidas <= 0) {
@@ -3964,6 +4253,11 @@ void carregar_nível(EstadoJogo* jogo, size_t índice_nível) {
         jogo->ventoinhas[i] = def->ventoinhas[i];
     }
 
+    jogo->total_tirolesas = def->total_tirolesas;
+    for (size_t i = 0; i < def->total_tirolesas; i++) {
+        jogo->tirolesas[i] = def->tirolesas[i];
+    }
+
     for (size_t i = 0; i < MÁX_PARTÍCULAS; i++) {
         jogo->partículas[i].ativa = false;
     }
@@ -4122,8 +4416,11 @@ void atualizar_jogo(
     atualizar_interruptores(jogo, áudio, delta_tempo);
     atualizar_plataformas(jogo->plataformas, jogo->total_plataformas, jogo->tempo_decorrido, delta_tempo);
     atualizar_física(&jogo->jogador, estado_teclado, jogo->câmara.guinada, áudio, delta_tempo);
+    atualizar_tirolesas(jogo, áudio, delta_tempo);
     atualizar_ventoinhas(jogo, delta_tempo);
-    resolver_colisões_jogador(&jogo->jogador, jogo->plataformas, jogo->total_plataformas, áudio, delta_tempo);
+    if (!jogo->jogador.na_tirolesa) {
+        resolver_colisões_jogador(&jogo->jogador, jogo->plataformas, jogo->total_plataformas, áudio, delta_tempo);
+    }
     atualizar_animação_jogador(&jogo->jogador, estava_no_chão, saltos_antes, velocidade_y_antes, delta_tempo);
 
     if (saltos_antes > 0 && jogo->jogador.saltos_restantes == 0 && !jogo->jogador.no_chão) {
@@ -4529,6 +4826,7 @@ void renderizar_jogo(Tela* tela, const EstadoJogo* jogo) {
     renderizar_canhões_e_projéteis(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
     renderizar_ventoinhas(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
     renderizar_interruptores(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
+    renderizar_tirolesas(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
 
     renderizar_jogador(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
 
