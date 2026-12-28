@@ -960,22 +960,6 @@ static GradientesTriângulo calcular_gradientes_triângulo(
     };
 }
 
-static inline uint32_t aplicar_luz_gouraud_especular(
-    uint32_t cor,
-    float intensidade_luz,
-    float intensidade_especular
-) {
-    float fator = limitar(intensidade_luz, 0.25f, 1.15f);
-    float brilho = limitar(intensidade_especular, 0.0f, 1.0f) * 255.0f;
-
-    uint32_t r = (uint32_t)limitar((float)((cor >> 24) & 0xFFu) * fator + brilho, 0.0f, 255.0f);
-    uint32_t g = (uint32_t)limitar((float)((cor >> 16) & 0xFFu) * fator + brilho, 0.0f, 255.0f);
-    uint32_t b = (uint32_t)limitar((float)((cor >>  8) & 0xFFu) * fator + brilho, 0.0f, 255.0f);
-    uint32_t a = cor & 0xFFu;
-
-    return (r << 24) | (g << 16) | (b << 8) | a;
-}
-
 // Função auxiliar estática para modular os canais RGB de uma cor RGBA8888 pela intensidade da luz
 static inline uint32_t aplicar_iluminação_rgba(uint32_t cor, float intensidade) {
     // Garante uma luz ambiente mínima de 25% para que as faces na sombra não fiquem totalmente pretas
