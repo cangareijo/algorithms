@@ -7250,6 +7250,67 @@ static void entrada_numérica_iniciar(Aplicação *app, Ferramenta ferramenta, E
     app->modelador.ferramenta = ferramenta;
 }
 
+static void malha_selecionar_tudo(Malha *malha, Modo_Edição modo) {
+    if (!malha) {
+        return;
+    }
+
+    if (modo == MODO_VÉRTICE) {
+        for (size_t i = 0; i < malha->contagem_vértices; ++i) {
+            malha->vértices[i].selecionado = true;
+        }
+    } else if (modo == MODO_ARESTA) {
+        for (size_t i = 0; i < malha->contagem_arestas; ++i) {
+            malha->arestas[i].selecionada = true;
+        }
+    } else if (modo == MODO_FACE) {
+        for (size_t i = 0; i < malha->contagem_triângulos; ++i) {
+            malha->triângulos[i].selecionado = true;
+        }
+    }
+}
+
+static void malha_inverter_seleção(Malha *malha, Modo_Edição modo) {
+    if (!malha) {
+        return;
+    }
+
+    if (modo == MODO_VÉRTICE) {
+        for (size_t i = 0; i < malha->contagem_vértices; ++i) {
+            malha->vértices[i].selecionado = !malha->vértices[i].selecionado;
+        }
+    } else if (modo == MODO_ARESTA) {
+        for (size_t i = 0; i < malha->contagem_arestas; ++i) {
+            malha->arestas[i].selecionada = !malha->arestas[i].selecionada;
+        }
+    } else if (modo == MODO_FACE) {
+        for (size_t i = 0; i < malha->contagem_triângulos; ++i) {
+            malha->triângulos[i].selecionado = !malha->triângulos[i].selecionado;
+        }
+    }
+}
+
+static void modelador_inverter_seleção_objetos(Modelador *mod) {
+    if (!mod || mod->contagem_objetos == 0) {
+        return;
+    }
+
+    size_t primeiro_selecionado = SIZE_MAX;
+    for (size_t i = 0; i < mod->contagem_objetos; ++i) {
+        if (!mod->objetos[i].visível) {
+            continue;
+        }
+        mod->objetos[i].selecionado = !mod->objetos[i].selecionado;
+        if (mod->objetos[i].selecionado && primeiro_selecionado == SIZE_MAX) {
+            primeiro_selecionado = i;
+        }
+    }
+
+    if (primeiro_selecionado != SIZE_MAX) {
+        mod->índice_ativo = primeiro_selecionado;
+    }
+}
+
 static bool aplicação_processar_atalhos_ctrl(Aplicação *app, SDL_KeyboardEvent tecla) {
     Modelador *mod = &app->modelador;
     Objeto_3D *ativo = modelador_objeto_ativo(mod);
@@ -7272,8 +7333,24 @@ static bool aplicação_processar_atalhos_ctrl(Aplicação *app, SDL_KeyboardEve
         return true;
     }
 
-    if (tecla.key == SDLK_A && mod->modo == MODO_OBJETO && ativo) {
-        if (objeto_aplicar_transformação(ativo)) {
+    if (tecla.key == SDLK_A) {
+        if (mod->modo == MODO_OBJETO && ativo) {
+            if (objeto_aplicar_transformação(ativo)) {
+                histórico_registar(mod);
+            }
+        } else if (ativo && (mod->modo == MODO_VÉRTICE || mod->modo == MODO_ARESTA || mod->modo == MODO_FACE)) {
+            malha_selecionar_tudo(&ativo->malha, mod->modo);
+            histórico_registar(mod);
+        }
+        return true;
+    }
+
+    if (tecla.key == SDLK_I) {
+        if (mod->modo == MODO_OBJETO) {
+            modelador_inverter_seleção_objetos(mod);
+            histórico_registar(mod);
+        } else if (ativo && (mod->modo == MODO_VÉRTICE || mod->modo == MODO_ARESTA || mod->modo == MODO_FACE)) {
+            malha_inverter_seleção(&ativo->malha, mod->modo);
             histórico_registar(mod);
         }
         return true;
@@ -7681,6 +7758,7 @@ int main(int argc, char *argv[]) {
  *   - [Ctrl + D] : Duplicar objetos selecionados na cena
  *   - [Ctrl + J] : Juntar todos os objetos selecionados no objeto ativo
  *   - [Ctrl + A] : Aplicar posição, rotação e escala à malha do objeto ativo
+ *   - [Ctrl + I] : Inverter seleção de objetos visíveis na cena
  *   - [Delete]   : Remover os objetos selecionados da cena
  *
  * ADICIONAR PRIMITIVAS 3D À CENA:
@@ -7697,7 +7775,7 @@ int main(int argc, char *argv[]) {
  * OPERAÇÕES DE MODELAÇÃO E FICHEIROS (Objeto Ativo):
  *   - [E]                       : Extrudir faces selecionadas em 0.5 unidades (no Modo Face)
  *   - [Ctrl + D]                : Duplicar elementos selecionados (faces, arestas ou vértices)
- *   - [D]                       : Subdividir faces selecionadas (ou toda a malha se nada estiver selecionado)
+ *   - [D]                       : Subdividir toda a malha
  *   - [Shift + D]               : Subdividir suavemente toda a malha (Loop Subdivision)
  *   - [M]                       : Fundir vértices próximos (selecionados ou duplicados)
  *   - [C]                       : Colapsar arestas selecionadas no ponto médio (no Modo Aresta)
@@ -7706,11 +7784,13 @@ int main(int argc, char *argv[]) {
  *   - [Ctrl + Delete / Backsp.] : Dissolver arestas ou vértices selecionados sem deixar buracos
  *   - [F]                       : Preencher buracos (contorno selecionado ou todos)
  *   - [A]                       : Limpar seleção atual (objetos ou elementos da malha)
+ *   - [Ctrl + A]                : Selecionar todos os elementos (nos Modos Face, Vértice ou Aresta)
+ *   - [Ctrl + I]                : Inverter seleção atual (nos Modos Face, Vértice ou Aresta)
  *   - [S]                       : Exportar malha do objeto ativo para "modelo_exportado.obj"
  *   - [O]                       : Importar "modelo_exportado.obj" como novo objeto na cena
  *   - [Setas / PgUp / PgDn]     : Mover seleção em passos fixos (0.25; com Shift: passo fino 0.05)
  *
- * HISTÓRICO DE AÇÕES (Objeto Ativo):
+ * HISTÓRICO DE AÇÕES:
  *   - [Ctrl + Z]           : Desfazer (Undo)
  *   - [Ctrl + Y]           : Refazer (Redo)
  *   - [Ctrl + Shift + Z]   : Refazer (Redo alternativo)
