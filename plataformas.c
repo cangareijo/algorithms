@@ -40,6 +40,7 @@ typedef struct {
     Vetor3 posição_base;
     Vetor3 rotação;
     int canal_fechadura;
+    int índice_plataforma_pai;
     uint32_t cor;
     bool coletada;
 } Chave;
@@ -59,6 +60,7 @@ typedef struct {
     Vetor3 rotação;
     float fase_flutuação;
     int valor_pontos;
+    int índice_plataforma_pai;
     bool coletado;
 } Colecionável;
 
@@ -147,6 +149,7 @@ typedef struct {
     float raio_deteção;
     float intervalo_disparo;
     float temporizador_disparo;
+    int índice_plataforma_pai;
     bool blindagem_ativa;
     float temporizador_atordoamento;
     bool derrotado;
@@ -2849,6 +2852,17 @@ void atualizar_física(
     aplicar_gravidade_e_integrar(jogador, delta_tempo);
 }
 
+static Vetor3 transformar_ponto_plataforma(const EstadoJogo* jogo, int índice_pai, Vetor3 ponto_mundo_inicial) {
+    if (índice_pai <= 0 || (size_t)índice_pai > jogo->total_plataformas) {
+        return ponto_mundo_inicial;
+    }
+
+    const Entidade* plat = &jogo->plataformas[índice_pai - 1];
+    Vetor3 relativo = vetor3_subtrair(ponto_mundo_inicial, plat->posição_base);
+    Matriz4 rot = obter_matriz_rotação(plat->rotação);
+    return vetor3_somar(plat->posição, rodar_local_para_mundo(relativo, rot));
+}
+
 static void atualizar_colecionáveis(EstadoJogo* jogo, SistemaÁudio* áudio, float delta_tempo) {
     constexpr Vetor3 TAMANHO_ITEM = { 0.28f, 0.28f, 0.28f };
 
@@ -2856,9 +2870,11 @@ static void atualizar_colecionáveis(EstadoJogo* jogo, SistemaÁudio* áudio, fl
         Colecionável* item = &jogo->colecionáveis[i];
         if (item->coletado) continue;
 
+        Vetor3 centro_atual = transformar_ponto_plataforma(jogo, item->índice_plataforma_pai, item->posição_base);
         item->rotação.y = matemática_normalizar_ângulo(item->rotação.y + 2.8f * delta_tempo);
         item->rotação.x = 0.45f;
-        item->posição.y = item->posição_base.y + 0.18f * matemática_seno(jogo->tempo_decorrido * 3.5f + item->fase_flutuação);
+        item->posição   = centro_atual;
+        item->posição.y += 0.18f * matemática_seno(jogo->tempo_decorrido * 3.5f + item->fase_flutuação);
 
         Entidade hitbox_item = {
             .posição = item->posição,
@@ -3542,31 +3558,34 @@ static void aplicar_dano_jogador(
     jogo->jogador.a_planar     = false;
 }
 
-static void atualizar_movimento_inimigo(Inimigo* inimigo, Vetor3 posição_jogador, float delta_tempo) {
+static void atualizar_movimento_inimigo(const EstadoJogo* jogo, Inimigo* inimigo, float delta_tempo) {
     if (inimigo->temporizador_atordoamento > 0.0f) {
         inimigo->temporizador_atordoamento = máximo(0.0f, inimigo->temporizador_atordoamento - delta_tempo);
         return;
     }
 
+    Vetor3 p_ini = transformar_ponto_plataforma(jogo, inimigo->índice_plataforma_pai, inimigo->ponto_inicial);
+    Vetor3 p_fim = transformar_ponto_plataforma(jogo, inimigo->índice_plataforma_pai, inimigo->ponto_final);
+
     if (inimigo->tipo == INIMIGO_PERSEGUIDOR) {
         float raio = (inimigo->raio_deteção > 0.1f) ? inimigo->raio_deteção : 5.5f;
         Vetor3 para_jogador = {
-            posição_jogador.x - inimigo->posição.x,
+            jogo->jogador.posição.x - inimigo->posição.x,
             0.0f,
-            posição_jogador.z - inimigo->posição.z
+            jogo->jogador.posição.z - inimigo->posição.z
         };
         float dist_quad = vetor3_produto_interno(para_jogador, para_jogador);
 
-        Vetor3 alvo = inimigo->ponto_inicial;
+        Vetor3 alvo = p_ini;
         float mult_vel = 0.7f;
-        if (dist_quad <= raio * raio && valor_absoluto(posição_jogador.y - inimigo->posição.y) < 3.0f) {
-            alvo = (Vetor3){ posição_jogador.x, inimigo->ponto_inicial.y, posição_jogador.z };
+        if (dist_quad <= raio * raio && valor_absoluto(jogo->jogador.posição.y - inimigo->posição.y) < 3.0f) {
+            alvo = (Vetor3){ jogo->jogador.posição.x, p_ini.y, jogo->jogador.posição.z };
             mult_vel = 1.0f;
         }
 
+        inimigo->posição.y = p_ini.y;
         Vetor3 dir = { alvo.x - inimigo->posição.x, 0.0f, alvo.z - inimigo->posição.z };
-        float d2 = vetor3_produto_interno(dir, dir);
-        if (d2 > 0.01f) {
+        if (vetor3_produto_interno(dir, dir) > 0.01f) {
             Vetor3 passo = vetor3_escalar(vetor3_normalizar(dir), inimigo->velocidade * mult_vel * delta_tempo);
             inimigo->posição.x += passo.x;
             inimigo->posição.z += passo.z;
@@ -3585,8 +3604,8 @@ static void atualizar_movimento_inimigo(Inimigo* inimigo, Vetor3 posição_jogad
         inimigo->direção = 1;
     }
 
-    Vetor3 deslocamento = vetor3_subtrair(inimigo->ponto_final, inimigo->ponto_inicial);
-    inimigo->posição = vetor3_somar(inimigo->ponto_inicial, vetor3_escalar(deslocamento, inimigo->progresso));
+    Vetor3 deslocamento = vetor3_subtrair(p_fim, p_ini);
+    inimigo->posição = vetor3_somar(p_ini, vetor3_escalar(deslocamento, inimigo->progresso));
 
     if (inimigo->tipo == INIMIGO_ESCUDO) {
         Vetor3 sentido = vetor3_escalar(deslocamento, (float)inimigo->direção);
@@ -3598,7 +3617,7 @@ static void atualizar_movimento_inimigo(Inimigo* inimigo, Vetor3 posição_jogad
     if (inimigo->tipo == INIMIGO_SALTADOR) {
         float alt = (inimigo->altura_salto > 0.1f) ? inimigo->altura_salto : 1.6f;
         inimigo->fase_salto = matemática_normalizar_ângulo(inimigo->fase_salto + 3.4f * delta_tempo);
-        inimigo->posição.y = inimigo->ponto_inicial.y + valor_absoluto(matemática_seno(inimigo->fase_salto)) * alt;
+        inimigo->posição.y = p_ini.y + valor_absoluto(matemática_seno(inimigo->fase_salto)) * alt;
     }
 }
 
@@ -3687,9 +3706,10 @@ static void atualizar_inimigos(EstadoJogo* jogo, SistemaÁudio* áudio, float de
         if (inimigo->derrotado) continue;
 
         if (inimigo->tipo == INIMIGO_TORRETA) {
+            inimigo->posição = transformar_ponto_plataforma(jogo, inimigo->índice_plataforma_pai, inimigo->ponto_inicial);
             atualizar_comportamento_torreta(jogo, inimigo, áudio, delta_tempo);
         } else {
-            atualizar_movimento_inimigo(inimigo, jogo->jogador.posição, delta_tempo);
+            atualizar_movimento_inimigo(jogo, inimigo, delta_tempo);
         }
 
         Entidade hitbox = {
@@ -3957,8 +3977,10 @@ static void atualizar_chaves_e_fechaduras(EstadoJogo* jogo, SistemaÁudio* áudi
         Chave* chave = &jogo->chaves[i];
         if (chave->coletada) continue;
 
+        Vetor3 centro_atual = transformar_ponto_plataforma(jogo, chave->índice_plataforma_pai, chave->posição_base);
         chave->rotação.y = matemática_normalizar_ângulo(chave->rotação.y + 2.4f * delta_tempo);
-        chave->posição.y = chave->posição_base.y + 0.16f * matemática_seno(jogo->tempo_decorrido * 3.2f + (float)i);
+        chave->posição   = centro_atual;
+        chave->posição.y += 0.16f * matemática_seno(jogo->tempo_decorrido * 3.2f + (float)i);
 
         Entidade hitbox = { .posição = chave->posição, .tamanho = TAMANHO_CHAVE };
         if (verificar_colisão_aabb(jogo->jogador, hitbox)) {
