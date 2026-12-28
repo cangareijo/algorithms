@@ -2426,7 +2426,7 @@ static bool tabela_arestas_dir_contém(const uint64_t *tabela, size_t máscara, 
     return false;
 }
 
-static void gerar_anel_borda_inserção(
+static void construir_paredes_fronteira_seleção(
     Malha *malha,
     size_t contagem_tri_inicial,
     const uint32_t *mapa_vértices,
@@ -2439,7 +2439,7 @@ static void gerar_anel_borda_inserção(
         }
 
         const uint32_t *v = malha->triângulos[i].índices;
-        Cor_RGBA cor_borda = malha->triângulos[i].cor;
+        Cor_RGBA cor_parede = malha->triângulos[i].cor;
 
         for (int aresta = 0; aresta < 3; ++aresta) {
             uint32_t a0 = v[aresta];
@@ -2451,12 +2451,12 @@ static void gerar_anel_borda_inserção(
 
                 malha_adicionar_triângulo(malha, (Triângulo){
                     .índices = { a0, a1, b1 },
-                    .cor = cor_borda,
+                    .cor = cor_parede,
                     .selecionado = false
                 });
                 malha_adicionar_triângulo(malha, (Triângulo){
                     .índices = { a0, b1, b0 },
-                    .cor = cor_borda,
+                    .cor = cor_parede,
                     .selecionado = false
                 });
             }
@@ -2527,7 +2527,7 @@ bool malha_inserir_faces_selecionadas(Malha *malha, float fator_inserção) {
         return false;
     }
 
-    gerar_anel_borda_inserção(malha, contagem_tri_inicial, mapa_vértices, tabela_sel, máscara_tabela);
+    construir_paredes_fronteira_seleção(malha, contagem_tri_inicial, mapa_vértices, tabela_sel, máscara_tabela);
 
     for (size_t i = 0; i < contagem_tri_inicial; ++i) {
         if (malha->triângulos[i].selecionado) {
@@ -2542,44 +2542,6 @@ bool malha_inserir_faces_selecionadas(Malha *malha, float fator_inserção) {
     malha_recalcular_normais(malha);
     malha_reconstruir_arestas(malha);
     return true;
-}
-
-static void extrudir_construir_paredes(
-    Malha *malha,
-    size_t contagem_tri_inicial,
-    const uint32_t *mapa_vértices,
-    const uint64_t *tabela_sel,
-    size_t máscara_tabela
-) {
-    for (size_t i = 0; i < contagem_tri_inicial; ++i) {
-        if (!malha->triângulos[i].selecionado) {
-            continue;
-        }
-
-        const uint32_t *v = malha->triângulos[i].índices;
-        Cor_RGBA cor_parede = malha->triângulos[i].cor;
-
-        for (int aresta = 0; aresta < 3; ++aresta) {
-            uint32_t a0 = v[aresta];
-            uint32_t a1 = v[(aresta + 1) % 3];
-
-            if (!tabela_arestas_dir_contém(tabela_sel, máscara_tabela, a1, a0)) {
-                uint32_t b0 = mapa_vértices[a0];
-                uint32_t b1 = mapa_vértices[a1];
-
-                malha_adicionar_triângulo(malha, (Triângulo){
-                    .índices = { a0, a1, b1 },
-                    .cor = cor_parede,
-                    .selecionado = false
-                });
-                malha_adicionar_triângulo(malha, (Triângulo){
-                    .índices = { a0, b1, b0 },
-                    .cor = cor_parede,
-                    .selecionado = false
-                });
-            }
-        }
-    }
 }
 
 void malha_extrudir_faces_selecionadas(Malha *malha, float distância) {
@@ -2647,7 +2609,7 @@ void malha_extrudir_faces_selecionadas(Malha *malha, float distância) {
         }
     }
 
-    extrudir_construir_paredes(malha, contagem_tri_inicial, mapa_vértices, tabela_sel, máscara_tabela);
+    construir_paredes_fronteira_seleção(malha, contagem_tri_inicial, mapa_vértices, tabela_sel, máscara_tabela);
 
     for (size_t i = 0; i < contagem_tri_inicial; ++i) {
         if (malha->triângulos[i].selecionado) {
