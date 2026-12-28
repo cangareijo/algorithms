@@ -2249,63 +2249,143 @@ bool malha_apagar_seleção(Malha *malha, Modo_Edição modo) {
     return true;
 }
 
+static size_t dispersão_célula_3d(int32_t cx, int32_t cy, int32_t cz, size_t máscara) {
+    uint64_t h = (uint64_t)(uint32_t)cx * 73856093ULL;
+    h ^= (uint64_t)(uint32_t)cy * 19349663ULL;
+    h ^= (uint64_t)(uint32_t)cz * 83492791ULL;
+    h ^= h >> 33;
+    h *= 0xff51afd7ed558ccdULL;
+    h ^= h >> 33;
+    return (size_t)h & máscara;
+}
+
+static size_t procurar_vértice_na_grelha(
+    const Malha *malha,
+    const uint32_t *cabeças_célula,
+    const uint32_t *próximo_vértice,
+    size_t máscara_tabela,
+    Vetor3 pos,
+    float inv_célula,
+    float dist_quadrada_máx,
+    bool apenas_selecionados
+) {
+    int32_t cx = matemática_chão(pos.x * inv_célula);
+    int32_t cy = matemática_chão(pos.y * inv_célula);
+    int32_t cz = matemática_chão(pos.z * inv_célula);
+
+    for (int32_t dx = -1; dx <= 1; ++dx) {
+        for (int32_t dy = -1; dy <= 1; ++dy) {
+            for (int32_t dz = -1; dz <= 1; ++dz) {
+                size_t balde = dispersão_célula_3d(cx + dx, cy + dy, cz + dz, máscara_tabela);
+                for (uint32_t j = cabeças_célula[balde]; j != UINT32_MAX; j = próximo_vértice[j]) {
+                    Vértice v_destino = malha->vértices[j];
+                    if (apenas_selecionados && !v_destino.selecionado) {
+                        continue;
+                    }
+                    Vetor3 dif = vetor3_subtrair(pos, v_destino.posição);
+                    if (vetor3_produto_escalar(dif, dif) <= dist_quadrada_máx) {
+                        return (size_t)j;
+                    }
+                }
+            }
+        }
+    }
+    return SIZE_MAX;
+}
+
+static size_t mapear_vértices_grelha(
+    Malha *malha,
+    size_t *mapa_índices,
+    float distância_máxima,
+    bool apenas_selecionados,
+    size_t *vértices_fundidos_saída
+) {
+    size_t total_v = malha->contagem_vértices;
+    size_t capacidade_tabela = 64;
+    while (capacidade_tabela < total_v * 2) {
+        capacidade_tabela *= 2;
+    }
+
+    uint32_t *cabeças_célula = malloc(capacidade_tabela * sizeof(uint32_t));
+    uint32_t *próximo_vértice = malloc(total_v * sizeof(uint32_t));
+    if (!cabeças_célula || !próximo_vértice) {
+        free(cabeças_célula);
+        free(próximo_vértice);
+        return 0;
+    }
+
+    for (size_t i = 0; i < capacidade_tabela; ++i) {
+        cabeças_célula[i] = UINT32_MAX;
+    }
+
+    float célula = distância_máxima > ÉPSILON ? distância_máxima : ÉPSILON;
+    float inv_célula = 1.0f / célula;
+    float dist_quadrada_máx = distância_máxima * distância_máxima;
+    size_t máscara_tabela = capacidade_tabela - 1;
+
+    size_t nova_contagem_v = 0;
+    size_t fundidos = 0;
+
+    for (size_t i = 0; i < total_v; ++i) {
+        Vértice v_atual = malha->vértices[i];
+        size_t j = SIZE_MAX;
+
+        if (!apenas_selecionados || v_atual.selecionado) {
+            j = procurar_vértice_na_grelha(
+                malha, cabeças_célula, próximo_vértice, máscara_tabela,
+                v_atual.posição, inv_célula, dist_quadrada_máx, apenas_selecionados
+            );
+        }
+
+        if (j != SIZE_MAX) {
+            mapa_índices[i] = j;
+            if (v_atual.selecionado) {
+                malha->vértices[j].selecionado = true;
+            }
+            ++fundidos;
+        } else {
+            uint32_t novo_idx = (uint32_t)nova_contagem_v++;
+            mapa_índices[i] = novo_idx;
+            malha->vértices[novo_idx] = v_atual;
+
+            int32_t cx = matemática_chão(v_atual.posição.x * inv_célula);
+            int32_t cy = matemática_chão(v_atual.posição.y * inv_célula);
+            int32_t cz = matemática_chão(v_atual.posição.z * inv_célula);
+            size_t balde = dispersão_célula_3d(cx, cy, cz, máscara_tabela);
+
+            próximo_vértice[novo_idx] = cabeças_célula[balde];
+            cabeças_célula[balde] = novo_idx;
+        }
+    }
+
+    free(cabeças_célula);
+    free(próximo_vértice);
+    *vértices_fundidos_saída = fundidos;
+    return nova_contagem_v;
+}
+
 size_t malha_fundir_vértices_próximos(Malha *malha, float distância_máxima, bool apenas_selecionados) {
     if (!malha || malha->contagem_vértices < 2) {
         return 0;
     }
 
-    size_t total_v = malha->contagem_vértices;
-    size_t *mapa_índices = malloc(total_v * sizeof(size_t));
+    size_t *mapa_índices = malloc(malha->contagem_vértices * sizeof(size_t));
     if (!mapa_índices) {
         return 0;
     }
 
-    float dist_quadrada_máx = distância_máxima * distância_máxima;
-    size_t nova_contagem_v = 0;
     size_t vértices_fundidos = 0;
+    size_t nova_contagem_v = mapear_vértices_grelha(
+        malha, mapa_índices, distância_máxima, apenas_selecionados, &vértices_fundidos
+    );
 
-    /* 1. Identificar vértices duplicados e construir a tabela de remapeamento */
-    for (size_t i = 0; i < total_v; ++i) {
-        Vértice v_atual = malha->vértices[i];
-        bool encontrado = false;
-
-        if (!apenas_selecionados || v_atual.selecionado) {
-            for (size_t j = 0; j < nova_contagem_v; ++j) {
-                Vértice v_destino = malha->vértices[j];
-                if (apenas_selecionados && !v_destino.selecionado) {
-                    continue;
-                }
-
-                Vetor3 dif = vetor3_subtrair(v_atual.posição, v_destino.posição);
-                float dist_quadrada = vetor3_produto_escalar(dif, dif);
-
-                if (dist_quadrada <= dist_quadrada_máx) {
-                    mapa_índices[i] = j;
-                    if (v_atual.selecionado) {
-                        malha->vértices[j].selecionado = true;
-                    }
-                    ++vértices_fundidos;
-                    encontrado = true;
-                    break;
-                }
-            }
-        }
-
-        if (!encontrado) {
-            mapa_índices[i] = nova_contagem_v;
-            malha->vértices[nova_contagem_v] = v_atual;
-            ++nova_contagem_v;
-        }
-    }
-
-    if (vértices_fundidos == 0) {
+    if (vértices_fundidos == 0 || nova_contagem_v == 0) {
         free(mapa_índices);
         return 0;
     }
 
     malha->contagem_vértices = nova_contagem_v;
 
-    /* 2. Atualizar os índices dos triângulos e remover triângulos degenerados */
     size_t nova_contagem_t = 0;
     for (size_t i = 0; i < malha->contagem_triângulos; ++i) {
         Triângulo tri = malha->triângulos[i];
@@ -2313,7 +2393,6 @@ size_t malha_fundir_vértices_próximos(Malha *malha, float distância_máxima, 
         uint32_t i1 = (uint32_t)mapa_índices[tri.índices[1]];
         uint32_t i2 = (uint32_t)mapa_índices[tri.índices[2]];
 
-        /* Se dois vértices do triângulo colapsaram no mesmo ponto, o triângulo deixa de ter área */
         if (i0 == i1 || i1 == i2 || i2 == i0) {
             continue;
         }
@@ -2327,7 +2406,6 @@ size_t malha_fundir_vértices_próximos(Malha *malha, float distância_máxima, 
     malha->contagem_triângulos = nova_contagem_t;
     free(mapa_índices);
 
-    /* 3. Reconstruir arestas e normais da malha limpa */
     malha_reconstruir_arestas(malha);
     malha_recalcular_normais(malha);
 
