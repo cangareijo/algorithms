@@ -129,6 +129,7 @@ typedef enum {
     INIMIGO_ESPINHOS,
     INIMIGO_BLINDADO,
     INIMIGO_ESCUDO,
+    INIMIGO_TORRETA,
 } TipoInimigo;
 
 typedef struct {
@@ -144,6 +145,8 @@ typedef struct {
     float fase_salto;
     float altura_salto;
     float raio_deteção;
+    float intervalo_disparo;
+    float temporizador_disparo;
     bool blindagem_ativa;
     float temporizador_atordoamento;
     bool derrotado;
@@ -3005,6 +3008,74 @@ constexpr size_t TOTAL_NÍVEIS = 5;
 
 static constexpr DefiniçãoNível NÍVEL_1 = {
     .posição_inicial  = { 0.0f,  1.5f,  0.0f },
+    .posição_objetivo = { 0.0f, 18.8f, 61.5f },
+    .cor_céu          = 0x102A43FF,
+    .total_plataformas = 16,
+    .plataformas = {
+        { .posição = {   0.0f, -0.5f,  0.0f }, .tamanho = { 3.2f, 0.5f, 3.2f  }, .cor = 0x243B53FF },
+        { .tipo = PLATAFORMA_GELO,        .posição      = {  0.0f,  0.0f,  7.0f }, .tamanho = { 2.4f, 0.4f, 4.0f  }, .cor = 0xA8DADCFF },
+        { .posição = {   0.0f,  0.5f, 14.5f }, .tamanho = { 3.0f, 0.5f, 3.0f  }, .cor = 0x334E68FF },
+        { .posição = {  -7.5f,  3.2f, 21.0f }, .tamanho = { 2.4f, 0.5f, 2.4f  }, .cor = 0x2A9D8FFF },
+        { .posição = {   7.5f,  3.2f, 21.0f }, .tamanho = { 2.4f, 0.5f, 2.4f  }, .cor = 0x2A9D8FFF },
+        { .posição = {   0.0f,  4.2f, 27.5f }, .tamanho = { 3.6f, 0.4f, 1.4f  }, .velocidade_angular = { 0.0f, -1.65f, 0.0f }, .cor = 0xE76F51FF },
+        { .tipo = PLATAFORMA_ELÁSTICA,    .posição      = {  0.0f,  4.5f, 33.5f }, .tamanho = { 1.8f, 0.5f, 1.8f  }, .cor = 0xF77F00FF },
+        { .tipo = PLATAFORMA_CÍCLICA,     .posição_base = {  0.0f, 10.2f, 39.5f }, .tamanho = { 1.8f, 0.4f, 1.8f  }, .cor = 0x9B5DE5FF, .duração_visível = 2.0f, .duração_oculta = 1.4f, .desfasamento_ciclo = 0.0f },
+        { .posição = {   0.0f, 10.8f, 45.5f }, .tamanho = { 3.4f, 0.5f, 3.0f  }, .cor = 0x243B53FF },
+        { .tipo = PLATAFORMA_FRÁGIL,      .posição_base = { -5.8f, 11.4f, 45.5f }, .tamanho = { 1.6f, 0.4f, 1.6f  }, .cor = 0xBC6C25FF },
+        { .posição = { -10.2f, 12.2f, 45.5f }, .tamanho = { 2.0f, 0.5f, 2.0f  }, .cor = 0x355070FF },
+        { .tipo = PLATAFORMA_INTERRUPTOR, .posição_base = {  0.0f, 12.4f, 51.0f }, .tamanho = { 1.8f, 0.4f, 1.8f  }, .cor = 0x00F5D4FF, .canal_interruptor = 1, .destruída = true },
+        { .tipo = PLATAFORMA_INTERRUPTOR, .posição_base = {  0.0f, 14.2f, 55.2f }, .tamanho = { 1.8f, 0.4f, 1.8f  }, .cor = 0x00F5D4FF, .canal_interruptor = 1, .destruída = true },
+        { .posição = {   0.0f, 17.2f, 59.5f }, .tamanho = { 3.6f, 0.5f, 4.6f  }, .cor = 0x1D3557FF },
+        { .tipo = PLATAFORMA_FECHADURA,   .posição      = {  0.0f, 19.2f, 57.2f }, .tamanho = { 3.4f, 1.5f, 0.35f }, .cor = 0xFFD166FF, .canal_fechadura = 1 },
+        { .tipo = PLATAFORMA_FECHADURA,   .posição      = {  0.0f, 19.2f, 59.4f }, .tamanho = { 3.4f, 1.5f, 0.35f }, .cor = 0x00F5D4FF, .canal_fechadura = 2 }
+    },
+    .total_chaves = 2,
+    .chaves = {
+        { .posição_base = {  -7.5f,  4.6f, 21.0f }, .canal_fechadura = 1, .cor = 0xFFD166FF },
+        { .posição_base = { -10.2f, 13.6f, 45.5f }, .canal_fechadura = 2, .cor = 0x00F5D4FF }
+    },
+    .total_colecionáveis = 6,
+    .colecionáveis = {
+        { .posição_base = {   0.0f,  1.2f,  7.0f }, .valor_pontos = 200, .fase_flutuação = 0.0f },
+        { .posição_base = {   7.5f,  4.6f, 21.0f }, .valor_pontos = 300, .fase_flutuação = 1.0f },
+        { .posição_base = {   0.0f,  5.6f, 27.5f }, .valor_pontos = 250, .fase_flutuação = 2.0f },
+        { .posição_base = {   0.0f, 11.6f, 39.5f }, .valor_pontos = 300, .fase_flutuação = 3.0f },
+        { .posição_base = { -10.2f, 14.8f, 45.5f }, .valor_pontos = 400, .fase_flutuação = 4.0f },
+        { .posição_base = {   0.0f, 18.5f, 58.3f }, .valor_pontos = 600, .fase_flutuação = 5.0f }
+    },
+    .total_inimigos = 3,
+    .inimigos = {
+        { .tipo = INIMIGO_ESCUDO,      .ponto_inicial = { -2.2f,  1.45f, 14.5f }, .ponto_final = { 2.2f,  1.45f, 14.5f }, .tamanho = { 0.48f, 0.48f, 0.48f }, .velocidade = 1.5f, .direção = 1 },
+        { .tipo = INIMIGO_PERSEGUIDOR, .ponto_inicial = {  0.0f, 11.75f, 45.5f }, .tamanho = { 0.48f, 0.48f, 0.48f }, .velocidade = 3.4f, .raio_deteção = 6.2f },
+        { .tipo = INIMIGO_SALTADOR,    .ponto_inicial = { -2.6f, 18.15f, 60.8f }, .ponto_final = { 2.6f, 18.15f, 60.8f }, .tamanho = { 0.48f, 0.48f, 0.48f }, .velocidade = 1.4f, .altura_salto = 1.8f, .direção = -1 }
+    },
+    .total_ventoinhas = 1,
+    .ventoinhas = {
+        { .posição = { 0.0f, 11.45f, 47.2f }, .tamanho_base = { 1.4f, 0.25f, 1.4f }, .altura_corrente = 6.2f, .força_ascendente = 46.0f }
+    },
+    .total_interruptores = 1,
+    .interruptores = {
+        { .posição = { 2.4f, 11.45f, 46.2f }, .tamanho_base = { 0.85f, 0.15f, 0.85f }, .canal_alvo = 1, .duração_ativa = 7.0f }
+    },
+    .total_canhões = 2,
+    .canhões = {
+        { .posição = {  5.2f, 11.5f, 39.5f }, .direção_disparo = { -1.0f, 0.0f, 0.0f }, .intervalo_disparo = 1.9f, .velocidade_projétil = 8.2f, .duração_projétil = 1.5f },
+        { .posição = { -5.2f, 15.2f, 53.0f }, .direção_disparo = {  1.0f, 0.0f, 0.0f }, .intervalo_disparo = 2.1f, .desfasamento_inicial = 1.0f, .velocidade_projétil = 8.0f, .duração_projétil = 1.5f }
+    },
+    .total_pontos_controlo = 2,
+    .pontos_controlo = {
+        { .posição = {  0.0f,  1.12f, 15.8f }, .posição_renascimento = {  0.0f,  2.5f, 14.5f } },
+        { .posição = { -2.2f, 11.42f, 44.2f }, .posição_renascimento = { -1.2f, 12.8f, 45.5f } }
+    },
+    .total_tirolesas = 2,
+    .tirolesas = {
+        { .ponto_inicial = { -1.5f, 3.2f, 15.5f }, .ponto_final = { -6.8f, 5.4f, 20.5f }, .velocidade = 9.8f, .cor = 0xFFD166FF },
+        { .ponto_inicial = {  1.5f, 3.2f, 15.5f }, .ponto_final = {  6.8f, 5.4f, 20.5f }, .velocidade = 9.8f, .cor = 0x00F5D4FF }
+    }
+};
+
+static constexpr DefiniçãoNível NÍVEL_2 = {
+    .posição_inicial  = { 0.0f,  1.5f,  0.0f },
     .posição_objetivo = { 0.0f, 17.5f, 57.6f },
     .cor_céu          = 0x3D1E4DFF,
     .total_plataformas = 16,
@@ -3070,7 +3141,7 @@ static constexpr DefiniçãoNível NÍVEL_1 = {
     },
 };
 
-static constexpr DefiniçãoNível NÍVEL_2 = {
+static constexpr DefiniçãoNível NÍVEL_3 = {
     .posição_inicial  = { 0.0f,  2.0f,  0.0f },
     .posição_objetivo = { 0.0f, 13.5f, 74.0f },
     .cor_céu          = 0x2B2D42FF,
@@ -3125,7 +3196,7 @@ static constexpr DefiniçãoNível NÍVEL_2 = {
     }
 };
 
-static constexpr DefiniçãoNível NÍVEL_3 = {
+static constexpr DefiniçãoNível NÍVEL_4 = {
     .posição_inicial  = { 0.0f, 2.0f,  0.0f },
     .posição_objetivo = { 0.0f, 9.2f, 45.2f },
     .cor_céu          = 0x1B4332FF,
@@ -3180,7 +3251,7 @@ static constexpr DefiniçãoNível NÍVEL_3 = {
     }
 };
 
-static constexpr DefiniçãoNível NÍVEL_4 = {
+static constexpr DefiniçãoNível NÍVEL_5 = {
     .posição_inicial  = { 0.0f,  2.0f,  0.0f },
     .posição_objetivo = { 0.0f, 11.2f, 42.8f },
     .cor_céu          = 0x1D3557FF,
@@ -3234,66 +3305,6 @@ static constexpr DefiniçãoNível NÍVEL_4 = {
     .total_chaves = 1,
     .chaves = {
         { .posição_base = { 13.0f, 14.0f, 32.0f }, .canal_fechadura = 1, .cor = 0xFFD166FF }
-    }
-};
-
-static constexpr DefiniçãoNível NÍVEL_5 = {
-    .posição_inicial  = { 0.0f,  1.5f,  0.0f },
-    .posição_objetivo = { 0.0f, 19.2f, 43.5f },
-    .cor_céu          = 0x6D597AFF,
-    .total_plataformas = 16,
-    .plataformas = {
-        { .posição = {  0.0f, -0.5f,  0.0f }, .tamanho = { 3.0f, 0.5f, 3.0f  }, .cor = 0x355070FF },
-        { .posição = {  0.0f,  0.9f,  6.5f }, .tamanho = { 2.0f, 0.4f, 3.8f  }, .rotação = { -0.32f, 0.0f, 0.0f }, .cor = 0x4A6FA5FF },
-        { .posição = { -2.6f,  5.2f, 12.0f }, .tamanho = { 0.6f, 3.5f, 2.2f  }, .cor = 0x2A9D8FFF },
-        { .posição = {  2.6f,  6.8f, 12.0f }, .tamanho = { 0.6f, 3.5f, 2.2f  }, .cor = 0x2A9D8FFF },
-        { .posição = { -5.8f,  8.2f, 12.0f }, .tamanho = { 2.0f, 0.5f, 2.0f  }, .cor = 0xE76F51FF },
-        { .posição = {  0.0f,  7.8f, 18.0f }, .tamanho = { 3.4f, 0.4f, 1.4f  }, .velocidade_angular = { 0.0f, 1.45f, 0.0f }, .cor = 0xE76F51FF },
-        { .tipo = PLATAFORMA_ELÁSTICA,    .posição      = {  0.0f,  7.8f, 23.5f }, .tamanho = { 1.7f, 0.5f, 1.7f  }, .cor = 0xF77F00FF },
-        { .tipo = PLATAFORMA_CÍCLICA,     .posição_base = { -2.4f, 12.2f, 27.5f }, .tamanho = { 1.5f, 0.4f, 1.5f  }, .cor = 0x9B5DE5FF, .duração_visível = 2.2f, .duração_oculta = 1.5f, .desfasamento_ciclo = 0.0f },
-        { .tipo = PLATAFORMA_CÍCLICA,     .posição_base = {  2.4f, 13.0f, 27.5f }, .tamanho = { 1.5f, 0.4f, 1.5f  }, .cor = 0x9B5DE5FF, .duração_visível = 2.2f, .duração_oculta = 1.5f, .desfasamento_ciclo = 1.85f },
-        { .posição = {  0.0f, 13.6f, 32.0f }, .tamanho = { 3.2f, 0.5f, 2.6f  }, .cor = 0x355070FF },
-        { .tipo = PLATAFORMA_FRÁGIL,      .posição_base = {  5.8f, 14.2f, 32.0f }, .tamanho = { 1.7f, 0.4f, 1.7f  }, .cor = 0xBC6C25FF },
-        { .tipo = PLATAFORMA_INTERRUPTOR, .posição_base = {  0.0f, 14.6f, 36.2f }, .tamanho = { 1.8f, 0.4f, 1.6f  }, .cor = 0x00F5D4FF, .canal_interruptor = 1, .destruída = true },
-        { .posição = {  0.0f, 15.8f, 41.5f }, .tamanho = { 3.4f, 0.5f, 4.6f  }, .cor = 0x1D3557FF },
-        { .tipo = PLATAFORMA_FECHADURA,   .posição      = {  0.0f, 17.8f, 39.2f }, .tamanho = { 3.2f, 1.5f, 0.35f }, .cor = 0xFFD166FF, .canal_fechadura = 1 },
-        { .tipo = PLATAFORMA_FECHADURA,   .posição      = {  0.0f, 17.8f, 41.4f }, .tamanho = { 3.2f, 1.5f, 0.35f }, .cor = 0x00F5D4FF, .canal_fechadura = 2 },
-        { .posição = { -4.8f, 16.2f, 36.2f }, .tamanho = { 0.8f, 0.8f, 0.8f  }, .cor = 0x2B2D42FF }
-    },
-    .total_chaves = 2,
-    .chaves = {
-        { .posição_base = { -5.8f,  9.5f, 12.0f }, .canal_fechadura = 1, .cor = 0xFFD166FF },
-        { .posição_base = {  5.8f, 15.5f, 32.0f }, .canal_fechadura = 2, .cor = 0x00F5D4FF }
-    },
-    .total_colecionáveis = 6,
-    .colecionáveis = {
-        { .posição_base = {  0.0f,  2.6f,  7.5f }, .valor_pontos = 200, .fase_flutuação = 0.0f },
-        { .posição_base = {  0.0f,  8.8f, 12.0f }, .valor_pontos = 300, .fase_flutuação = 1.0f },
-        { .posição_base = { -5.8f, 10.6f, 12.0f }, .valor_pontos = 350, .fase_flutuação = 2.0f },
-        { .posição_base = {  0.0f, 11.2f, 23.5f }, .valor_pontos = 250, .fase_flutuação = 3.0f },
-        { .posição_base = {  5.8f, 16.6f, 32.0f }, .valor_pontos = 350, .fase_flutuação = 4.0f },
-        { .posição_base = {  0.0f, 17.0f, 40.3f }, .valor_pontos = 500, .fase_flutuação = 5.0f }
-    },
-    .total_inimigos = 2,
-    .inimigos = {
-        { .tipo = INIMIGO_ESCUDO,   .ponto_inicial = { -2.4f, 14.55f, 31.2f }, .ponto_final = { 2.4f, 14.55f, 31.2f }, .tamanho = { 0.48f, 0.48f, 0.48f }, .velocidade = 1.6f, .direção = 1 },
-        { .tipo = INIMIGO_BLINDADO, .ponto_inicial = { -2.5f, 16.75f, 42.8f }, .ponto_final = { 2.5f, 16.75f, 42.8f }, .tamanho = { 0.50f, 0.50f, 0.50f }, .velocidade = 1.6f, .direção = -1 }
-    },
-    .total_ventoinhas = 1,
-    .ventoinhas = {
-        { .posição = { 0.0f, 8.55f, 23.5f }, .tamanho_base = { 1.3f, 0.25f, 1.3f }, .altura_corrente = 5.5f, .força_ascendente = 44.0f }
-    },
-    .total_interruptores = 1,
-    .interruptores = {
-        { .posição = { 0.0f, 14.25f, 33.2f }, .tamanho_base = { 0.85f, 0.15f, 0.85f }, .canal_alvo = 1, .duração_ativa = 6.5f }
-    },
-    .total_pontos_controlo = 1,
-    .pontos_controlo = {
-        { .posição = { -2.2f, 14.22f, 33.4f }, .posição_renascimento = { -1.5f, 15.5f, 32.5f } }
-    },
-    .total_canhões = 1,
-    .canhões = {
-        { .posição = { -4.8f, 17.45f, 36.2f }, .direção_disparo = { 1.0f, 0.0f, 0.0f }, .intervalo_disparo = 2.1f, .desfasamento_inicial = 0.6f, .velocidade_projétil = 7.2f, .duração_projétil = 1.5f }
     }
 };
 
@@ -3622,6 +3633,51 @@ static bool tratar_contacto_escudo(EstadoJogo* jogo, const Inimigo* inimigo, Sis
     return true;
 }
 
+static void atualizar_comportamento_torreta(
+    EstadoJogo* jogo,
+    Inimigo* inimigo,
+    SistemaÁudio* áudio,
+    float delta_tempo
+) {
+    float raio = (inimigo->raio_deteção > 0.1f) ? inimigo->raio_deteção : 11.0f;
+    float intervalo = (inimigo->intervalo_disparo > 0.2f) ? inimigo->intervalo_disparo : 2.2f;
+
+    Vetor3 para_jogador = vetor3_subtrair(jogo->jogador.posição, inimigo->posição);
+    float dist_quad = vetor3_produto_interno(para_jogador, para_jogador);
+
+    if (dist_quad > raio * raio) {
+        inimigo->rotação.y = matemática_normalizar_ângulo(inimigo->rotação.y + 0.9f * delta_tempo);
+        inimigo->temporizador_disparo = intervalo * 0.4f;
+        return;
+    }
+
+    float alvo_guinada = matemática_arco_tangente2(para_jogador.x, para_jogador.z);
+    float diff = matemática_normalizar_ângulo(alvo_guinada - inimigo->rotação.y);
+    float passo_rot = limitar(3.2f * delta_tempo, 0.0f, 1.0f);
+    inimigo->rotação.y = matemática_normalizar_ângulo(inimigo->rotação.y + diff * passo_rot);
+
+    inimigo->temporizador_disparo -= delta_tempo;
+    if (inimigo->temporizador_disparo <= 0.0f && valor_absoluto(diff) < 0.35f) {
+        inimigo->temporizador_disparo = intervalo;
+        Vetor3 dir = vetor3_normalizar(para_jogador);
+        Vetor3 boca = vetor3_somar(inimigo->posição, vetor3_escalar(dir, inimigo->tamanho.z + 0.35f));
+
+        for (size_t i = 0; i < MÁX_PROJÉTEIS; i++) {
+            if (!jogo->projéteis[i].ativo) {
+                jogo->projéteis[i] = (Projétil){
+                    .posição        = boca,
+                    .velocidade     = vetor3_escalar(dir, 7.2f),
+                    .tempo_restante = 2.0f,
+                    .ativo          = true
+                };
+                emitir_partículas(jogo, boca, vetor3_escalar(dir, 2.0f), 6, 0xFF9F1CFF);
+                tocar_som(áudio, SOM_DISPARO_CANHÃO);
+                break;
+            }
+        }
+    }
+}
+
 static void atualizar_inimigos(EstadoJogo* jogo, SistemaÁudio* áudio, float delta_tempo) {
     constexpr float IMPULSO_PISAR = 13.5f;
     constexpr int PONTOS_INIMIGO  = 250;
@@ -3630,7 +3686,11 @@ static void atualizar_inimigos(EstadoJogo* jogo, SistemaÁudio* áudio, float de
         Inimigo* inimigo = &jogo->inimigos[i];
         if (inimigo->derrotado) continue;
 
-        atualizar_movimento_inimigo(inimigo, jogo->jogador.posição, delta_tempo);
+        if (inimigo->tipo == INIMIGO_TORRETA) {
+            atualizar_comportamento_torreta(jogo, inimigo, áudio, delta_tempo);
+        } else {
+            atualizar_movimento_inimigo(inimigo, jogo->jogador.posição, delta_tempo);
+        }
 
         Entidade hitbox = {
             .posição = inimigo->posição,
@@ -3678,6 +3738,28 @@ static void renderizar_inimigos(
     for (size_t i = 0; i < jogo->total_inimigos; i++) {
         const Inimigo* inimigo = &jogo->inimigos[i];
         if (inimigo->derrotado) continue;
+
+        if (inimigo->tipo == INIMIGO_TORRETA) {
+            Entidade base = {
+                .posição = inimigo->posição,
+                .tamanho = inimigo->tamanho,
+                .rotação = inimigo->rotação,
+                .cor     = 0x3D405BFF
+            };
+            desenhar_sombra_projetada(tela, base, jogo->plataformas, jogo->total_plataformas, vista_projeção, jogo->cor_céu);
+            desenhar_prisma(tela, base, vista_projeção, jogo->câmara.posição, direção_luz, jogo->cor_céu, TEXTURA_NENHUMA, 0.0f);
+
+            Matriz4 rot = obter_matriz_rotação(inimigo->rotação);
+            Vetor3 offset_cano = { 0.0f, 0.12f, inimigo->tamanho.z * 0.85f };
+            Entidade cano = {
+                .posição = vetor3_somar(inimigo->posição, rodar_local_para_mundo(offset_cano, rot)),
+                .tamanho = { 0.16f, 0.34f, 0.16f },
+                .rotação = { MEIO_PI, inimigo->rotação.y, 0.0f },
+                .cor     = 0xE63946FF
+            };
+            desenhar_prisma(tela, cano, vista_projeção, jogo->câmara.posição, direção_luz, jogo->cor_céu, TEXTURA_NENHUMA, 0.0f);
+            continue;
+        }
 
         uint32_t cor_corpo = 0x9B2226FF;
         if (inimigo->tipo == INIMIGO_SALTADOR)    cor_corpo = 0xF77F00FF;
