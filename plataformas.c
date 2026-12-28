@@ -191,6 +191,27 @@ typedef struct {
     bool ativo;
 } Projétil;
 
+typedef enum {
+    POWERUP_NENHUM = 0,
+    POWERUP_SALTO_TRIPLO,    // Ciano: permite até 3 saltos seguidos
+    POWERUP_INVENCIBILIDADE, // Dourado: derrota inimigos ao contacto e ignora projéteis/espinhos
+    POWERUP_VELOCIDADE,      // Magenta: aumenta velocidade máxima e aceleração
+    POWERUP_ÍMAN,            // Verde: atrai colecionáveis próximos
+} TipoPowerUp;
+
+typedef struct {
+    TipoPowerUp tipo;
+    Vetor3 posição;
+    Vetor3 posição_base;
+    Vetor3 rotação;
+    float duração_efeito;
+    float tempo_regeneração;
+    int índice_plataforma_pai;
+    bool coletado;
+} PowerUp;
+
+constexpr size_t MÁX_POWERUPS = 6;
+
 typedef struct {
     Vetor3 posição;
     float guinada;       // Yaw (radianos)
@@ -262,6 +283,7 @@ typedef enum {
     SOM_FECHADURA,
     SOM_DANO,
     SOM_ESCUDO_RICOCHETE,
+    SOM_POWERUP,
 } TipoSom;
 
 typedef enum {
@@ -364,6 +386,9 @@ typedef struct {
 
     Tirolesa tirolesas[MÁX_TIROLESAS];
     size_t total_tirolesas;
+
+    PowerUp powerups[MÁX_POWERUPS];
+    size_t total_powerups;
 } DefiniçãoNível;
 
 typedef struct {
@@ -390,6 +415,12 @@ typedef struct {
     Projétil projéteis[MÁX_PROJÉTEIS];
     Tirolesa tirolesas[MÁX_TIROLESAS];
     size_t total_tirolesas;
+
+    PowerUp powerups[MÁX_POWERUPS];
+    size_t total_powerups;
+    TipoPowerUp powerup_ativo;
+    float tempo_powerup_restante;
+    float duração_powerup_total;
 
     int pontuação;
     int vidas;
@@ -502,9 +533,16 @@ void libertar_áudio(SistemaÁudio* áudio);
 void tocar_som(SistemaÁudio* áudio, TipoSom tipo);
 void tocar_som_posicional(SistemaÁudio* áudio, TipoSom tipo, Vetor3 origem_som, Vetor3 posição_ouvinte, float alcance_máximo);
 void atualizar_áudio(SistemaÁudio* áudio, float delta_tempo);
-void resolver_colisões_jogador(Entidade* jogador, Entidade* plataformas, size_t total_plataformas, SistemaÁudio* áudio, float delta_tempo);
+void resolver_colisões_jogador(Entidade* jogador, Entidade* plataformas, size_t total_plataformas, TipoPowerUp powerup_ativo, SistemaÁudio* áudio, float delta_tempo);
+void atualizar_física(
+    Entidade* jogador,
+    const bool* estado_teclado,
+    float guinada_câmara,
+    TipoPowerUp powerup_ativo,
+    SistemaÁudio* áudio,
+    float delta_tempo
+);
 
-void atualizar_física(Entidade* jogador, const bool* estado_teclado, float guinada_câmara, SistemaÁudio* áudio, float delta_tempo);
 void atualizar_jogo(EstadoJogo* jogo, const bool* estado_teclado, SistemaÁudio* áudio, float delta_tempo);
 
 // ============================================================================
@@ -1818,16 +1856,18 @@ static void atualizar_movimento_horizontal(
     Entidade* jogador,
     const bool* estado_teclado,
     float guinada_câmara,
+    TipoPowerUp powerup_ativo,
     SistemaÁudio* áudio,
     float delta_tempo
 ) {
-    constexpr float VELOCIDADE_MÁXIMA = 7.0f;
-    constexpr float ACELERAÇÃO_CHÃO   = 55.0f;
-    constexpr float ATRITO_CHÃO       = 65.0f;
-    constexpr float ACELERAÇÃO_GELO   = 14.0f;
-    constexpr float ATRITO_GELO       = 4.0f;
-    constexpr float ACELERAÇÃO_AR     = 22.0f;
-    constexpr float ATRITO_AR         = 6.0f;
+    float mult_vel = (powerup_ativo == POWERUP_VELOCIDADE) ? 1.45f : 1.0f;
+    float velocidade_máxima = 7.0f * mult_vel;
+    float aceleração_chão   = 55.0f * mult_vel;
+    constexpr float ATRITO_CHÃO     = 65.0f;
+    float aceleração_gelo   = 14.0f * mult_vel;
+    constexpr float ATRITO_GELO     = 4.0f;
+    float aceleração_ar     = 22.0f * mult_vel;
+    constexpr float ATRITO_AR       = 6.0f;
 
     if (jogador->tempo_largar_borda > 0.0f) {
         jogador->tempo_largar_borda = máximo(0.0f, jogador->tempo_largar_borda - delta_tempo);
@@ -1836,9 +1876,7 @@ static void atualizar_movimento_horizontal(
         jogador->tempo_largar_tirolesa = máximo(0.0f, jogador->tempo_largar_tirolesa - delta_tempo);
     }
 
-    if (jogador->na_tirolesa) {
-        return;
-    }
+    if (jogador->na_tirolesa) return;
 
     if (jogador->agarrado_borda) {
         atualizar_movimento_borda(jogador, estado_teclado, áudio, delta_tempo);
@@ -1874,18 +1912,18 @@ static void atualizar_movimento_horizontal(
         }
     }
 
-    float velocidade_alvo_x = direção.x * VELOCIDADE_MÁXIMA;
-    float velocidade_alvo_z = direção.z * VELOCIDADE_MÁXIMA;
+    float velocidade_alvo_x = direção.x * velocidade_máxima;
+    float velocidade_alvo_z = direção.z * velocidade_máxima;
 
     float taxa_variação = 0.0f;
     if (jogador->no_chão) {
         if (jogador->no_gelo) {
-            taxa_variação = há_comando ? ACELERAÇÃO_GELO : ATRITO_GELO;
+            taxa_variação = há_comando ? aceleração_gelo : ATRITO_GELO;
         } else {
-            taxa_variação = há_comando ? ACELERAÇÃO_CHÃO : ATRITO_CHÃO;
+            taxa_variação = há_comando ? aceleração_chão : ATRITO_CHÃO;
         }
     } else {
-        taxa_variação = há_comando ? ACELERAÇÃO_AR : ATRITO_AR;
+        taxa_variação = há_comando ? aceleração_ar : ATRITO_AR;
     }
 
     float passo = taxa_variação * delta_tempo;
@@ -1893,7 +1931,7 @@ static void atualizar_movimento_horizontal(
     jogador->velocidade.z = aproximar_valor(jogador->velocidade.z, velocidade_alvo_z, passo);
 
     if (jogador->no_chão && jogador->normal_chão.y < 0.995f && !jogador->a_saltar) {
-        float velocidade_alvo_y = direção.y * VELOCIDADE_MÁXIMA;
+        float velocidade_alvo_y = direção.y * velocidade_máxima;
         jogador->velocidade.y = aproximar_valor(jogador->velocidade.y, velocidade_alvo_y, passo);
     }
 }
@@ -2449,6 +2487,11 @@ void tocar_som(SistemaÁudio* áudio, TipoSom tipo) {
             novo.freq_inicial = 920.0f; novo.freq_final = 310.0f;
             novo.volume = 0.36f; novo.duração = 0.16f;
             break;
+        case SOM_POWERUP:
+            novo.onda = ONDA_TRIANGULAR;
+            novo.freq_inicial = 440.0f; novo.freq_final = 1320.0f;
+            novo.volume = 0.36f; novo.duração = 0.28f;
+            break;
     }
 
     for (size_t i = 0; i < MÁX_CANAIS_ÁUDIO; i++) {
@@ -2601,10 +2644,15 @@ static void aplicar_dinâmica_superfície(
     }
 }
 
+static inline int saltos_aéreos_máximos(TipoPowerUp powerup) {
+    return (powerup == POWERUP_SALTO_TRIPLO) ? 2 : 1;
+}
+
 static bool tentar_agarrar_borda(
     Entidade* jogador,
     const Entidade* plat,
     Vetor3 normal_parede,
+    TipoPowerUp powerup_ativo,
     SistemaÁudio* áudio
 ) {
     if (plat->tipo == PLATAFORMA_FECHADURA ||
@@ -2638,7 +2686,7 @@ static bool tentar_agarrar_borda(
     jogador->na_parede        = false;
     jogador->a_saltar         = false;
     jogador->a_planar         = false;
-    jogador->saltos_restantes = 1;
+    jogador->saltos_restantes = saltos_aéreos_máximos(powerup_ativo);
     jogador->guinada_visual   = matemática_arco_tangente2(-normal_parede.x, -normal_parede.z);
 
     tocar_som(áudio, SOM_ATERRAGEM);
@@ -2649,6 +2697,7 @@ static void aplicar_resposta_plataforma(
     Entidade* jogador,
     Entidade* plat,
     ResultadoColisão res,
+    TipoPowerUp powerup_ativo,
     SistemaÁudio* áudio,
     float delta_tempo
 ) {
@@ -2666,7 +2715,7 @@ static void aplicar_resposta_plataforma(
     }
 
     if (res.normal_mundo.y > 0.55f) {
-        jogador->saltos_restantes = 1;
+        jogador->saltos_restantes = saltos_aéreos_máximos(powerup_ativo);
         jogador->a_planar         = false;
         jogador->pode_planar      = false;
         jogador->agarrado_borda   = false;
@@ -2697,7 +2746,7 @@ static void aplicar_resposta_plataforma(
         if (jogador->agarrado_borda) {
             jogador->normal_borda = normal_horiz;
             jogador->posição = vetor3_somar(jogador->posição, plat->velocidade);
-        } else if (!tentar_agarrar_borda(jogador, plat, normal_horiz, áudio)) {
+        } else if (!tentar_agarrar_borda(jogador, plat, normal_horiz, powerup_ativo, áudio)) {
             jogador->na_parede     = true;
             jogador->a_planar      = false;
             jogador->pode_planar   = false;
@@ -2710,6 +2759,7 @@ void resolver_colisões_jogador(
     Entidade* jogador,
     Entidade* plataformas,
     size_t total_plataformas,
+    TipoPowerUp powerup_ativo,
     SistemaÁudio* áudio,
     float delta_tempo
 ) {
@@ -2725,7 +2775,7 @@ void resolver_colisões_jogador(
 
         ResultadoColisão res = testar_colisão_obb_jogador(*jogador, plataformas[i]);
         if (res.colidiu) {
-            aplicar_resposta_plataforma(jogador, &plataformas[i], res, áudio, delta_tempo);
+            aplicar_resposta_plataforma(jogador, &plataformas[i], res, powerup_ativo, áudio, delta_tempo);
             if (valor_absoluto(res.normal_mundo.y) < 0.35f) {
                 tocou_parede = true;
             }
@@ -2744,6 +2794,7 @@ void resolver_colisões_jogador(
 static void atualizar_salto(
     Entidade* jogador,
     const bool* estado_teclado,
+    TipoPowerUp powerup_ativo,
     SistemaÁudio* áudio,
     float delta_tempo
 ) {
@@ -2751,6 +2802,8 @@ static void atualizar_salto(
     constexpr float FORÇA_SALTO_DUPLO = 10.5f;
     constexpr float IMPULSO_PAREDE_H  = 8.5f;
     constexpr float IMPULSO_PAREDE_V  = 11.5f;
+
+    int max_saltos = saltos_aéreos_máximos(powerup_ativo);
 
     bool tecla_salto_premida =
         estado_teclado[SDL_SCANCODE_SPACE]  ||
@@ -2769,7 +2822,7 @@ static void atualizar_salto(
             jogador->tempo_largar_tirolesa = 0.35f;
             jogador->velocidade.y          = FORÇA_SALTO * 0.92f;
             jogador->a_saltar              = true;
-            jogador->saltos_restantes      = 1;
+            jogador->saltos_restantes      = max_saltos;
             tocar_som(áudio, SOM_SALTO);
         }
         return;
@@ -2783,7 +2836,7 @@ static void atualizar_salto(
             jogador->velocidade.x       = -jogador->normal_borda.x * 4.5f;
             jogador->velocidade.z       = -jogador->normal_borda.z * 4.5f;
             jogador->a_saltar           = true;
-            jogador->saltos_restantes   = 1;
+            jogador->saltos_restantes   = max_saltos;
             tocar_som(áudio, SOM_SALTO);
         }
         return;
@@ -2797,7 +2850,7 @@ static void atualizar_salto(
         jogador->a_saltar                  = true;
         jogador->a_planar                  = false;
         jogador->pode_planar               = false;
-        jogador->saltos_restantes          = 1;
+        jogador->saltos_restantes          = max_saltos;
         jogador->temporizador_coyote       = 0.0f;
         jogador->temporizador_buffer_salto = 0.0f;
         tocar_som(áudio, SOM_SALTO);
@@ -2844,11 +2897,12 @@ void atualizar_física(
     Entidade* jogador,
     const bool* estado_teclado,
     float guinada_câmara,
+    TipoPowerUp powerup_ativo,
     SistemaÁudio* áudio,
     float delta_tempo
 ) {
-    atualizar_movimento_horizontal(jogador, estado_teclado, guinada_câmara, áudio, delta_tempo);
-    atualizar_salto(jogador, estado_teclado, áudio, delta_tempo);
+    atualizar_movimento_horizontal(jogador, estado_teclado, guinada_câmara, powerup_ativo, áudio, delta_tempo);
+    atualizar_salto(jogador, estado_teclado, powerup_ativo, áudio, delta_tempo);
     aplicar_gravidade_e_integrar(jogador, delta_tempo);
 }
 
@@ -2863,12 +2917,116 @@ static Vetor3 transformar_ponto_plataforma(const EstadoJogo* jogo, int índice_p
     return vetor3_somar(plat->posição, rodar_local_para_mundo(relativo, rot));
 }
 
+static uint32_t obter_cor_powerup(TipoPowerUp tipo) {
+    switch (tipo) {
+        case POWERUP_SALTO_TRIPLO:    return 0x00F5D4FF;
+        case POWERUP_INVENCIBILIDADE: return 0xFFD166FF;
+        case POWERUP_VELOCIDADE:      return 0xFF006EFF;
+        case POWERUP_ÍMAN:            return 0x06D6A0FF;
+        default:                      return 0xFFFFFFFF;
+    }
+}
+
+static void atualizar_powerups(EstadoJogo* jogo, SistemaÁudio* áudio, float delta_tempo) {
+    constexpr float TEMPO_REGENERAR = 10.0f;
+    constexpr Vetor3 TAMANHO_ITEM   = { 0.36f, 0.36f, 0.36f };
+
+    if (jogo->tempo_powerup_restante > 0.0f) {
+        jogo->tempo_powerup_restante -= delta_tempo;
+        if (jogo->tempo_powerup_restante <= 0.0f) {
+            jogo->tempo_powerup_restante = 0.0f;
+            jogo->duração_powerup_total  = 0.0f;
+            jogo->powerup_ativo          = POWERUP_NENHUM;
+        } else if (matemática_seno(jogo->tempo_decorrido * 24.0f) > 0.6f) {
+            uint32_t cor_aura = obter_cor_powerup(jogo->powerup_ativo);
+            emitir_partículas(jogo, jogo->jogador.posição, (Vetor3){ 0.0f, 1.2f, 0.0f }, 1, cor_aura);
+        }
+    }
+
+    for (size_t i = 0; i < jogo->total_powerups; i++) {
+        PowerUp* pu = &jogo->powerups[i];
+        if (pu->coletado) {
+            pu->tempo_regeneração -= delta_tempo;
+            if (pu->tempo_regeneração <= 0.0f) {
+                pu->coletado = false;
+            }
+            continue;
+        }
+
+        Vetor3 centro = transformar_ponto_plataforma(jogo, pu->índice_plataforma_pai, pu->posição_base);
+        pu->rotação.y = matemática_normalizar_ângulo(pu->rotação.y + 3.2f * delta_tempo);
+        pu->rotação.z = matemática_seno(jogo->tempo_decorrido * 2.5f + (float)i) * 0.25f;
+        pu->posição   = centro;
+        pu->posição.y += 0.20f * matemática_seno(jogo->tempo_decorrido * 3.8f + (float)i);
+
+        Entidade hitbox = { .posição = pu->posição, .tamanho = TAMANHO_ITEM };
+        if (verificar_colisão_aabb(jogo->jogador, hitbox)) {
+            pu->coletado          = true;
+            pu->tempo_regeneração = TEMPO_REGENERAR;
+            jogo->powerup_ativo          = pu->tipo;
+            jogo->duração_powerup_total  = (pu->duração_efeito > 0.5f) ? pu->duração_efeito : 8.0f;
+            jogo->tempo_powerup_restante = jogo->duração_powerup_total;
+
+            if (pu->tipo == POWERUP_SALTO_TRIPLO) {
+                jogo->jogador.saltos_restantes = 2;
+            }
+
+            uint32_t cor = obter_cor_powerup(pu->tipo);
+            emitir_partículas(jogo, pu->posição, (Vetor3){ 0.0f, 3.0f, 0.0f }, 16, cor);
+            tocar_som(áudio, SOM_POWERUP);
+        }
+    }
+}
+
+static void renderizar_powerups(
+    Tela* tela,
+    const EstadoJogo* jogo,
+    Matriz4 vista_projeção,
+    Vetor3 direção_luz
+) {
+    for (size_t i = 0; i < jogo->total_powerups; i++) {
+        const PowerUp* pu = &jogo->powerups[i];
+        if (pu->coletado) continue;
+
+        uint32_t cor = obter_cor_powerup(pu->tipo);
+        Entidade núcleo = {
+            .posição = pu->posição,
+            .tamanho = { 0.30f, 0.30f, 0.30f },
+            .rotação = pu->rotação,
+            .cor     = cor
+        };
+
+        desenhar_sombra_projetada(tela, núcleo, jogo->plataformas, jogo->total_plataformas, vista_projeção, jogo->cor_céu);
+        desenhar_prisma(tela, núcleo, vista_projeção, jogo->câmara.posição, direção_luz, jogo->cor_céu, TEXTURA_NENHUMA, 0.0f);
+
+        Entidade anel = {
+            .posição = pu->posição,
+            .tamanho = { 0.42f, 0.06f, 0.42f },
+            .rotação = { 0.35f, -pu->rotação.y * 1.5f, 0.0f },
+            .cor     = 0xF1FAEEFF
+        };
+        desenhar_caixa(tela, anel, vista_projeção, jogo->câmara.posição, direção_luz, jogo->cor_céu, TEXTURA_NENHUMA, 0.0f);
+    }
+}
+
 static void atualizar_colecionáveis(EstadoJogo* jogo, SistemaÁudio* áudio, float delta_tempo) {
-    constexpr Vetor3 TAMANHO_ITEM = { 0.28f, 0.28f, 0.28f };
+    constexpr Vetor3 TAMANHO_ITEM   = { 0.28f, 0.28f, 0.28f };
+    constexpr float RAIO_ÍMAN       = 6.5f;
+    constexpr float VELOCIDADE_ÍMAN = 14.0f;
 
     for (size_t i = 0; i < jogo->total_colecionáveis; i++) {
         Colecionável* item = &jogo->colecionáveis[i];
         if (item->coletado) continue;
+
+        if (jogo->powerup_ativo == POWERUP_ÍMAN) {
+            Vetor3 para_jogador = vetor3_subtrair(jogo->jogador.posição, item->posição);
+            float dist_quad = vetor3_produto_interno(para_jogador, para_jogador);
+            if (dist_quad <= RAIO_ÍMAN * RAIO_ÍMAN && dist_quad > 1e-4f) {
+                Vetor3 dir = vetor3_normalizar(para_jogador);
+                item->posição_base = vetor3_somar(item->posição_base, vetor3_escalar(dir, VELOCIDADE_ÍMAN * delta_tempo));
+                item->índice_plataforma_pai = 0;
+            }
+        }
 
         Vetor3 centro_atual = transformar_ponto_plataforma(jogo, item->índice_plataforma_pai, item->posição_base);
         item->rotação.y = matemática_normalizar_ângulo(item->rotação.y + 2.8f * delta_tempo);
@@ -3012,6 +3170,18 @@ static void renderizar_hud(Tela* tela, const EstadoJogo* jogo) {
     desenhar_retângulo_2d(tela, x_crono + 56, 36, 3, 3, 0xFFD166FF);
     desenhar_dois_dígitos_2d(tela, segundos, x_crono + 66, 26, 3, 0xF1FAEEFF);
 
+    if (jogo->powerup_ativo != POWERUP_NENHUM && jogo->duração_powerup_total > 0.0f) {
+        float proporção = limitar(jogo->tempo_powerup_restante / jogo->duração_powerup_total, 0.0f, 1.0f);
+        int largura_barra = (int)(112.0f * proporção);
+        uint32_t cor_pu = obter_cor_powerup(jogo->powerup_ativo);
+
+        desenhar_retângulo_2d(tela, x_crono, 56, 116, 12, 0x1D3557FF);
+        desenhar_retângulo_2d(tela, x_crono + 2, 58, 112, 8, 0x0B132BFF);
+        if (largura_barra > 0) {
+            desenhar_retângulo_2d(tela, x_crono + 2, 58, largura_barra, 8, cor_pu);
+        }
+    }
+
     // Painel direito: indicador de nível atual
     int x_painel = tela->largura - 88;
     desenhar_retângulo_2d(tela, x_painel, 16, 72, 36, 0x1D3557FF);
@@ -3087,7 +3257,12 @@ static constexpr DefiniçãoNível NÍVEL_1 = {
     .tirolesas = {
         { .ponto_inicial = { -1.5f, 3.2f, 15.5f }, .ponto_final = { -6.8f, 5.4f, 20.5f }, .velocidade = 9.8f, .cor = 0xFFD166FF },
         { .ponto_inicial = {  1.5f, 3.2f, 15.5f }, .ponto_final = {  6.8f, 5.4f, 20.5f }, .velocidade = 9.8f, .cor = 0x00F5D4FF }
-    }
+    },
+    .total_powerups = 2,
+    .powerups = {
+        { .tipo = POWERUP_VELOCIDADE,   .posição_base = { 0.0f,  1.6f, 14.5f }, .duração_efeito = 8.0f },
+        { .tipo = POWERUP_SALTO_TRIPLO, .posição_base = { 0.0f, 12.0f, 45.5f }, .duração_efeito = 9.0f }
+    },
 };
 
 static constexpr DefiniçãoNível NÍVEL_2 = {
@@ -3154,6 +3329,10 @@ static constexpr DefiniçãoNível NÍVEL_2 = {
     .total_tirolesas = 1,
     .tirolesas = {
         { .ponto_inicial = { 5.2f, 9.8f, 6.5f }, .ponto_final = { 0.8f, 8.2f, 11.2f }, .velocidade = 9.5f, .cor = 0xFFD166FF }
+    },    .total_powerups = 2,
+    .powerups = {
+        { .tipo = POWERUP_ÍMAN,            .posição_base = { 0.0f, 6.7f, 12.0f }, .duração_efeito = 10.0f },
+        { .tipo = POWERUP_INVENCIBILIDADE, .posição_base = { 0.0f, 7.7f, 29.5f }, .duração_efeito =  8.0f }
     },
 };
 
@@ -3209,7 +3388,11 @@ static constexpr DefiniçãoNível NÍVEL_3 = {
     .total_pontos_controlo = 1,
     .pontos_controlo = {
         { .posição = { 2.4f, 1.62f, 23.0f }, .posição_renascimento = { 1.5f, 3.0f, 23.0f } }
-    }
+    },    .total_powerups = 2,
+    .powerups = {
+        { .tipo = POWERUP_INVENCIBILIDADE, .posição_base = {  0.0f,  2.2f, 23.0f }, .duração_efeito = 8.0f },
+        { .tipo = POWERUP_SALTO_TRIPLO,    .posição_base = { -6.5f, 10.0f, 30.0f }, .duração_efeito = 9.0f }
+    },
 };
 
 static constexpr DefiniçãoNível NÍVEL_4 = {
@@ -3264,7 +3447,12 @@ static constexpr DefiniçãoNível NÍVEL_4 = {
     .total_canhões = 1,
     .canhões = {
         { .posição = { 4.8f, 9.45f, 36.2f }, .direção_disparo = { -1.0f, 0.0f, 0.0f }, .intervalo_disparo = 2.0f, .desfasamento_inicial = 0.5f, .velocidade_projétil = 7.8f, .duração_projétil = 1.4f }
-    }
+    },
+    .total_powerups = 2,
+    .powerups = {
+        { .tipo = POWERUP_VELOCIDADE,      .posição_base = { 0.0f, 5.0f, 26.0f }, .duração_efeito = 8.0f },
+        { .tipo = POWERUP_INVENCIBILIDADE, .posição_base = { 0.0f, 8.8f, 42.5f }, .duração_efeito = 8.0f }
+    },
 };
 
 static constexpr DefiniçãoNível NÍVEL_5 = {
@@ -3321,7 +3509,12 @@ static constexpr DefiniçãoNível NÍVEL_5 = {
     .total_chaves = 1,
     .chaves = {
         { .posição_base = { 13.0f, 14.0f, 32.0f }, .canal_fechadura = 1, .cor = 0xFFD166FF }
-    }
+    },
+    .total_powerups = 2,
+    .powerups = {
+        { .tipo = POWERUP_INVENCIBILIDADE, .posição_base = { 0.0f, 5.2f, 18.0f }, .duração_efeito =  8.0f },
+        { .tipo = POWERUP_ÍMAN,            .posição_base = { 0.0f, 5.2f, 32.0f }, .duração_efeito = 10.0f }
+    },
 };
 
 static const DefiniçãoNível* const TABELA_NÍVEIS[TOTAL_NÍVEIS] = {
@@ -3391,6 +3584,10 @@ static void reiniciar_entidades_nível(EstadoJogo* jogo, bool restaurar_colecion
         jogo->canhões[i].temporizador = def->canhões[i].desfasamento_inicial;
     }
 
+    jogo->powerup_ativo          = POWERUP_NENHUM;
+    jogo->tempo_powerup_restante = 0.0f;
+    jogo->duração_powerup_total  = 0.0f;
+
     for (size_t i = 0; i < MÁX_PROJÉTEIS; i++) {
         jogo->projéteis[i].ativo = false;
     }
@@ -3439,7 +3636,7 @@ static void atualizar_tirolesas(EstadoJogo* jogo, SistemaÁudio* áudio, float d
         jog->no_chão          = false;
         jog->na_parede        = false;
         jog->agarrado_borda   = false;
-        jog->saltos_restantes = 1;
+        jog->saltos_restantes = saltos_aéreos_máximos(jogo->powerup_ativo);
 
         if (jog->progresso_tirolesa >= 1.0f) {
             jog->na_tirolesa           = false;
@@ -3556,6 +3753,10 @@ static void aplicar_dano_jogador(
     jogo->jogador.velocidade.z = recuo.z * 6.5f;
     jogo->jogador.no_chão      = false;
     jogo->jogador.a_planar     = false;
+
+    jogo->powerup_ativo          = POWERUP_NENHUM;
+    jogo->tempo_powerup_restante = 0.0f;
+    jogo->duração_powerup_total  = 0.0f;
 }
 
 static void atualizar_movimento_inimigo(const EstadoJogo* jogo, Inimigo* inimigo, float delta_tempo) {
@@ -3719,6 +3920,14 @@ static void atualizar_inimigos(EstadoJogo* jogo, SistemaÁudio* áudio, float de
         };
         if (!testar_colisão_obb_jogador(jogo->jogador, hitbox).colidiu) continue;
 
+        if (jogo->powerup_ativo == POWERUP_INVENCIBILIDADE) {
+            inimigo->derrotado = true;
+            jogo->pontuação += PONTOS_INIMIGO;
+            emitir_partículas(jogo, inimigo->posição, (Vetor3){ 0.0f, 3.0f, 0.0f }, 16, 0xFFD166FF);
+            tocar_som(áudio, SOM_DERROTAR_INIMIGO);
+            continue;
+        }
+
         float pés_jogador = jogo->jogador.posição.y - jogo->jogador.tamanho.y;
         bool pisou_por_cima = (jogo->jogador.velocidade.y < 0.0f) &&
                               (pés_jogador >= inimigo->posição.y - 0.1f) &&
@@ -3728,7 +3937,7 @@ static void atualizar_inimigos(EstadoJogo* jogo, SistemaÁudio* áudio, float de
             jogo->jogador.velocidade.y     = IMPULSO_PISAR;
             jogo->jogador.a_saltar         = true;
             jogo->jogador.a_planar         = false;
-            jogo->jogador.saltos_restantes = 1;
+            jogo->jogador.saltos_restantes = saltos_aéreos_máximos(jogo->powerup_ativo);
 
             if (inimigo->tipo == INIMIGO_BLINDADO && inimigo->blindagem_ativa) {
                 inimigo->blindagem_ativa           = false;
@@ -4165,8 +4374,13 @@ static void atualizar_canhões_e_projéteis(EstadoJogo* jogo, SistemaÁudio* áu
 
         if (p->ativo && testar_colisão_obb_jogador(jogo->jogador, hitbox).colidiu) {
             p->ativo = false;
-            aplicar_dano_jogador(jogo, áudio, p->posição, false);
-            return;
+            if (jogo->powerup_ativo == POWERUP_INVENCIBILIDADE) {
+                emitir_partículas(jogo, p->posição, (Vetor3){ 0.0f, 2.0f, 0.0f }, 8, 0xFFD166FF);
+                tocar_som(áudio, SOM_ESCUDO_RICOCHETE);
+            } else {
+                aplicar_dano_jogador(jogo, áudio, p->posição, false);
+                return;
+            }
         }
     }
 }
@@ -4254,6 +4468,16 @@ static void atualizar_cena_fundo(EstadoJogo* jogo, float delta_tempo) {
 void carregar_nível(EstadoJogo* jogo, size_t índice_nível) {
     jogo->nível_atual = índice_nível % TOTAL_NÍVEIS;
     const DefiniçãoNível* def = TABELA_NÍVEIS[jogo->nível_atual];
+
+    jogo->powerup_ativo          = POWERUP_NENHUM;
+    jogo->tempo_powerup_restante = 0.0f;
+    jogo->duração_powerup_total  = 0.0f;
+    jogo->total_powerups         = def->total_powerups;
+    for (size_t i = 0; i < def->total_powerups; i++) {
+        jogo->powerups[i] = def->powerups[i];
+        jogo->powerups[i].posição = def->powerups[i].posição_base;
+        jogo->powerups[i].coletado = false;
+    }
 
     jogo->posição_inicial_jogador = def->posição_inicial;
     jogo->cor_céu = def->cor_céu;
@@ -4410,6 +4634,14 @@ static void renderizar_jogador(
     corpo_visual.posição.y += ajuste_base_y;
     corpo_visual.tamanho    = tamanho_visual;
 
+    bool a_expirar = (jogo->powerup_ativo != POWERUP_NENHUM) &&
+                     (jogo->tempo_powerup_restante < 2.0f) &&
+                     (matemática_seno(jogo->tempo_decorrido * 30.0f) > 0.0f);
+
+    if (jogo->powerup_ativo != POWERUP_NENHUM && !a_expirar) {
+        corpo_visual.cor = obter_cor_powerup(jogo->powerup_ativo);
+    }
+
     desenhar_caixa(tela, corpo_visual, vista_projeção, jogo->câmara.posição, direção_luz, jogo->cor_céu, TEXTURA_NENHUMA, 0.0f);
 
     Matriz4 rot = obter_matriz_rotação(corpo_visual.rotação);
@@ -4470,15 +4702,16 @@ void atualizar_jogo(
 
     atualizar_interruptores(jogo, áudio, delta_tempo);
     atualizar_plataformas(jogo->plataformas, jogo->total_plataformas, jogo->tempo_decorrido, delta_tempo);
-    atualizar_física(&jogo->jogador, estado_teclado, jogo->câmara.guinada, áudio, delta_tempo);
+    atualizar_física(&jogo->jogador, estado_teclado, jogo->câmara.guinada, jogo->powerup_ativo, áudio, delta_tempo);
     atualizar_tirolesas(jogo, áudio, delta_tempo);
     atualizar_ventoinhas(jogo, delta_tempo);
+    atualizar_powerups(jogo, áudio, delta_tempo);
     if (!jogo->jogador.na_tirolesa) {
-        resolver_colisões_jogador(&jogo->jogador, jogo->plataformas, jogo->total_plataformas, áudio, delta_tempo);
+        resolver_colisões_jogador(&jogo->jogador, jogo->plataformas, jogo->total_plataformas, jogo->powerup_ativo, áudio, delta_tempo);
     }
     atualizar_animação_jogador(&jogo->jogador, estava_no_chão, saltos_antes, velocidade_y_antes, delta_tempo);
 
-    if (saltos_antes > 0 && jogo->jogador.saltos_restantes == 0 && !jogo->jogador.no_chão) {
+    if (saltos_antes > jogo->jogador.saltos_restantes && !jogo->jogador.no_chão) {
         Vetor3 pés = { jogo->jogador.posição.x, jogo->jogador.posição.y - jogo->jogador.tamanho.y, jogo->jogador.posição.z };
         emitir_partículas(jogo, pés, (Vetor3){ 0.0f, -1.5f, 0.0f }, 8, 0x00F5D4FF);
     }
@@ -4882,6 +5115,7 @@ void renderizar_jogo(Tela* tela, const EstadoJogo* jogo) {
     renderizar_ventoinhas(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
     renderizar_interruptores(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
     renderizar_tirolesas(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
+    renderizar_powerups(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
 
     renderizar_jogador(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
 
