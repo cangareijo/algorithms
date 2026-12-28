@@ -7311,6 +7311,125 @@ static void modelador_inverter_seleção_objetos(Modelador *mod) {
     }
 }
 
+static void malha_propagar_seleção_vértices(Malha *malha, bool crescer) {
+    size_t n_v = malha->contagem_vértices;
+    if (n_v == 0) {
+        return;
+    }
+
+    bool *estado_inicial = malloc(n_v * sizeof(bool));
+    if (!estado_inicial) {
+        return;
+    }
+
+    for (size_t i = 0; i < n_v; ++i) {
+        estado_inicial[i] = malha->vértices[i].selecionado;
+    }
+
+    for (size_t i = 0; i < malha->contagem_arestas; ++i) {
+        uint32_t v0 = malha->arestas[i].v0;
+        uint32_t v1 = malha->arestas[i].v1;
+        if (crescer) {
+            if (estado_inicial[v0] || estado_inicial[v1]) {
+                malha->vértices[v0].selecionado = true;
+                malha->vértices[v1].selecionado = true;
+            }
+        } else {
+            if (!estado_inicial[v0] || !estado_inicial[v1]) {
+                malha->vértices[v0].selecionado = false;
+                malha->vértices[v1].selecionado = false;
+            }
+        }
+    }
+
+    free(estado_inicial);
+}
+
+static void malha_propagar_seleção_arestas(Malha *malha, bool crescer) {
+    size_t n_v = malha->contagem_vértices;
+    size_t n_a = malha->contagem_arestas;
+    if (n_v == 0 || n_a == 0) {
+        return;
+    }
+
+    bool *vértices_fronteira = malloc(n_v * sizeof(bool));
+    if (!vértices_fronteira) {
+        return;
+    }
+
+    for (size_t i = 0; i < n_v; ++i) {
+        vértices_fronteira[i] = false;
+    }
+
+    for (size_t i = 0; i < n_a; ++i) {
+        bool sel = malha->arestas[i].selecionada;
+        if ((crescer && sel) || (!crescer && !sel)) {
+            vértices_fronteira[malha->arestas[i].v0] = true;
+            vértices_fronteira[malha->arestas[i].v1] = true;
+        }
+    }
+
+    for (size_t i = 0; i < n_a; ++i) {
+        uint32_t v0 = malha->arestas[i].v0;
+        uint32_t v1 = malha->arestas[i].v1;
+        if (vértices_fronteira[v0] || vértices_fronteira[v1]) {
+            malha->arestas[i].selecionada = crescer;
+        }
+    }
+
+    free(vértices_fronteira);
+}
+
+static void malha_propagar_seleção_faces(Malha *malha, bool crescer) {
+    size_t n_v = malha->contagem_vértices;
+    size_t n_t = malha->contagem_triângulos;
+    if (n_v == 0 || n_t == 0) {
+        return;
+    }
+
+    bool *vértices_fronteira = malloc(n_v * sizeof(bool));
+    if (!vértices_fronteira) {
+        return;
+    }
+
+    for (size_t i = 0; i < n_v; ++i) {
+        vértices_fronteira[i] = false;
+    }
+
+    for (size_t i = 0; i < n_t; ++i) {
+        bool sel = malha->triângulos[i].selecionado;
+        if ((crescer && sel) || (!crescer && !sel)) {
+            const uint32_t *u = malha->triângulos[i].índices;
+            vértices_fronteira[u[0]] = true;
+            vértices_fronteira[u[1]] = true;
+            vértices_fronteira[u[2]] = true;
+        }
+    }
+
+    for (size_t i = 0; i < n_t; ++i) {
+        const uint32_t *u = malha->triângulos[i].índices;
+        if (vértices_fronteira[u[0]] || vértices_fronteira[u[1]] || vértices_fronteira[u[2]]) {
+            malha->triângulos[i].selecionado = crescer;
+        }
+    }
+
+    free(vértices_fronteira);
+}
+
+static void malha_redimensionar_seleção(Malha *malha, Modo_Edição modo, bool crescer) {
+    if (!malha) {
+        return;
+    }
+
+    if (modo == MODO_VÉRTICE) {
+        malha_propagar_seleção_vértices(malha, crescer);
+    } else if (modo == MODO_ARESTA) {
+        malha_propagar_seleção_arestas(malha, crescer);
+    } else if (modo == MODO_FACE) {
+        malha_propagar_seleção_faces(malha, crescer);
+    }
+}
+
 static bool aplicação_processar_atalhos_ctrl(Aplicação *app, SDL_KeyboardEvent tecla) {
     Modelador *mod = &app->modelador;
     Objeto_3D *ativo = modelador_objeto_ativo(mod);
@@ -7353,6 +7472,15 @@ static bool aplicação_processar_atalhos_ctrl(Aplicação *app, SDL_KeyboardEve
             malha_inverter_seleção(&ativo->malha, mod->modo);
             histórico_registar(mod);
         }
+        return true;
+    }
+
+    bool tecla_crescer = (tecla.key == SDLK_EQUALS || tecla.key == SDLK_PLUS || tecla.key == SDLK_KP_PLUS);
+    bool tecla_encolher = (tecla.key == SDLK_MINUS || tecla.key == SDLK_KP_MINUS);
+    if ((tecla_crescer || tecla_encolher) && ativo &&
+        (mod->modo == MODO_VÉRTICE || mod->modo == MODO_ARESTA || mod->modo == MODO_FACE)) {
+        malha_redimensionar_seleção(&ativo->malha, mod->modo, tecla_crescer);
+        histórico_registar(mod);
         return true;
     }
 
@@ -7786,6 +7914,7 @@ int main(int argc, char *argv[]) {
  *   - [A]                       : Limpar seleção atual (objetos ou elementos da malha)
  *   - [Ctrl + A]                : Selecionar todos os elementos (nos Modos Face, Vértice ou Aresta)
  *   - [Ctrl + I]                : Inverter seleção atual (nos Modos Face, Vértice ou Aresta)
+ *   - [Ctrl + +] / [Ctrl + -]   : Crescer / Encolher seleção pelos vértices partilhados (Modos de Edição)
  *   - [S]                       : Exportar malha do objeto ativo para "modelo_exportado.obj"
  *   - [O]                       : Importar "modelo_exportado.obj" como novo objeto na cena
  *   - [Setas / PgUp / PgDn]     : Mover seleção em passos fixos (0.25; com Shift: passo fino 0.05)
