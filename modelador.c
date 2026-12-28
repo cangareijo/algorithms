@@ -334,9 +334,6 @@ typedef enum Ação_Barra : uint8_t {
     AÇÃO_ADICIONAR_PLANO,
     AÇÃO_ADICIONAR_CILINDRO,
     AÇÃO_ADICIONAR_ESFERA,
-    AÇÃO_CSG_UNIÃO,
-    AÇÃO_CSG_DIFERENÇA,
-    AÇÃO_CSG_INTERSEÇÃO,
 } Ação_Barra;
 
 typedef enum Vista_Rápida : uint8_t {
@@ -389,35 +386,6 @@ typedef struct {
     uint64_t último_clique_outliner_ms;
     size_t último_índice_clicado_outliner;
 } Aplicação;
-
-typedef enum Operação_CSG : uint8_t {
-    CSG_UNIÃO = 0,
-    CSG_DIFERENÇA,
-    CSG_INTERSEÇÃO,
-} Operação_CSG;
-
-typedef struct {
-    Vetor3 v[3];
-    Cor_RGBA cor;
-    uint32_t índice_origem;
-} Triângulo_CSG;
-
-typedef struct {
-    Triângulo_CSG *itens;
-    size_t contagem;
-    size_t capacidade;
-} Lista_Triângulos_CSG;
-
-typedef struct {
-    Vetor3 p0;
-    Vetor3 p1;
-} Segmento_CSG;
-
-typedef struct {
-    Segmento_CSG *itens;
-    size_t contagem;
-    size_t capacidade;
-} Lista_Segmentos_CSG;
 
 constexpr double PI = 3.14159265358979323846;
 constexpr double DOIS_PI = 6.28318530717958647692;
@@ -4642,7 +4610,7 @@ static void renderizar_gizmo(Tela *tela, const Modelador *modelador, Matriz4 vp)
     }
 }
 
-static size_t barra_superior_obter_botões(const Modelador *mod, Botão_Barra botões[20]) {
+static size_t barra_superior_obter_botões(const Modelador *mod, Botão_Barra botões[16]) {
     const char *rótulo_vista = "VISTA: SOL+AR";
     if (mod->modo_visualização == VISTA_SÓLIDO)       rótulo_vista = "VISTA: SOLIDO";
     else if (mod->modo_visualização == VISTA_ARAME)   rótulo_vista = "VISTA: ARAME";
@@ -4657,33 +4625,22 @@ static size_t barra_superior_obter_botões(const Modelador *mod, Botão_Barra bo
                        : (mod->espelho.eixo == EIXO_Y ? "ESPELHO: Y" : "ESPELHO: Z");
     }
 
-    size_t sel_objetos = 0;
-    if (mod->modo == MODO_OBJETO) {
-        for (size_t i = 0; i < mod->contagem_objetos; ++i) {
-            if (mod->objetos[i].selecionado && mod->objetos[i].visível) sel_objetos++;
-        }
-    }
-    bool csg_disponível = (mod->modo == MODO_OBJETO && sel_objetos >= 2);
-
     const struct { const char *rótulo; Ação_Barra ação; bool ativo; bool separador; } itens[] = {
-        { "OBJETO",       AÇÃO_MODO_OBJETO,        mod->modo == MODO_OBJETO,            false },
-        { "FACE",         AÇÃO_MODO_FACE,          mod->modo == MODO_FACE,              false },
-        { "VÉRTICE",      AÇÃO_MODO_VÉRTICE,       mod->modo == MODO_VÉRTICE,           false },
-        { "ARESTA",       AÇÃO_MODO_ARESTA,        mod->modo == MODO_ARESTA,            false },
-        { "ESCULTURA",    AÇÃO_MODO_ESCULTURA,     mod->modo == MODO_ESCULTURA,         true  },
+        { "OBJETO",       AÇÃO_MODO_OBJETO,        mod->modo == MODO_OBJETO,          false },
+        { "FACE",         AÇÃO_MODO_FACE,          mod->modo == MODO_FACE,            false },
+        { "VÉRTICE",      AÇÃO_MODO_VÉRTICE,       mod->modo == MODO_VÉRTICE,         false },
+        { "ARESTA",       AÇÃO_MODO_ARESTA,        mod->modo == MODO_ARESTA,          false },
+        { "ESCULTURA",    AÇÃO_MODO_ESCULTURA,     mod->modo == MODO_ESCULTURA,       true  },
         { "MOVER",        AÇÃO_FERRAMENTA_MOVER,   mod->ferramenta == FERRAMENTA_MOVER,   false },
         { "RODAR",        AÇÃO_FERRAMENTA_RODAR,   mod->ferramenta == FERRAMENTA_RODAR,   false },
         { "ESCALAR",      AÇÃO_FERRAMENTA_ESCALAR, mod->ferramenta == FERRAMENTA_ESCALAR, true  },
-        { rótulo_vista,   AÇÃO_ALTERNAR_VISTA,     false,                               false },
-        { rótulo_proj,    AÇÃO_ALTERNAR_PROJEÇÃO,  mod->câmara.ortográfica,             false },
-        { rótulo_espelho, AÇÃO_ALTERNAR_ESPELHO,   mod->espelho.ativo,                  true  },
-        { "+CUBO",        AÇÃO_ADICIONAR_CUBO,     false,                               false },
-        { "+PLANO",       AÇÃO_ADICIONAR_PLANO,    false,                               false },
-        { "+CILINDRO",    AÇÃO_ADICIONAR_CILINDRO, false,                               false },
-        { "+ESFERA",      AÇÃO_ADICIONAR_ESFERA,   false,                               true  },
-        { "UNIAO",        AÇÃO_CSG_UNIÃO,          csg_disponível,                      false },
-        { "DIFERENCA",    AÇÃO_CSG_DIFERENÇA,      csg_disponível,                      false },
-        { "INTERSECAO",   AÇÃO_CSG_INTERSEÇÃO,     csg_disponível,                      false }
+        { rótulo_vista,   AÇÃO_ALTERNAR_VISTA,     false,                             false },
+        { rótulo_proj,    AÇÃO_ALTERNAR_PROJEÇÃO,  mod->câmara.ortográfica,           false },
+        { rótulo_espelho, AÇÃO_ALTERNAR_ESPELHO,   mod->espelho.ativo,                true  },
+        { "+CUBO",        AÇÃO_ADICIONAR_CUBO,     false,                             false },
+        { "+PLANO",       AÇÃO_ADICIONAR_PLANO,    false,                             false },
+        { "+CILINDRO",    AÇÃO_ADICIONAR_CILINDRO, false,                             false },
+        { "+ESFERA",      AÇÃO_ADICIONAR_ESFERA,   false,                             false }
     };
 
     size_t contagem = sizeof(itens) / sizeof(itens[0]);
@@ -4691,7 +4648,7 @@ static size_t barra_superior_obter_botões(const Modelador *mod, Botão_Barra bo
 
     for (size_t i = 0; i < contagem; ++i) {
         int32_t larg_texto = texto_largura_píxeis(itens[i].rótulo, 1);
-        int32_t larg_botão = larg_texto + 10;
+        int32_t larg_botão = larg_texto + 14;
 
         botões[i] = (Botão_Barra){
             .x = cursor_x,
@@ -4702,7 +4659,7 @@ static size_t barra_superior_obter_botões(const Modelador *mod, Botão_Barra bo
             .ação = itens[i].ação,
             .ativo = itens[i].ativo
         };
-        cursor_x += larg_botão + (itens[i].separador ? 9 : 3);
+        cursor_x += larg_botão + (itens[i].separador ? 12 : 4);
     }
     return contagem;
 }
@@ -4711,7 +4668,7 @@ static void renderizar_barra_superior(Tela *tela, const Modelador *mod) {
     tela_desenhar_retângulo_preenchido(tela, 0, 0, (int32_t)tela->largura, ALTURA_BARRA_SUPERIOR, (Cor_RGBA){ .r = 24, .g = 26, .b = 30, .a = 255 });
     tela_desenhar_linha(tela, 0, ALTURA_BARRA_SUPERIOR - 1, (int32_t)tela->largura - 1, ALTURA_BARRA_SUPERIOR - 1, (Cor_RGBA){ .r = 65, .g = 70, .b = 78, .a = 255 });
 
-    Botão_Barra botões[20];
+    Botão_Barra botões[16];
     size_t contagem = barra_superior_obter_botões(mod, botões);
 
     for (size_t i = 0; i < contagem; ++i) {
@@ -4730,7 +4687,7 @@ static void renderizar_barra_superior(Tela *tela, const Modelador *mod) {
 
         tela_desenhar_retângulo_preenchido(tela, b.x, b.y, b.largura, b.altura, fundo);
         tela_desenhar_contorno_retângulo(tela, b.x, b.y, b.largura, b.altura, borda);
-        tela_desenhar_texto(tela, b.x + 5, b.y + (b.altura - 7) / 2, b.rótulo, cor_texto, 1);
+        tela_desenhar_texto(tela, b.x + 7, b.y + (b.altura - 7) / 2, b.rótulo, cor_texto, 1);
     }
 }
 
@@ -4739,7 +4696,7 @@ static Ação_Barra barra_superior_verificar_clique(const Modelador *mod) {
         return AÇÃO_NENHUMA;
     }
 
-    Botão_Barra botões[20];
+    Botão_Barra botões[16];
     size_t contagem = barra_superior_obter_botões(mod, botões);
 
     for (size_t i = 0; i < contagem; ++i) {
@@ -5654,375 +5611,6 @@ static void modelador_aplicar_gizmo_objetos(Modelador *mod, float delta_t, float
     }
 }
 
-static bool lista_triângulos_csg_adicionar(Lista_Triângulos_CSG *lista, Triângulo_CSG tri) {
-    if (lista->contagem >= lista->capacidade) {
-        size_t nova_cap = lista->capacidade == 0 ? 64 : lista->capacidade * 2;
-        size_t bytes = 0;
-        if (ckd_mul(&bytes, nova_cap, sizeof(Triângulo_CSG))) return false;
-        Triângulo_CSG *novo = realloc(lista->itens, bytes);
-        if (!novo) return false;
-        lista->itens = novo;
-        lista->capacidade = nova_cap;
-    }
-    lista->itens[lista->contagem++] = tri;
-    return true;
-}
-
-static bool lista_segmentos_csg_adicionar(Lista_Segmentos_CSG *lista, Segmento_CSG seg) {
-    if (vetor3_comprimento(vetor3_subtrair(seg.p1, seg.p0)) <= 1e-5f) return true;
-    if (lista->contagem >= lista->capacidade) {
-        size_t nova_cap = lista->capacidade == 0 ? 16 : lista->capacidade * 2;
-        size_t bytes = 0;
-        if (ckd_mul(&bytes, nova_cap, sizeof(Segmento_CSG))) return false;
-        Segmento_CSG *novo = realloc(lista->itens, bytes);
-        if (!novo) return false;
-        lista->itens = novo;
-        lista->capacidade = nova_cap;
-    }
-    lista->itens[lista->contagem++] = seg;
-    return true;
-}
-
-static void csg_intervalo_aresta_plano(
-    Vetor3 v0, Vetor3 v1, Vetor3 v2,
-    float d0, float d1, float d2,
-    Vetor3 dir_reta,
-    float *t_mín, float *t_máx
-) {
-    Vetor3 pontos[2];
-    size_t n = 0;
-    const Vetor3 vs[3] = { v0, v1, v2 };
-    const float ds[3] = { d0, d1, d2 };
-
-    for (int i = 0; i < 3; ++i) {
-        int j = (i + 1) % 3;
-        if ((ds[i] > 0.0f && ds[j] < 0.0f) || (ds[i] < 0.0f && ds[j] > 0.0f)) {
-            float t = ds[i] / (ds[i] - ds[j]);
-            pontos[n++] = vetor3_somar(vs[i], vetor3_escalar(vetor3_subtrair(vs[j], vs[i]), t));
-        } else if (matemática_absoluto(ds[i]) <= 1e-5f && n < 2) {
-            pontos[n++] = vs[i];
-        }
-    }
-
-    if (n < 2) {
-        *t_mín = 1.0f;
-        *t_máx = -1.0f;
-        return;
-    }
-
-    float p0 = vetor3_produto_escalar(dir_reta, pontos[0]);
-    float p1 = vetor3_produto_escalar(dir_reta, pontos[1]);
-    *t_mín = matemática_mínimo(p0, p1);
-    *t_máx = matemática_máximo(p0, p1);
-}
-
-static bool csg_intersetar_triângulos(Triângulo_CSG t1, Triângulo_CSG t2, Segmento_CSG *seg_saída) {
-    Vetor3 n1 = vetor3_produto_vetorial(vetor3_subtrair(t1.v[1], t1.v[0]), vetor3_subtrair(t1.v[2], t1.v[0]));
-    float d1_off = -vetor3_produto_escalar(n1, t1.v[0]);
-    float du0 = vetor3_produto_escalar(n1, t2.v[0]) + d1_off;
-    float du1 = vetor3_produto_escalar(n1, t2.v[1]) + d1_off;
-    float du2 = vetor3_produto_escalar(n1, t2.v[2]) + d1_off;
-
-    if ((du0 > 1e-5f && du1 > 1e-5f && du2 > 1e-5f) || (du0 < -1e-5f && du1 < -1e-5f && du2 < -1e-5f)) {
-        return false;
-    }
-
-    Vetor3 n2 = vetor3_produto_vetorial(vetor3_subtrair(t2.v[1], t2.v[0]), vetor3_subtrair(t2.v[2], t2.v[0]));
-    float d2_off = -vetor3_produto_escalar(n2, t2.v[0]);
-    float dv0 = vetor3_produto_escalar(n2, t1.v[0]) + d2_off;
-    float dv1 = vetor3_produto_escalar(n2, t1.v[1]) + d2_off;
-    float dv2 = vetor3_produto_escalar(n2, t1.v[2]) + d2_off;
-
-    if ((dv0 > 1e-5f && dv1 > 1e-5f && dv2 > 1e-5f) || (dv0 < -1e-5f && dv1 < -1e-5f && dv2 < -1e-5f)) {
-        return false;
-    }
-
-    Vetor3 dir = vetor3_produto_vetorial(n1, n2);
-    float comp_dir = vetor3_comprimento(dir);
-    if (comp_dir <= 1e-6f) return false;
-    dir = vetor3_escalar(dir, 1.0f / comp_dir);
-
-    float min1 = 0.0f, max1 = 0.0f, min2 = 0.0f, max2 = 0.0f;
-    csg_intervalo_aresta_plano(t1.v[0], t1.v[1], t1.v[2], dv0, dv1, dv2, dir, &min1, &max1);
-    csg_intervalo_aresta_plano(t2.v[0], t2.v[1], t2.v[2], du0, du1, du2, dir, &min2, &max2);
-
-    float início = matemática_máximo(min1, min2);
-    float fim = matemática_mínimo(max1, max2);
-    if (fim - início <= 1e-5f) return false;
-
-    float proj_ref = vetor3_produto_escalar(dir, t1.v[0]);
-    float d_plano = (vetor3_produto_escalar(n1, t1.v[0]) - proj_ref * vetor3_produto_escalar(n1, dir));
-    Vetor3 ponto_base = vetor3_subtrair(t1.v[0], vetor3_escalar(dir, proj_ref));
-    (void)d_plano;
-
-    seg_saída->p0 = vetor3_somar(ponto_base, vetor3_escalar(dir, início));
-    seg_saída->p1 = vetor3_somar(ponto_base, vetor3_escalar(dir, fim));
-    return true;
-}
-
-static bool csg_ponto_no_triângulo(Vetor3 p, Triângulo_CSG t, float *u_out, float *v_out, float *w_out) {
-    Vetor3 v0 = vetor3_subtrair(t.v[1], t.v[0]);
-    Vetor3 v1 = vetor3_subtrair(t.v[2], t.v[0]);
-    Vetor3 v2 = vetor3_subtrair(p, t.v[0]);
-
-    float d00 = vetor3_produto_escalar(v0, v0);
-    float d01 = vetor3_produto_escalar(v0, v1);
-    float d11 = vetor3_produto_escalar(v1, v1);
-    float d20 = vetor3_produto_escalar(v2, v0);
-    float d21 = vetor3_produto_escalar(v2, v1);
-
-    float denom = d00 * d11 - d01 * d01;
-    if (matemática_absoluto(denom) < 1e-10f) return false;
-
-    float v = (d11 * d20 - d01 * d21) / denom;
-    float w = (d00 * d21 - d01 * d20) / denom;
-    float u = 1.0f - v - w;
-
-    *u_out = u; *v_out = v; *w_out = w;
-    return u >= -1e-4f && v >= -1e-4f && w >= -1e-4f;
-}
-
-static void csg_dividir_triângulo_por_ponto(Lista_Triângulos_CSG *lista, size_t idx_tri, Vetor3 ponto) {
-    Triângulo_CSG t = lista->itens[idx_tri];
-    float u = 0.0f, v = 0.0f, w = 0.0f;
-    if (!csg_ponto_no_triângulo(ponto, t, &u, &v, &w)) return;
-
-    const float tol = 1e-4f;
-    bool perto_v0 = u > (1.0f - tol);
-    bool perto_v1 = v > (1.0f - tol);
-    bool perto_v2 = w > (1.0f - tol);
-    if (perto_v0 || perto_v1 || perto_v2) return;
-
-    Triângulo_CSG sub[3];
-    size_t n_sub = 0;
-
-    if (u <= tol) {
-        sub[n_sub++] = (Triângulo_CSG){ .v = { t.v[0], t.v[1], ponto }, .cor = t.cor };
-        sub[n_sub++] = (Triângulo_CSG){ .v = { t.v[0], ponto, t.v[2] }, .cor = t.cor };
-    } else if (v <= tol) {
-        sub[n_sub++] = (Triângulo_CSG){ .v = { t.v[1], t.v[2], ponto }, .cor = t.cor };
-        sub[n_sub++] = (Triângulo_CSG){ .v = { t.v[1], ponto, t.v[0] }, .cor = t.cor };
-    } else if (w <= tol) {
-        sub[n_sub++] = (Triângulo_CSG){ .v = { t.v[2], t.v[0], ponto }, .cor = t.cor };
-        sub[n_sub++] = (Triângulo_CSG){ .v = { t.v[2], ponto, t.v[1] }, .cor = t.cor };
-    } else {
-        sub[n_sub++] = (Triângulo_CSG){ .v = { t.v[0], t.v[1], ponto }, .cor = t.cor };
-        sub[n_sub++] = (Triângulo_CSG){ .v = { t.v[1], t.v[2], ponto }, .cor = t.cor };
-        sub[n_sub++] = (Triângulo_CSG){ .v = { t.v[2], t.v[0], ponto }, .cor = t.cor };
-    }
-
-    lista->itens[idx_tri] = sub[0];
-    for (size_t i = 1; i < n_sub; ++i) {
-        lista_triângulos_csg_adicionar(lista, sub[i]);
-    }
-}
-
-static void csg_dividir_triângulo_por_plano_corte(Lista_Triângulos_CSG *lista, size_t idx_tri, Segmento_CSG seg) {
-    Triângulo_CSG t = lista->itens[idx_tri];
-    Vetor3 normal_tri = vetor3_produto_vetorial(vetor3_subtrair(t.v[1], t.v[0]), vetor3_subtrair(t.v[2], t.v[0]));
-    Vetor3 dir_seg = vetor3_subtrair(seg.p1, seg.p0);
-    Vetor3 normal_corte = vetor3_normalizar(vetor3_produto_vetorial(normal_tri, dir_seg));
-    if (vetor3_comprimento(normal_corte) < 0.5f) return;
-
-    float d[3];
-    for (int i = 0; i < 3; ++i) {
-        d[i] = vetor3_produto_escalar(vetor3_subtrair(t.v[i], seg.p0), normal_corte);
-    }
-
-    Vetor3 cortes[2];
-    size_t n_cortes = 0;
-    for (int i = 0; i < 3; ++i) {
-        int j = (i + 1) % 3;
-        if ((d[i] > 1e-5f && d[j] < -1e-5f) || (d[i] < -1e-5f && d[j] > 1e-5f)) {
-            float fator = d[i] / (d[i] - d[j]);
-            Vetor3 p = vetor3_somar(t.v[i], vetor3_escalar(vetor3_subtrair(t.v[j], t.v[i]), fator));
-            if (n_cortes < 2) cortes[n_cortes++] = p;
-        }
-    }
-
-    for (size_t c = 0; c < n_cortes; ++c) {
-        size_t atual_fim = lista->contagem;
-        csg_dividir_triângulo_por_ponto(lista, idx_tri, cortes[c]);
-        for (size_t k = atual_fim; k < lista->contagem; ++k) {
-            csg_dividir_triângulo_por_ponto(lista, k, cortes[c]);
-        }
-    }
-
-    const Vetor3 extremos[2] = { seg.p0, seg.p1 };
-    for (int e = 0; e < 2; ++e) {
-        size_t atual_fim = lista->contagem;
-        csg_dividir_triângulo_por_ponto(lista, idx_tri, extremos[e]);
-        for (size_t k = atual_fim; k < lista->contagem; ++k) {
-            csg_dividir_triângulo_por_ponto(lista, k, extremos[e]);
-        }
-    }
-}
-
-static bool csg_ponto_dentro_lista(Vetor3 ponto, const Lista_Triângulos_CSG *malha_alvo) {
-    Raio raio = {
-        .origem = ponto,
-        .direção = vetor3_normalizar((Vetor3){ 1.0f, 0.3719f, 0.1943f })
-    };
-
-    size_t interseções = 0;
-    for (size_t i = 0; i < malha_alvo->contagem; ++i) {
-        Triângulo_CSG t = malha_alvo->itens[i];
-        float dist = 0.0f;
-        if (raio_interseta_triângulo(raio, t.v[0], t.v[1], t.v[2], &dist)) {
-            interseções++;
-        }
-    }
-    return (interseções % 2) == 1;
-}
-
-static bool csg_extrair_triângulos_objeto(const Objeto_3D *obj, Lista_Triângulos_CSG *saída) {
-    Matriz4 modelo = objeto_matriz_modelo(obj);
-    for (size_t i = 0; i < obj->malha.contagem_triângulos; ++i) {
-        Triângulo t = obj->malha.triângulos[i];
-        Triângulo_CSG tc = {
-            .v = {
-                transformar_ponto(modelo, obj->malha.vértices[t.índices[0]].posição),
-                transformar_ponto(modelo, obj->malha.vértices[t.índices[1]].posição),
-                transformar_ponto(modelo, obj->malha.vértices[t.índices[2]].posição)
-            },
-            .cor = t.cor,
-            .índice_origem = (uint32_t)i
-        };
-        if (!lista_triângulos_csg_adicionar(saída, tc)) return false;
-    }
-    return true;
-}
-
-static void csg_subdividir_listas(Lista_Triângulos_CSG *lista_a, Lista_Triângulos_CSG *lista_b) {
-    size_t orig_a = lista_a->contagem;
-    size_t orig_b = lista_b->contagem;
-
-    Lista_Segmentos_CSG *segs_a = calloc(orig_a, sizeof(Lista_Segmentos_CSG));
-    Lista_Segmentos_CSG *segs_b = calloc(orig_b, sizeof(Lista_Segmentos_CSG));
-    if (!segs_a || !segs_b) {
-        free(segs_a);
-        free(segs_b);
-        return;
-    }
-
-    for (size_t ia = 0; ia < orig_a; ++ia) {
-        for (size_t ib = 0; ib < orig_b; ++ib) {
-            Segmento_CSG seg;
-            if (csg_intersetar_triângulos(lista_a->itens[ia], lista_b->itens[ib], &seg)) {
-                lista_segmentos_csg_adicionar(&segs_a[ia], seg);
-                lista_segmentos_csg_adicionar(&segs_b[ib], seg);
-            }
-        }
-    }
-
-    for (size_t ia = 0; ia < orig_a; ++ia) {
-        for (size_t s = 0; s < segs_a[ia].contagem; ++s) {
-            csg_dividir_triângulo_por_plano_corte(lista_a, ia, segs_a[ia].itens[s]);
-        }
-        free(segs_a[ia].itens);
-    }
-
-    for (size_t ib = 0; ib < orig_b; ++ib) {
-        for (size_t s = 0; s < segs_b[ib].contagem; ++s) {
-            csg_dividir_triângulo_por_plano_corte(lista_b, ib, segs_b[ib].itens[s]);
-        }
-        free(segs_b[ib].itens);
-    }
-
-    free(segs_a);
-    free(segs_b);
-}
-
-static void csg_reconstruir_malha_filtrada(
-    Malha *destino,
-    const Lista_Triângulos_CSG *lista_a,
-    const Lista_Triângulos_CSG *lista_b,
-    Operação_CSG op
-) {
-    malha_libertar(destino);
-    malha_inicializar(destino);
-
-    for (size_t i = 0; i < lista_a->contagem; ++i) {
-        Triângulo_CSG t = lista_a->itens[i];
-        Vetor3 centro = vetor3_escalar(vetor3_somar(vetor3_somar(t.v[0], t.v[1]), t.v[2]), 1.0f / 3.0f);
-        bool dentro = csg_ponto_dentro_lista(centro, lista_b);
-
-        bool manter = (op == CSG_INTERSEÇÃO) ? dentro : !dentro;
-        if (!manter) continue;
-
-        uint32_t idx[3];
-        for (int k = 0; k < 3; ++k) {
-            malha_adicionar_vértice(destino, (Vértice){ .posição = t.v[k] }, &idx[k]);
-        }
-        malha_adicionar_triângulo(destino, (Triângulo){ .índices = { idx[0], idx[1], idx[2] }, .cor = t.cor });
-    }
-
-    for (size_t i = 0; i < lista_b->contagem; ++i) {
-        Triângulo_CSG t = lista_b->itens[i];
-        Vetor3 centro = vetor3_escalar(vetor3_somar(vetor3_somar(t.v[0], t.v[1]), t.v[2]), 1.0f / 3.0f);
-        bool dentro = csg_ponto_dentro_lista(centro, lista_a);
-
-        bool manter = (op == CSG_UNIÃO) ? !dentro : dentro;
-        if (!manter) continue;
-
-        uint32_t idx[3];
-        for (int k = 0; k < 3; ++k) {
-            malha_adicionar_vértice(destino, (Vértice){ .posição = t.v[k] }, &idx[k]);
-        }
-        if (op == CSG_DIFERENÇA) {
-            malha_adicionar_triângulo(destino, (Triângulo){ .índices = { idx[0], idx[2], idx[1] }, .cor = t.cor });
-        } else {
-            malha_adicionar_triângulo(destino, (Triângulo){ .índices = { idx[0], idx[1], idx[2] }, .cor = t.cor });
-        }
-    }
-
-    malha_fundir_vértices_próximos(destino, 1e-4f, false);
-    malha_recalcular_normais(destino);
-    malha_reconstruir_arestas(destino);
-}
-
-static bool modelador_aplicar_csg(Modelador *mod, Operação_CSG operação) {
-    Objeto_3D *obj_a = modelador_objeto_ativo(mod);
-    if (!obj_a || mod->contagem_objetos < 2) return false;
-
-    size_t idx_b = SIZE_MAX;
-    for (size_t i = 0; i < mod->contagem_objetos; ++i) {
-        if (i != mod->índice_ativo && mod->objetos[i].selecionado && mod->objetos[i].visível) {
-            idx_b = i;
-            break;
-        }
-    }
-    if (idx_b == SIZE_MAX) return false;
-
-    Lista_Triângulos_CSG lista_a = { 0 };
-    Lista_Triângulos_CSG lista_b = { 0 };
-
-    if (!csg_extrair_triângulos_objeto(obj_a, &lista_a) ||
-        !csg_extrair_triângulos_objeto(&mod->objetos[idx_b], &lista_b)) {
-        free(lista_a.itens);
-        free(lista_b.itens);
-        return false;
-    }
-
-    csg_subdividir_listas(&lista_a, &lista_b);
-    csg_reconstruir_malha_filtrada(&obj_a->malha, &lista_a, &lista_b, operação);
-
-    obj_a->posição = (Vetor3){ 0.0f, 0.0f, 0.0f };
-    obj_a->rotação_rad = (Vetor3){ 0.0f, 0.0f, 0.0f };
-    obj_a->escala = (Vetor3){ 1.0f, 1.0f, 1.0f };
-
-    free(lista_a.itens);
-    free(lista_b.itens);
-
-    modelador_limpar_seleção_objetos(mod);
-    mod->objetos[idx_b].selecionado = true;
-    modelador_apagar_objetos_selecionados(mod);
-
-    obj_a = modelador_objeto_ativo(mod);
-    if (obj_a) obj_a->selecionado = true;
-    return true;
-}
-
 /* ============================================================================
  * SECÇÃO 5: CÂMARA, INTERAÇÃO E CICLO PRINCIPAL (SDL3)
  * ============================================================================ */
@@ -6773,15 +6361,6 @@ static void aplicação_executar_ação_barra(Aplicação *app, Ação_Barra aç
         case AÇÃO_ADICIONAR_PLANO:    aplicação_adicionar_primitiva(app, SDLK_F2); break;
         case AÇÃO_ADICIONAR_CILINDRO: aplicação_adicionar_primitiva(app, SDLK_F3); break;
         case AÇÃO_ADICIONAR_ESFERA:   aplicação_adicionar_primitiva(app, SDLK_F4); break;
-        case AÇÃO_CSG_UNIÃO:
-            if (mod->modo == MODO_OBJETO && modelador_aplicar_csg(mod, CSG_UNIÃO)) histórico_registar(mod);
-            break;
-        case AÇÃO_CSG_DIFERENÇA:
-            if (mod->modo == MODO_OBJETO && modelador_aplicar_csg(mod, CSG_DIFERENÇA)) histórico_registar(mod);
-            break;
-        case AÇÃO_CSG_INTERSEÇÃO:
-            if (mod->modo == MODO_OBJETO && modelador_aplicar_csg(mod, CSG_INTERSEÇÃO)) histórico_registar(mod);
-            break;
         default: break;
     }
 }
@@ -7858,33 +7437,26 @@ static bool aplicação_processar_atalhos_ctrl(Aplicação *app, SDL_KeyboardEve
 
     if (tecla.key == SDLK_Z || tecla.key == SDLK_Y) {
         bool refazer = (tecla.key == SDLK_Y) || shift;
-        if (refazer) histórico_refazer(mod);
-        else         histórico_desfazer(mod);
+        if (refazer) {
+            histórico_refazer(mod);
+        } else {
+            histórico_desfazer(mod);
+        }
         return true;
     }
 
-    if (mod->modo == MODO_OBJETO) {
-        if (tecla.key == SDLK_J && modelador_juntar_objetos_selecionados(mod)) {
+    if (tecla.key == SDLK_J && mod->modo == MODO_OBJETO) {
+        if (modelador_juntar_objetos_selecionados(mod)) {
             histórico_registar(mod);
-            return true;
         }
-        if (tecla.key == SDLK_U && modelador_aplicar_csg(mod, CSG_UNIÃO)) {
-            histórico_registar(mod);
-            return true;
-        }
-        if (tecla.key == SDLK_B && modelador_aplicar_csg(mod, CSG_DIFERENÇA)) {
-            histórico_registar(mod);
-            return true;
-        }
-        if (tecla.key == SDLK_M && modelador_aplicar_csg(mod, CSG_INTERSEÇÃO)) {
-            histórico_registar(mod);
-            return true;
-        }
+        return true;
     }
 
     if (tecla.key == SDLK_A) {
         if (mod->modo == MODO_OBJETO && ativo) {
-            if (objeto_aplicar_transformação(ativo)) histórico_registar(mod);
+            if (objeto_aplicar_transformação(ativo)) {
+                histórico_registar(mod);
+            }
         } else if (ativo && (mod->modo == MODO_VÉRTICE || mod->modo == MODO_ARESTA || mod->modo == MODO_FACE)) {
             malha_selecionar_tudo(&ativo->malha, mod->modo);
             histórico_registar(mod);
@@ -7914,7 +7486,9 @@ static bool aplicação_processar_atalhos_ctrl(Aplicação *app, SDL_KeyboardEve
 
     if (tecla.key == SDLK_D) {
         if (mod->modo == MODO_OBJETO) {
-            if (modelador_duplicar_objetos_selecionados(mod, (Vetor3){ 0.5f, 0.0f, 0.0f })) histórico_registar(mod);
+            if (modelador_duplicar_objetos_selecionados(mod, (Vetor3){ 0.5f, 0.0f, 0.0f })) {
+                histórico_registar(mod);
+            }
         } else if (ativo && malha_duplicar_seleção(&ativo->malha, mod->modo, (Vetor3){ 0.25f, 0.0f, 0.0f })) {
             histórico_registar(mod);
         }
@@ -8308,12 +7882,9 @@ int main(int argc, char *argv[]) {
  *       * [Enter]         : Confirmar e aplicar transformação
  *       * [ESC]           : Cancelar entrada numérica
  *
- * GESTÃO DE OBJETOS E OPERAÇÕES BOOLEANAS CSG (Modo Objeto):
+ * GESTÃO DE OBJETOS NA CENA (Modo Objeto):
  *   - [Ctrl + D] : Duplicar objetos selecionados na cena
  *   - [Ctrl + J] : Juntar todos os objetos selecionados no objeto ativo
- *   - [Ctrl + U] / Botão [UNIAO]      : União CSG (Objeto Ativo A + Operador Selecionado B)
- *   - [Ctrl + B] / Botão [DIFERENCA]  : Diferença CSG (Objeto Ativo A - Operador Selecionado B)
- *   - [Ctrl + M] / Botão [INTERSECAO] : Interseção CSG (Volume comum entre A e B)
  *   - [Ctrl + A] : Aplicar posição, rotação e escala à malha do objeto ativo
  *   - [Ctrl + I] : Inverter seleção de objetos visíveis na cena
  *   - [Delete]   : Remover os objetos selecionados da cena
