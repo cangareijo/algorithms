@@ -12,6 +12,7 @@
 #endif
 
 void free_bool_matrix(unsigned rows, bool **matrix);
+void sort_unsigned_descending(unsigned n, unsigned arr[n]);
 void free_unsigned_matrix(unsigned rows, unsigned **matrix);
 void swap_unsigned(unsigned *a, unsigned *b);
 bool next_subset(unsigned n, bool s[n]);
@@ -37,7 +38,8 @@ void qr_eigenvalues(unsigned n, const double complex A[n][n], double complex eva
 void free_matrix(unsigned m, double **matrix);
 bool solve_linear_system(unsigned n, const double A[n][n], const double b[n], double x[n]);
 bool invert_matrix(unsigned n, const double A[n][n], double inv[n][n]);
-double calculate_euclidean_norm(unsigned n, double a[n]);
+double calculate_euclidean_norm(unsigned n, const double a[n]);
+double compute_matrix_trace(unsigned n, const double A[n][n]);
 double calculate_determinant(unsigned n, const double A[n][n]);
 double **allocate_zero_matrix(unsigned m, unsigned n);
 
@@ -92,7 +94,7 @@ bool is_eulerian_directed(const Graph *g);
 bool is_eulerian_undirected(const Graph *g);
 bool is_weakly_connected(const Graph *g);
 bool is_strongly_connected(const Graph *g);
-bool isBipartite(const Graph *g);
+bool is_bipartite(const Graph *g);
 bool is_undirected(const Graph *g);
 bool has_parallel_edges(const Graph *g);
 bool is_directed_forest(const Graph *g);
@@ -116,6 +118,7 @@ bool is_pancyclic(const Graph *g);
 bool is_self_complementary(const Graph *g);
 bool is_chordal(const Graph *g);
 bool is_strongly_chordal(const Graph *g);
+bool is_chordal_bipartite(const Graph *g);
 bool is_perfect(const Graph *g);
 bool is_planar(const Graph *g);
 bool is_outerplanar(const Graph *g);
@@ -262,16 +265,19 @@ char *graph_to_canonical_string(const Graph *g);
 char *mapped_graph_to_string(const Graph *g, const unsigned *map);
 
 Graph *create_petersen_graph(void);
+Graph *create_icosahedral_graph(void);
+Graph *create_dodecahedral_graph(void);
 Graph *string_to_graph(const char *string);
 Graph *create_graph(unsigned n);
 Graph *create_directed_path(unsigned n);
 Graph *create_undirected_path(unsigned n);
-Graph *createCycle(unsigned n);
+Graph *create_cycle_graph(unsigned n);
 Graph *createStar(unsigned n);
 Graph *createWheel(unsigned n);
 Graph *createComplete(unsigned n);
 Graph *create_hypercube(unsigned n);
 Graph *create_prism_graph(unsigned n);
+Graph *create_moebius_ladder(unsigned n);
 Graph *create_grid_graph(unsigned rows, unsigned cols);
 Graph *create_complete_bipartite(unsigned m, unsigned n);
 Graph *create_barabasi_albert(unsigned n, unsigned m);
@@ -579,6 +585,18 @@ void free_bool_matrix(unsigned rows, bool **matrix) {
   if (!matrix) return;
   for (unsigned i = 0; i < rows; i++) free(matrix[i]);
   free(matrix);
+}
+
+void sort_unsigned_descending(unsigned n, unsigned arr[n]) {
+  for (unsigned i = 0; i < n; i++) {
+    unsigned max_idx = i;
+    for (unsigned j = i + 1; j < n; j++) {
+      if (arr[j] > arr[max_idx]) max_idx = j;
+    }
+    unsigned tmp = arr[i];
+    arr[i] = arr[max_idx];
+    arr[max_idx] = tmp;
+  }
 }
 
 void free_unsigned_matrix(unsigned rows, unsigned **matrix) {
@@ -921,11 +939,18 @@ void free_matrix(unsigned m, double **matrix) {
   free(matrix);
 }
 
-double calculate_euclidean_norm(unsigned n, double a[n]) {
-  if (!a) return 0;
-  double norm = 0;
+double calculate_euclidean_norm(unsigned n, const double a[n]) {
+  if (n == 0 || !a) return 0.0;
+  double norm = 0.0;
   for (unsigned i = 0; i < n; i++) norm += a[i] * a[i];
   return sqrt(norm);
+}
+
+double compute_matrix_trace(unsigned n, const double A[n][n]) {
+  if (n == 0 || !A) return 0.0;
+  double trace = 0.0;
+  for (unsigned i = 0; i < n; i++) trace += A[i][i];
+  return trace;
 }
 
 double calculate_determinant(unsigned n, const double A[n][n]) {
@@ -1364,7 +1389,7 @@ bool is_connected(const Graph *g) {
   return count_components(g) <= 1;
 }
 
-bool isBipartite(const Graph *g) {
+bool is_bipartite(const Graph *g) {
   if (!g) return false;
   if (g->size == 0) return true;
   if (!g->edges) return false;
@@ -1672,6 +1697,20 @@ bool is_strongly_chordal(const Graph *g) {
     deleteVertex(copy, v);
   }
   delete_graph(copy);
+  return true;
+}
+
+bool is_chordal_bipartite(const Graph *g) {
+  if (!is_bipartite(g)) return false;
+
+  for (unsigned k = 6; k <= g->size; k += 2) {
+    Graph *cycle = create_cycle_graph(k);
+    if (!cycle) return false;
+    bool has_long_hole = has_induced_subgraph(g, cycle);
+    delete_graph(cycle);
+    if (has_long_hole) return false;
+  }
+
   return true;
 }
 
@@ -1988,18 +2027,9 @@ bool is_split_graph(const Graph *g) {
   unsigned n = g->size;
   if (n <= 2) return true;
 
-  unsigned d[n] = {};
-  for (unsigned v = 0; v < n; v++)
-    for (Edge *e = g->edges[v]; e; e = e->next)
-      d[v]++;
-
-  for (unsigned i = 0; i < n; i++)
-    for (unsigned j = i + 1; j < n; j++)
-      if (d[j] > d[i]) {
-        unsigned temp = d[i];
-        d[i] = d[j];
-        d[j] = temp;
-      }
+  unsigned *d = get_out_degrees(g);
+  if (!d) return false;
+  sort_unsigned_descending(n, d);
 
   unsigned m = 0;
   while (m < n && d[m] >= m) m++;
@@ -2008,6 +2038,7 @@ bool is_split_graph(const Graph *g) {
   for (unsigned i = 0; i < m; i++) left_sum += d[i];
   for (unsigned i = m; i < n; i++) right_sum += d[i];
 
+  free(d);
   return left_sum == m * (m - 1) + right_sum;
 }
 
@@ -2922,33 +2953,15 @@ bool isDirectedCycle(const Graph *g, const unsigned *sequence, unsigned length) 
   return valid;
 }
 
-bool is_simple_directed_cycle(const Graph *g, const unsigned *sequence, unsigned length) {
-  if (!g || g->size == 0 || !g->edges || !sequence || length < 2) return false;
-  for (unsigned v = 0; v < g->size; v++)
-    for (Edge *e = g->edges[v]; e; e = e->next)
-      if (e->destination >= g->size)
-        return false;
-  for (unsigned i = 0; i < length; i++)
-    if (sequence[i] >= g->size)
-      return false;
-  if (sequence[0] != sequence[length - 1]) return false;
-  for (unsigned i = 1; i < length; i++)
-    for (unsigned j = i + 1; j < length; j++)
-      if (sequence[i] == sequence[j])
-        return false;
-  bool adjacent[g->size][g->size] = {};
-  for (unsigned v = 0; v < g->size; v++)
-    for (Edge *e = g->edges[v]; e; e = e->next)
-      adjacent[v][e->destination] = true;
-  for (unsigned i = 1; i < length; i++)
-    if (!adjacent[sequence[i - 1]][sequence[i]])
-      return false;
-  return true;
+bool is_simple_directed_cycle(const Graph *g, const unsigned sequence[], unsigned length) {
+  if (length < 2 || !sequence || sequence[0] != sequence[length - 1]) return false;
+  return is_path(g, sequence, length - 1);
 }
 
-bool is_simple_undirected_cycle(const Graph *g, const unsigned *sequence, unsigned length) {
-  if (!is_valid(g) || length < 4 || !is_undirected(g)) return false;
-  return is_simple_directed_cycle(g, sequence, length);
+bool is_simple_undirected_cycle(const Graph *g, const unsigned sequence[], unsigned length) {
+  if (!is_undirected(g) || length < 4 || !sequence || sequence[0] != sequence[length - 1])
+    return false;
+  return is_path(g, sequence, length - 1);
 }
 
 bool is_hamiltonian_cycle(const Graph *g, const unsigned *sequence, unsigned length) {
@@ -3675,6 +3688,43 @@ static void graph_to_canonical_string_recursive(const Graph *g, unsigned *permut
   return g;
 }
 
+[[nodiscard]] Graph *create_icosahedral_graph(void) {
+  Graph *g = create_graph(12);
+  if (!g) return nullptr;
+
+  for (unsigned i = 0; i < 5; i++) {
+    unsigned top = 1 + i;
+    unsigned top_next = 1 + (i + 1) % 5;
+    unsigned bot = 6 + i;
+    unsigned bot_next = 6 + (i + 1) % 5;
+
+    add_undirected_edge(g, 0, top);            // Top pole (0) to upper pentagon
+    add_undirected_edge(g, top, top_next);     // Upper pentagon: 1-2-3-4-5-1
+    add_undirected_edge(g, top, bot);          // Antiprism zigzag (vertical)
+    add_undirected_edge(g, top, bot_next);     // Antiprism zigzag (diagonal)
+    add_undirected_edge(g, bot, bot_next);     // Lower pentagon: 6-7-8-9-10-6
+    add_undirected_edge(g, bot, 11);           // Lower pentagon to bottom pole (11)
+  }
+
+  return g;
+}
+
+[[nodiscard]] Graph *create_dodecahedral_graph(void) {
+  Graph *g = create_graph(20);
+  if (!g) return nullptr;
+
+  for (unsigned i = 0; i < 5; i++) {
+    add_undirected_edge(g, i, (i + 1) % 5);               // Outer 5-cycle: 0-1-2-3-4-0
+    add_undirected_edge(g, i, 5 + 2 * i);                 // Spokes from outer to middle ring
+    add_undirected_edge(g, 5 + i, 5 + (i + 1) % 5);       // Middle 10-cycle (first half)
+    add_undirected_edge(g, 10 + i, 10 + (i + 1) % 5);     // Middle 10-cycle (second half)
+    add_undirected_edge(g, 5 + 2 * i + 1, 15 + i);        // Spokes from middle to inner ring
+    add_undirected_edge(g, 15 + i, 15 + (i + 1) % 5);     // Inner 5-cycle: 15-16-17-18-19-15
+  }
+
+  return g;
+}
+
 [[nodiscard]] Graph *string_to_graph(const char *string) {
   if (!string) return nullptr;
   const char *cursor1 = string;
@@ -3747,7 +3797,7 @@ static void graph_to_canonical_string_recursive(const Graph *g, unsigned *permut
   return g;
 }
 
-[[nodiscard]] Graph *createCycle(unsigned n) {
+[[nodiscard]] Graph *create_cycle_graph(unsigned n) {
   Graph *g = create_graph(n);
   for (unsigned v = 0; v < n; v++) add_undirected_edge(g, v, (v + 1) % n);
   return g;
@@ -3805,6 +3855,24 @@ static void graph_to_canonical_string_recursive(const Graph *g, unsigned *permut
     add_undirected_edge(g, i, next);
     add_undirected_edge(g, n + i, n + next);
     add_undirected_edge(g, i, n + i);
+  }
+
+  return g;
+}
+
+[[nodiscard]] Graph *create_moebius_ladder(unsigned n) {
+  if (n < 2) return nullptr;
+
+  unsigned num_vertices = 2 * n;
+  Graph *g = create_graph(num_vertices);
+  if (!g) return nullptr;
+
+  for (unsigned i = 0; i < num_vertices; i++) {
+    add_undirected_edge(g, i, (i + 1) % num_vertices);   // Outer 2n-cycle
+  }
+
+  for (unsigned i = 0; i < n; i++) {
+    add_undirected_edge(g, i, i + n);                    // Antipodal rungs
   }
 
   return g;
@@ -5653,7 +5721,7 @@ unsigned calculate_vertex_frustration_number(const Graph *g) {
     if (removed < minimum) {
       Graph *sub = create_induced_subgraph(g, kept);
       if (!sub) return g->size;
-      if (isBipartite(sub)) minimum = removed;
+      if (is_bipartite(sub)) minimum = removed;
       delete_graph(sub);
     }
   } while (next_subset(g->size, kept));
@@ -6304,29 +6372,22 @@ unsigned count_neighbors(const Graph *g, unsigned u) {
 }
 
 unsigned calculate_vertex_h_index(const Graph *g, unsigned u) {
-  if (!g || u >= g->size) return 0;
-  unsigned count = 0;
-  for (unsigned v = 0; v < g->size; v++)
-    if (u != v && has_directed_edge(g, u, v))
-      count++;
+  if (!is_valid(g) || u >= g->size) return 0;
+
+  unsigned count = count_out_neighbors(g, u);
   if (count == 0) return 0;
-  unsigned i = 0;
+
   unsigned neighbors[count];
+  unsigned i = 0;
   for (unsigned v = 0; v < g->size; v++)
     if (u != v && has_directed_edge(g, u, v)) {
-      neighbors[i] = 0;
-      for (unsigned w = 0; w < g->size; w++)
-        if (u != w && v != w && has_directed_edge(g, v, w))
-          neighbors[i]++;
+      neighbors[i] = count_out_neighbors(g, v);
+      if (has_directed_edge(g, v, u)) neighbors[i]--;
       i++;
     }
-  for (unsigned i = 0; i < count; i++)
-    for (unsigned j = i + 1; j < count; j++)
-      if (neighbors[i] < neighbors[j]) {
-        unsigned temporary = neighbors[i];
-        neighbors[i] = neighbors[j];
-        neighbors[j] = temporary;
-      }
+
+  sort_unsigned_descending(count, neighbors);
+
   unsigned h = 0;
   while (h < count && neighbors[h] >= h + 1) h++;
   return h;
@@ -6760,25 +6821,31 @@ unsigned count_induced_subgraph_isomorphisms(const Graph *subgraph, const Graph 
 
 [[nodiscard]] unsigned *find_welch_powell_graph_coloring(const Graph *g) {
   if (!is_valid(g) || g->size == 0 || has_self_loops(g)) return nullptr;
-  unsigned *colors = malloc(g->size * sizeof(unsigned));
+  unsigned n = g->size;
+  unsigned *colors = malloc(n * sizeof(unsigned));
   if (!colors) return nullptr;
 
-  unsigned order[g->size];
-  for (unsigned v = 0; v < g->size; v++) {
+  unsigned order[n], deg[n];
+  for (unsigned v = 0; v < n; v++) {
     order[v] = v;
+    deg[v] = count_neighbors(g, v);
     colors[v] = UINT_MAX;
   }
-  for (unsigned i = 0; i < g->size; i++)
-    for (unsigned j = i + 1; j < g->size; j++)
-      if (count_out_neighbors(g, order[i]) < count_out_neighbors(g, order[j]))
-        swap_unsigned(&order[i], &order[j]);
 
-  for (unsigned color = 0, colored = 0; colored < g->size; color++)
-    for (unsigned i = 0; i < g->size; i++) {
+  for (unsigned i = 0; i < n; i++) {
+    unsigned max_idx = i;
+    for (unsigned j = i + 1; j < n; j++)
+      if (deg[order[j]] > deg[order[max_idx]])
+        max_idx = j;
+    swap_unsigned(&order[i], &order[max_idx]);
+  }
+
+  for (unsigned color = 0, colored = 0; colored < n; color++)
+    for (unsigned i = 0; i < n; i++) {
       unsigned u = order[i];
       if (colors[u] != UINT_MAX) continue;
       bool conflict = false;
-      for (unsigned v = 0; v < g->size; v++)
+      for (unsigned v = 0; v < n; v++)
         if (colors[v] == color && (has_directed_edge(g, u, v) || has_directed_edge(g, v, u)))
           conflict = true;
       if (!conflict) {
@@ -7030,7 +7097,7 @@ static void tarjan_dfs(
 }
 
 [[nodiscard]] unsigned *find_maximum_bipartite_matching(const Graph *g) {
-  if (!isBipartite(g)) return nullptr;
+  if (!is_bipartite(g)) return nullptr;
   return find_maximum_unweighted_matching(g);
 }
 
@@ -8016,11 +8083,7 @@ double calculate_effective_graph_resistance(const Graph *g) {
 
   if (!invert_matrix(n, L, inv)) return INFINITY;
 
-  double trace = 0.0;
-  for (unsigned i = 0; i < n; i++)
-    trace += inv[i][i] - 1.0 / n;
-
-  return n * trace;
+  return n * (compute_matrix_trace(n, inv) - 1.0);
 }
 
 double calculateRandicIndex(const Graph *g) {
@@ -8271,25 +8334,30 @@ double calculate_von_neumann_entropy(const Graph *g) {
   if (!g || g->size <= 1 || !g->edges) return 0;
   unsigned n = g->size;
   double L[n][n] = {}, evals[n];
+
   for (unsigned u = 0; u < n; u++)
     for (Edge *e = g->edges[u]; e; e = e->next)
       if (e->destination < n && u != e->destination)
         L[u][e->destination] += e->weight;
+
   for (unsigned u = 0; u < n; u++)
     for (unsigned v = u + 1; v < n; v++)
       L[u][v] = L[v][u] = (L[u][v] + L[v][u]) / 2;
+
   for (unsigned u = 0; u < n; u++)
     for (unsigned v = 0; v < n; v++)
       if (u != v) {
         L[u][u] += L[u][v];
         L[u][v] = -L[u][v];
       }
-  double trace_L = 0;
-  for (unsigned u = 0; u < n; u++) trace_L += L[u][u];
+
+  double trace_L = compute_matrix_trace(n, L);
   if (trace_L <= 1e-12) return 0;
+
   for (unsigned u = 0; u < n; u++)
     for (unsigned v = 0; v < n; v++)
       L[u][v] /= trace_L;
+
   jacobi_eigenvalues(n, L, evals);
   double entropy = 0;
   for (unsigned u = 0; u < n; u++)
@@ -8911,8 +8979,7 @@ double calculatePathWeight(const Graph *g, const unsigned *path, unsigned length
 
   if (!invert_matrix(n, matrix, inv)) return nullptr;
 
-  double trace = 0.0;
-  for (unsigned u = 0; u < n; u++) trace += inv[u][u];
+  double trace = compute_matrix_trace(n, inv);
 
   double *centrality = calloc(n, sizeof(double));
   if (!centrality) return nullptr;
@@ -9283,42 +9350,22 @@ double calculatePathWeight(const Graph *g, const unsigned *path, unsigned length
   coeffs[n] = 1;
   if (n == 0) return coeffs;
 
-  // Build adjacency matrix A (counting edge multiplicities, or edge weights if desired)
   double a[n][n] = {};
   for (unsigned u = 0; u < n; u++)
     for (Edge *e = g->edges[u]; e; e = e->next)
       if (e->destination < n)
         a[u][e->destination] += 1;
 
-  // Faddeev-LeVerrier algorithm:
-  // B_0 = 0, c_n = 1
-  // For k = 1 .. n:
-  //   B_k = A * B_{k-1} + c_{n-k+1} * I
-  //   c_{n-k} = -trace(A * B_k) / k
   double b[n][n] = {};
   double ab[n][n] = {};
 
   for (unsigned k = 1; k <= n; k++) {
-    // Update B_k = A * B_{k-1} + c_{n-k+1} * I (using ab from previous iteration, or 0 for k = 1)
     for (unsigned i = 0; i < n; i++)
       for (unsigned j = 0; j < n; j++)
         b[i][j] = ab[i][j] + (i == j ? coeffs[n - k + 1] : 0);
 
-    // Compute A * B_k
-    for (unsigned i = 0; i < n; i++)
-      for (unsigned j = 0; j < n; j++) {
-        double sum = 0;
-        for (unsigned m = 0; m < n; m++)
-          sum += a[i][m] * b[m][j];
-        ab[i][j] = sum;
-      }
-
-    // c_{n-k} = -trace(A * B_k) / k
-    double trace = 0;
-    for (unsigned i = 0; i < n; i++)
-      trace += ab[i][i];
-
-    coeffs[n - k] = -trace / (double)k;
+    multiply_matrices(n, a, b, ab);
+    coeffs[n - k] = -compute_matrix_trace(n, ab) / (double)k;
   }
 
   return coeffs;
