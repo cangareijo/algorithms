@@ -287,12 +287,28 @@ typedef struct {
     size_t atual;
 } Histórico_Cena;
 
+typedef enum Modo_Atração : uint8_t {
+    ATRAÇÃO_GRELHA = 0,
+    ATRAÇÃO_VÉRTICE,
+} Modo_Atração;
+
+typedef struct {
+    bool ativo;
+    Modo_Atração modo;
+    float passo_grelha;
+    float raio_vértice;
+    bool tem_alvo_visual;
+    Vetor3 alvo_mundo;
+} Configuração_Atração;
+
 typedef struct {
     bool visível;
     Vetor3 origem;
+    Vetor3 origem_início_arrasto;
     float comprimento;
     Eixo_Gizmo eixo_sob_rato;
     Eixo_Gizmo eixo_ativo;
+    float parâmetro_início_arrasto;
     float parâmetro_anterior;
 } Estado_Gizmo;
 
@@ -309,6 +325,7 @@ typedef struct {
     Estado_Gizmo gizmo;
     Caixa_Seleção caixa_seleção;
     Configuração_Espelho espelho;
+    Configuração_Atração atração;
     Estado_Escultura escultura;
     Modo_Edição modo;
     Modo_Visualização modo_visualização;
@@ -338,6 +355,7 @@ typedef enum Ação_Barra : uint8_t {
     AÇÃO_ALTERNAR_VISTA,
     AÇÃO_ALTERNAR_PROJEÇÃO,
     AÇÃO_ALTERNAR_ESPELHO,
+    AÇÃO_ALTERNAR_ATRAÇÃO,
     AÇÃO_ADICIONAR_CUBO,
     AÇÃO_ADICIONAR_PLANO,
     AÇÃO_ADICIONAR_CILINDRO,
@@ -4990,22 +5008,28 @@ static size_t barra_superior_obter_botões(const Modelador *mod, Botão_Barra bo
                        : (mod->espelho.eixo == EIXO_Y ? "ESPELHO: Y" : "ESPELHO: Z");
     }
 
+    const char *rótulo_atração = "IMÃ: OFF";
+    if (mod->atração.ativo) {
+        rótulo_atração = (mod->atração.modo == ATRAÇÃO_GRELHA) ? "IMÃ: GRELHA" : "IMÃ: VÉRT";
+    }
+
     const struct { const char *rótulo; Ação_Barra ação; bool ativo; bool separador; } itens[] = {
-        { "OBJETO",       AÇÃO_MODO_OBJETO,        mod->modo == MODO_OBJETO,          false },
-        { "FACE",         AÇÃO_MODO_FACE,          mod->modo == MODO_FACE,            false },
-        { "VÉRTICE",      AÇÃO_MODO_VÉRTICE,       mod->modo == MODO_VÉRTICE,         false },
-        { "ARESTA",       AÇÃO_MODO_ARESTA,        mod->modo == MODO_ARESTA,          false },
-        { "ESCULTURA",    AÇÃO_MODO_ESCULTURA,     mod->modo == MODO_ESCULTURA,       true  },
+        { "OBJETO",       AÇÃO_MODO_OBJETO,        mod->modo == MODO_OBJETO,             false },
+        { "FACE",         AÇÃO_MODO_FACE,          mod->modo == MODO_FACE,               false },
+        { "VÉRTICE",      AÇÃO_MODO_VÉRTICE,       mod->modo == MODO_VÉRTICE,            false },
+        { "ARESTA",       AÇÃO_MODO_ARESTA,        mod->modo == MODO_ARESTA,             false },
+        { "ESCULTURA",    AÇÃO_MODO_ESCULTURA,     mod->modo == MODO_ESCULTURA,          true  },
         { "MOVER",        AÇÃO_FERRAMENTA_MOVER,   mod->ferramenta == FERRAMENTA_MOVER,   false },
         { "RODAR",        AÇÃO_FERRAMENTA_RODAR,   mod->ferramenta == FERRAMENTA_RODAR,   false },
         { "ESCALAR",      AÇÃO_FERRAMENTA_ESCALAR, mod->ferramenta == FERRAMENTA_ESCALAR, true  },
-        { rótulo_vista,   AÇÃO_ALTERNAR_VISTA,     false,                             false },
-        { rótulo_proj,    AÇÃO_ALTERNAR_PROJEÇÃO,  mod->câmara.ortográfica,           false },
-        { rótulo_espelho, AÇÃO_ALTERNAR_ESPELHO,   mod->espelho.ativo,                true  },
-        { "+CUBO",        AÇÃO_ADICIONAR_CUBO,     false,                             false },
-        { "+PLANO",       AÇÃO_ADICIONAR_PLANO,    false,                             false },
-        { "+CILINDRO",    AÇÃO_ADICIONAR_CILINDRO, false,                             false },
-        { "+ESFERA",      AÇÃO_ADICIONAR_ESFERA,   false,                             false }
+        { rótulo_vista,   AÇÃO_ALTERNAR_VISTA,     false,                                false },
+        { rótulo_proj,    AÇÃO_ALTERNAR_PROJEÇÃO,  mod->câmara.ortográfica,              false },
+        { rótulo_espelho, AÇÃO_ALTERNAR_ESPELHO,   mod->espelho.ativo,                   false },
+        { rótulo_atração, AÇÃO_ALTERNAR_ATRAÇÃO,   mod->atração.ativo,                   true  },
+        { "+CUBO",        AÇÃO_ADICIONAR_CUBO,     false,                                false },
+        { "+PLANO",       AÇÃO_ADICIONAR_PLANO,    false,                                false },
+        { "+CILINDRO",    AÇÃO_ADICIONAR_CILINDRO, false,                                false },
+        { "+ESFERA",      AÇÃO_ADICIONAR_ESFERA,   false,                                false }
     };
 
     size_t contagem = sizeof(itens) / sizeof(itens[0]);
@@ -5752,6 +5776,162 @@ static bool painel_lateral_processar_tecla(Aplicação *app, SDL_KeyboardEvent t
     return true;
 }
 
+static Eixo_Gizmo gizmo_detectar_eixo_sob_rato(const Modelador *modelador, Raio raio) {
+    const Estado_Gizmo *gizmo = &modelador->gizmo;
+    if (!gizmo->visível) return EIXO_NENHUM;
+
+    const Eixo_Gizmo eixos[3] = { EIXO_X, EIXO_Y, EIXO_Z };
+    Eixo_Gizmo melhor_eixo = EIXO_NENHUM;
+    float menor_dist = 1e30f;
+
+    if (modelador->ferramenta == FERRAMENTA_RODAR) {
+        constexpr uint32_t segmentos = 36;
+        const float passo = (float)(DOIS_PI / (double)segmentos);
+        const float raio_anel = gizmo->comprimento * 0.85f;
+        const float tol = gizmo->comprimento * 0.10f;
+
+        for (int i = 0; i < 3; ++i) {
+            Vetor3 u = { 0 }, v = { 0 };
+            gizmo_obter_base_eixo(eixos[i], &u, &v);
+            Vetor3 anterior = vetor3_somar(gizmo->origem, vetor3_escalar(u, raio_anel));
+
+            for (uint32_t s = 1; s <= segmentos; ++s) {
+                float ang = (float)s * passo;
+                Vetor3 atual = vetor3_somar(gizmo->origem, vetor3_somar(
+                    vetor3_escalar(u, matemática_cosseno(ang) * raio_anel),
+                    vetor3_escalar(v, matemática_seno(ang) * raio_anel)
+                ));
+                float dist_raio = 0.0f;
+                if (raio_interseta_segmento(raio, anterior, atual, tol, &dist_raio) && dist_raio < menor_dist) {
+                    menor_dist = dist_raio;
+                    melhor_eixo = eixos[i];
+                }
+                anterior = atual;
+            }
+        }
+        return melhor_eixo;
+    }
+
+    float tol_reta = gizmo->comprimento * 0.12f;
+    for (int i = 0; i < 3; ++i) {
+        float dist_reta = 0.0f;
+        float t = reta_ponto_mais_próximo_do_raio(gizmo->origem, gizmo_direção_eixo(eixos[i]), raio, &dist_reta);
+        if (t >= 0.0f && t <= gizmo->comprimento && dist_reta < tol_reta) {
+            tol_reta = dist_reta;
+            melhor_eixo = eixos[i];
+        }
+    }
+    return melhor_eixo;
+}
+
+static float atração_arredondar_passo(float valor, float passo) {
+    if (passo <= ÉPSILON) return valor;
+    float quociente = valor / passo;
+    int64_t inteiro = (quociente >= 0.0f)
+        ? (int64_t)(quociente + 0.5f)
+        : (int64_t)(quociente - 0.5f);
+    return (float)inteiro * passo;
+}
+
+static bool atração_encontrar_vértice_próximo(
+    const Modelador *mod,
+    Vetor3 referência_mundo,
+    Eixo_Gizmo eixo_restrição,
+    Vetor3 *vértice_mundo_saída
+) {
+    float menor_dist = mod->atração.raio_vértice;
+    bool encontrou = false;
+    Vetor3 melhor_ponto = referência_mundo;
+    const Objeto_3D *ativo = modelador_objeto_ativo_const(mod);
+
+    for (size_t o = 0; o < mod->contagem_objetos; ++o) {
+        const Objeto_3D *obj = &mod->objetos[o];
+        if (!obj->visível) continue;
+
+        bool obj_em_movimento = (mod->modo == MODO_OBJETO) && obj->selecionado;
+        if (obj_em_movimento) continue;
+
+        bool verificar_sel_vértices = (mod->modo != MODO_OBJETO) && (obj == ativo);
+        Matriz4 mat = objeto_matriz_modelo(obj);
+
+        for (size_t v = 0; v < obj->malha.contagem_vértices; ++v) {
+            if (verificar_sel_vértices && obj->malha.vértices[v].selecionado) {
+                continue;
+            }
+            Vetor3 p_mundo = transformar_ponto(mat, obj->malha.vértices[v].posição);
+            float dist = (eixo_restrição == EIXO_NENHUM)
+                ? vetor3_comprimento(vetor3_subtrair(p_mundo, referência_mundo))
+                : matemática_absoluto(vetor3_obter_eixo(p_mundo, eixo_restrição) - vetor3_obter_eixo(referência_mundo, eixo_restrição));
+
+            if (dist < menor_dist) {
+                menor_dist = dist;
+                melhor_ponto = p_mundo;
+                encontrou = true;
+            }
+        }
+    }
+
+    if (encontrou && vértice_mundo_saída) {
+        *vértice_mundo_saída = melhor_ponto;
+    }
+    return encontrou;
+}
+
+static float atração_calcular_deslocamento_eixo(Modelador *mod, float deslocamento_bruto) {
+    Configuração_Atração *atr = &mod->atração;
+    Eixo_Gizmo eixo = mod->gizmo.eixo_ativo;
+    Vetor3 dir = gizmo_direção_eixo(eixo);
+    Vetor3 pos_bruta = vetor3_somar(mod->gizmo.origem_início_arrasto, vetor3_escalar(dir, deslocamento_bruto));
+
+    bool ctrl_ativo = (SDL_GetModState() & SDL_KMOD_CTRL) != 0;
+    bool usar_atração = atr->ativo ^ ctrl_ativo;
+    atr->tem_alvo_visual = false;
+
+    if (!usar_atração) {
+        return deslocamento_bruto;
+    }
+
+    if (atr->modo == ATRAÇÃO_VÉRTICE) {
+        Vetor3 alvo = { 0 };
+        if (atração_encontrar_vértice_próximo(mod, pos_bruta, eixo, &alvo)) {
+            atr->tem_alvo_visual = true;
+            atr->alvo_mundo = alvo;
+            float orig_eixo = vetor3_obter_eixo(mod->gizmo.origem_início_arrasto, eixo);
+            float alvo_eixo = vetor3_obter_eixo(alvo, eixo);
+            return alvo_eixo - orig_eixo;
+        }
+    }
+
+    float coord_bruta = vetor3_obter_eixo(pos_bruta, eixo);
+    float coord_atraída = atração_arredondar_passo(coord_bruta, atr->passo_grelha);
+    Vetor3 alvo_grelha = vetor3_definir_eixo(pos_bruta, eixo, coord_atraída);
+    atr->tem_alvo_visual = true;
+    atr->alvo_mundo = alvo_grelha;
+    return coord_atraída - vetor3_obter_eixo(mod->gizmo.origem_início_arrasto, eixo);
+}
+
+static void renderizar_indicador_atração(Tela *tela, const Modelador *mod, Matriz4 vp) {
+    if (!mod->atração.tem_alvo_visual) return;
+
+    int32_t larg_vp = (int32_t)viewport_largura_útil(tela);
+    int32_t sx = 0, sy = 0;
+    if (!ponto_3d_para_ecrã(vp, mod->atração.alvo_mundo, (uint32_t)larg_vp, tela->altura, &sx, &sy)) {
+        return;
+    }
+
+    Cor_RGBA cor_alvo = (mod->atração.modo == ATRAÇÃO_VÉRTICE)
+        ? (Cor_RGBA){ .r = 80, .g = 245, .b = 160, .a = 255 }
+        : (Cor_RGBA){ .r = 255, .g = 225, .b = 75, .a = 255 };
+
+    constexpr int32_t r = 6;
+    for (int32_t i = -r; i <= r; ++i) {
+        tela_desenhar_píxel_limite_x(tela, sx + i, sy - r, 0.0f, cor_alvo, larg_vp);
+        tela_desenhar_píxel_limite_x(tela, sx + i, sy + r, 0.0f, cor_alvo, larg_vp);
+        tela_desenhar_píxel_limite_x(tela, sx - r, sy + i, 0.0f, cor_alvo, larg_vp);
+        tela_desenhar_píxel_limite_x(tela, sx + r, sy + i, 0.0f, cor_alvo, larg_vp);
+    }
+}
+
 void modelador_renderizar_cena(Modelador *modelador) {
     Tela *tela = &modelador->tela;
     tela_limpar(tela, (Cor_RGBA){ .r = 32, .g = 35, .b = 40, .a = 255 });
@@ -5772,6 +5952,7 @@ void modelador_renderizar_cena(Modelador *modelador) {
     renderizar_sobreposição_edição(tela, modelador, vp);
     renderizar_pincel_escultura(tela, modelador, vp);
     renderizar_gizmo(tela, modelador, vp);
+    renderizar_indicador_atração(tela, modelador, vp);
 
     if (modelador->caixa_seleção.ativa) {
         tela_desenhar_retângulo_tracejado(
@@ -6412,52 +6593,42 @@ static void modelador_processar_escultura(Modelador *modelador, bool clique_novo
     }
 }
 
-static Eixo_Gizmo gizmo_detectar_eixo_sob_rato(const Modelador *modelador, Raio raio) {
-    const Estado_Gizmo *gizmo = &modelador->gizmo;
-    if (!gizmo->visível) return EIXO_NENHUM;
+static void modelador_processar_arrasto_gizmo(Modelador *modelador, Raio raio) {
+    Estado_Gizmo *gizmo = &modelador->gizmo;
+    Vetor3 dir = gizmo_direção_eixo(gizmo->eixo_ativo);
+    float t_atual = reta_ponto_mais_próximo_do_raio(gizmo->origem, dir, raio, nullptr);
+    float delta_t = t_atual - gizmo->parâmetro_anterior;
 
-    const Eixo_Gizmo eixos[3] = { EIXO_X, EIXO_Y, EIXO_Z };
-    Eixo_Gizmo melhor_eixo = EIXO_NENHUM;
-    float menor_dist = 1e30f;
+    if (modelador->ferramenta == FERRAMENTA_MOVER) {
+        float bruto_total = t_atual - gizmo->parâmetro_início_arrasto;
+        float atraído_total = atração_calcular_deslocamento_eixo(modelador, bruto_total);
+        float atual_aplicado = vetor3_obter_eixo(gizmo->origem, gizmo->eixo_ativo)
+                             - vetor3_obter_eixo(gizmo->origem_início_arrasto, gizmo->eixo_ativo);
+        delta_t = atraído_total - atual_aplicado;
+    }
+
+    if (matemática_absoluto(delta_t) <= ÉPSILON) return;
+
+    if (modelador->modo == MODO_OBJETO) {
+        modelador_aplicar_gizmo_objetos(modelador, delta_t, t_atual);
+        return;
+    }
+
+    Objeto_3D *ativo = modelador_objeto_ativo(modelador);
+    if (!ativo) return;
 
     if (modelador->ferramenta == FERRAMENTA_RODAR) {
-        constexpr uint32_t segmentos = 36;
-        const float passo = (float)(DOIS_PI / (double)segmentos);
-        const float raio_anel = gizmo->comprimento * 0.85f;
-        const float tol = gizmo->comprimento * 0.10f;
-
-        for (int i = 0; i < 3; ++i) {
-            Vetor3 u = { 0 }, v = { 0 };
-            gizmo_obter_base_eixo(eixos[i], &u, &v);
-            Vetor3 anterior = vetor3_somar(gizmo->origem, vetor3_escalar(u, raio_anel));
-
-            for (uint32_t s = 1; s <= segmentos; ++s) {
-                float ang = (float)s * passo;
-                Vetor3 atual = vetor3_somar(gizmo->origem, vetor3_somar(
-                    vetor3_escalar(u, matemática_cosseno(ang) * raio_anel),
-                    vetor3_escalar(v, matemática_seno(ang) * raio_anel)
-                ));
-                float dist_raio = 0.0f;
-                if (raio_interseta_segmento(raio, anterior, atual, tol, &dist_raio) && dist_raio < menor_dist) {
-                    menor_dist = dist_raio;
-                    melhor_eixo = eixos[i];
-                }
-                anterior = atual;
-            }
-        }
-        return melhor_eixo;
+        malha_rodar_seleção(&ativo->malha, gizmo->origem, gizmo->eixo_ativo, delta_t * 2.5f);
+        gizmo->parâmetro_anterior = t_atual;
+    } else if (modelador->ferramenta == FERRAMENTA_ESCALAR) {
+        float fator = matemática_limitar(1.0f + (delta_t / gizmo->comprimento), 0.05f, 5.0f);
+        malha_escalar_seleção(&ativo->malha, gizmo->origem, gizmo->eixo_ativo, fator, modelador->espelho);
+        gizmo->parâmetro_anterior = t_atual;
+    } else {
+        Vetor3 deslocamento = vetor3_escalar(dir, delta_t);
+        malha_mover_seleção(&ativo->malha, deslocamento, modelador->espelho);
+        gizmo->origem = vetor3_somar(gizmo->origem, deslocamento);
     }
-
-    float tol_reta = gizmo->comprimento * 0.12f;
-    for (int i = 0; i < 3; ++i) {
-        float dist_reta = 0.0f;
-        float t = reta_ponto_mais_próximo_do_raio(gizmo->origem, gizmo_direção_eixo(eixos[i]), raio, &dist_reta);
-        if (t >= 0.0f && t <= gizmo->comprimento && dist_reta < tol_reta) {
-            tol_reta = dist_reta;
-            melhor_eixo = eixos[i];
-        }
-    }
-    return melhor_eixo;
 }
 
 void modelador_processar_interação(Modelador *modelador) {
@@ -6473,6 +6644,7 @@ void modelador_processar_interação(Modelador *modelador) {
         gizmo->visível = false;
         gizmo->eixo_ativo = EIXO_NENHUM;
         gizmo->eixo_sob_rato = EIXO_NENHUM;
+        modelador->atração.tem_alvo_visual = false;
         modelador_processar_escultura(modelador, clique_novo, soltou_botão);
         return;
     }
@@ -6486,7 +6658,10 @@ void modelador_processar_interação(Modelador *modelador) {
         gizmo->eixo_sob_rato = EIXO_NENHUM;
     }
 
-    if (soltou_botão) gizmo->eixo_ativo = EIXO_NENHUM;
+    if (soltou_botão) {
+        gizmo->eixo_ativo = EIXO_NENHUM;
+        modelador->atração.tem_alvo_visual = false;
+    }
 
     if (modelador->caixa_seleção.ativa) {
         if (modelador->rato.botão_esquerdo) {
@@ -6503,36 +6678,17 @@ void modelador_processar_interação(Modelador *modelador) {
     Raio raio = câmara_gerar_raio(&modelador->câmara, (float)modelador->rato.x, (float)modelador->rato.y, larg_vp, modelador->tela.altura);
 
     if (gizmo->visível && gizmo->eixo_ativo != EIXO_NENHUM && modelador->rato.botão_esquerdo) {
-        Vetor3 dir = gizmo_direção_eixo(gizmo->eixo_ativo);
-        float t_atual = reta_ponto_mais_próximo_do_raio(gizmo->origem, dir, raio, nullptr);
-        float delta_t = t_atual - gizmo->parâmetro_anterior;
-
-        if (matemática_absoluto(delta_t) > ÉPSILON) {
-            if (modelador->modo == MODO_OBJETO) {
-                modelador_aplicar_gizmo_objetos(modelador, delta_t, t_atual);
-            } else {
-                Objeto_3D *ativo = modelador_objeto_ativo(modelador);
-                if (ativo && modelador->ferramenta == FERRAMENTA_RODAR) {
-                    malha_rodar_seleção(&ativo->malha, gizmo->origem, gizmo->eixo_ativo, delta_t * 2.5f);
-                    gizmo->parâmetro_anterior = t_atual;
-                } else if (ativo && modelador->ferramenta == FERRAMENTA_ESCALAR) {
-                    float fator = matemática_limitar(1.0f + (delta_t / gizmo->comprimento), 0.05f, 5.0f);
-                    malha_escalar_seleção(&ativo->malha, gizmo->origem, gizmo->eixo_ativo, fator, modelador->espelho);
-                    gizmo->parâmetro_anterior = t_atual;
-                } else if (ativo) {
-                    Vetor3 deslocamento = vetor3_escalar(dir, delta_t);
-                    malha_mover_seleção(&ativo->malha, deslocamento, modelador->espelho);
-                    gizmo->origem = vetor3_somar(gizmo->origem, deslocamento);
-                }
-            }
-        }
+        modelador_processar_arrasto_gizmo(modelador, raio);
         return;
     }
 
     gizmo->eixo_sob_rato = gizmo_detectar_eixo_sob_rato(modelador, raio);
     if (clique_novo && gizmo->eixo_sob_rato != EIXO_NENHUM) {
         gizmo->eixo_ativo = gizmo->eixo_sob_rato;
-        gizmo->parâmetro_anterior = reta_ponto_mais_próximo_do_raio(gizmo->origem, gizmo_direção_eixo(gizmo->eixo_ativo), raio, nullptr);
+        gizmo->origem_início_arrasto = gizmo->origem;
+        float t_inicial = reta_ponto_mais_próximo_do_raio(gizmo->origem, gizmo_direção_eixo(gizmo->eixo_ativo), raio, nullptr);
+        gizmo->parâmetro_início_arrasto = t_inicial;
+        gizmo->parâmetro_anterior = t_inicial;
         return;
     }
 
@@ -6634,6 +6790,7 @@ static bool aplicação_inicializar(Aplicação *app, uint32_t largura, uint32_t
         .ferramenta = FERRAMENTA_MOVER,
         .em_execução = true,
         .espelho = { .ativo = false, .eixo = EIXO_X, .recorte_central = true, .tolerância_fusão = 0.02f },
+        .atração = { .ativo = false, .modo = ATRAÇÃO_GRELHA, .passo_grelha = 0.25f, .raio_vértice = 0.35f },
         .escultura = { .pincel = PINCEL_INSUFLAR, .raio = 0.45f, .força = 0.35f }
     };
 
@@ -6760,6 +6917,16 @@ static void aplicação_executar_ação_barra(Aplicação *app, Ação_Barra aç
                 mod->espelho.eixo = EIXO_Z;
             } else {
                 mod->espelho.ativo = false;
+            }
+            break;
+        case AÇÃO_ALTERNAR_ATRAÇÃO:
+            if (!mod->atração.ativo) {
+                mod->atração.ativo = true;
+                mod->atração.modo = ATRAÇÃO_GRELHA;
+            } else if (mod->atração.modo == ATRAÇÃO_GRELHA) {
+                mod->atração.modo = ATRAÇÃO_VÉRTICE;
+            } else {
+                mod->atração.ativo = false;
             }
             break;
         case AÇÃO_ADICIONAR_CUBO:     aplicação_adicionar_primitiva(app, SDLK_F1); break;
@@ -8008,6 +8175,9 @@ static void aplicação_processar_teclado(Aplicação *app, SDL_KeyboardEvent te
                 mod->espelho.ativo = false;
                 histórico_registar(mod);
             }
+            break;
+        case SDLK_F8:
+            aplicação_executar_ação_barra(app, AÇÃO_ALTERNAR_ATRAÇÃO);
             break;
         case SDLK_F: aplicação_preencher_buracos_teclado(app); break;
         case SDLK_C:
