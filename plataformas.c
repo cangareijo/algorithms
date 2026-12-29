@@ -1996,7 +1996,18 @@ static void atualizar_movimento_horizontal(
             taxa_variação = há_comando ? aceleração_chão : ATRITO_CHÃO;
         }
     } else {
-        taxa_variação = há_comando ? aceleração_ar : ATRITO_AR;
+        float vel_h_quad = jogador->velocidade.x * jogador->velocidade.x +
+                           jogador->velocidade.z * jogador->velocidade.z;
+        float projeção_dir = jogador->velocidade.x * direção.x + jogador->velocidade.z * direção.z;
+        bool impulso_aéreo_ativo = há_comando &&
+                                   (vel_h_quad > velocidade_máxima * velocidade_máxima) &&
+                                   (projeção_dir > velocidade_máxima * 0.85f);
+
+        if (impulso_aéreo_ativo) {
+            taxa_variação = 0.0f;
+        } else {
+            taxa_variação = há_comando ? aceleração_ar : ATRITO_AR;
+        }
     }
 
     float passo = taxa_variação * delta_tempo;
@@ -2873,11 +2884,14 @@ static void atualizar_salto(
     SistemaÁudio* áudio,
     float delta_tempo
 ) {
-    constexpr float FORÇA_SALTO        = 12.0f;
-    constexpr float FORÇA_SALTO_ALTURA = 15.8f;
-    constexpr float FORÇA_SALTO_DUPLO  = 10.5f;
-    constexpr float IMPULSO_PAREDE_H   = 8.5f;
-    constexpr float IMPULSO_PAREDE_V   = 11.5f;
+    constexpr float FORÇA_SALTO         = 12.0f;
+    constexpr float FORÇA_SALTO_ALTURA  = 15.8f;
+    constexpr float FORÇA_SALTO_LONGO_V = 9.4f;
+    constexpr float FORÇA_SALTO_LONGO_H = 14.2f;
+    constexpr float LIMIAR_VEL_LONGO    = 2.8f;
+    constexpr float FORÇA_SALTO_DUPLO   = 10.5f;
+    constexpr float IMPULSO_PAREDE_H    = 8.5f;
+    constexpr float IMPULSO_PAREDE_V    = 11.5f;
 
     int max_saltos = saltos_aéreos_máximos(powerup_ativo);
 
@@ -2921,10 +2935,25 @@ static void atualizar_salto(
     bool pode_saltar_chão = jogador->no_chão || jogador->temporizador_coyote > 0.0f;
 
     if (jogador->temporizador_buffer_salto > 0.0f && pode_saltar_chão) {
-        float força = FORÇA_SALTO;
+        float força_v = FORÇA_SALTO;
         if (jogador->agachado) {
-            float carga = limitar(jogador->tempo_agachado / 0.25f, 0.35f, 1.0f);
-            força = FORÇA_SALTO + (FORÇA_SALTO_ALTURA - FORÇA_SALTO) * carga;
+            float vel_h_quad = jogador->velocidade.x * jogador->velocidade.x +
+                               jogador->velocidade.z * jogador->velocidade.z;
+            float vel_h = raiz_quadrada(vel_h_quad);
+
+            if (vel_h >= LIMIAR_VEL_LONGO) {
+                float mult_pu = (powerup_ativo == POWERUP_VELOCIDADE) ? 1.25f : 1.0f;
+                Vetor3 dir_h = { jogador->velocidade.x / vel_h, 0.0f, jogador->velocidade.z / vel_h };
+                jogador->velocidade.x = dir_h.x * FORÇA_SALTO_LONGO_H * mult_pu;
+                jogador->velocidade.z = dir_h.z * FORÇA_SALTO_LONGO_H * mult_pu;
+                força_v = FORÇA_SALTO_LONGO_V;
+                tocar_som(áudio, SOM_SALTO_DUPLO);
+            } else {
+                float carga = limitar(jogador->tempo_agachado / 0.25f, 0.35f, 1.0f);
+                força_v = FORÇA_SALTO + (FORÇA_SALTO_ALTURA - FORÇA_SALTO) * carga;
+                tocar_som(áudio, SOM_TRAMPOLIM);
+            }
+
             if (pode_levantar_jogador(jogador, plataformas, total_plataformas)) {
                 float altura_orig = (jogador->altura_base > 0.05f) ? jogador->altura_base : 0.5f;
                 jogador->posição.y += (altura_orig - jogador->tamanho.y);
@@ -2932,12 +2961,11 @@ static void atualizar_salto(
                 jogador->agachado = false;
             }
             jogador->tempo_agachado = 0.0f;
-            tocar_som(áudio, SOM_TRAMPOLIM);
         } else {
             tocar_som(áudio, SOM_SALTO);
         }
 
-        jogador->velocidade.y              = força;
+        jogador->velocidade.y              = força_v;
         jogador->no_chão                   = false;
         jogador->a_saltar                  = true;
         jogador->a_planar                  = false;
