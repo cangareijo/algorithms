@@ -3692,53 +3692,80 @@ void histórico_libertar(Histórico_Cena *histórico) {
     histórico->atual = 0;
 }
 
-static void obter_glifo_5x7(uint32_t código, uint8_t linhas[7]) {
-    const uint8_t espaço[7] = { 0, 0, 0, 0, 0, 0, 0 };
-    memória_copiar(linhas, espaço, 7);
-
+static bool obter_glifo_base_5x7(uint32_t código, uint8_t linhas[7]) {
     switch (código) {
-        case '0': { const uint8_t g[7] = { 0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E }; memória_copiar(linhas, g, 7); break; }
-        case '1': { const uint8_t g[7] = { 0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E }; memória_copiar(linhas, g, 7); break; }
-        case '2': { const uint8_t g[7] = { 0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F }; memória_copiar(linhas, g, 7); break; }
-        case '3': { const uint8_t g[7] = { 0x1E, 0x01, 0x01, 0x0E, 0x01, 0x01, 0x1E }; memória_copiar(linhas, g, 7); break; }
-        case '4': { const uint8_t g[7] = { 0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02 }; memória_copiar(linhas, g, 7); break; }
-        case '5': { const uint8_t g[7] = { 0x1F, 0x10, 0x10, 0x1E, 0x01, 0x01, 0x1E }; memória_copiar(linhas, g, 7); break; }
-        case '6': { const uint8_t g[7] = { 0x0E, 0x10, 0x10, 0x1E, 0x11, 0x11, 0x0E }; memória_copiar(linhas, g, 7); break; }
-        case '7': { const uint8_t g[7] = { 0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08 }; memória_copiar(linhas, g, 7); break; }
-        case '8': { const uint8_t g[7] = { 0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E }; memória_copiar(linhas, g, 7); break; }
-        case '9': { const uint8_t g[7] = { 0x0E, 0x11, 0x11, 0x0F, 0x01, 0x01, 0x0E }; memória_copiar(linhas, g, 7); break; }
-        case 'A': case 0xC1: case 0xC0: case 0xC2: case 0xC3: { const uint8_t g[7] = { 0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11 }; memória_copiar(linhas, g, 7); break; }
-        case 'B': { const uint8_t g[7] = { 0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E }; memória_copiar(linhas, g, 7); break; }
-        case 'C': case 0xC7: { const uint8_t g[7] = { 0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E }; memória_copiar(linhas, g, 7); break; }
-        case 'D': { const uint8_t g[7] = { 0x1C, 0x12, 0x11, 0x11, 0x11, 0x12, 0x1C }; memória_copiar(linhas, g, 7); break; }
-        case 'E': case 0xC9: case 0xCA: { const uint8_t g[7] = { 0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F }; memória_copiar(linhas, g, 7); break; }
-        case 'F': { const uint8_t g[7] = { 0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10 }; memória_copiar(linhas, g, 7); break; }
-        case 'G': { const uint8_t g[7] = { 0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F }; memória_copiar(linhas, g, 7); break; }
-        case 'H': { const uint8_t g[7] = { 0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11 }; memória_copiar(linhas, g, 7); break; }
-        case 'I': case 0xCD: { const uint8_t g[7] = { 0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E }; memória_copiar(linhas, g, 7); break; }
-        case 'J': { const uint8_t g[7] = { 0x07, 0x02, 0x02, 0x02, 0x02, 0x12, 0x0C }; memória_copiar(linhas, g, 7); break; }
-        case 'L': { const uint8_t g[7] = { 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F }; memória_copiar(linhas, g, 7); break; }
-        case 'M': { const uint8_t g[7] = { 0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11 }; memória_copiar(linhas, g, 7); break; }
-        case 'N': { const uint8_t g[7] = { 0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11 }; memória_copiar(linhas, g, 7); break; }
-        case 'O': case 0xD3: case 0xD4: case 0xD5: { const uint8_t g[7] = { 0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E }; memória_copiar(linhas, g, 7); break; }
-        case 'P': { const uint8_t g[7] = { 0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10 }; memória_copiar(linhas, g, 7); break; }
-        case 'R': { const uint8_t g[7] = { 0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11 }; memória_copiar(linhas, g, 7); break; }
-        case 'S': { const uint8_t g[7] = { 0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E }; memória_copiar(linhas, g, 7); break; }
-        case 'T': { const uint8_t g[7] = { 0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04 }; memória_copiar(linhas, g, 7); break; }
-        case 'U': case 0xDA: { const uint8_t g[7] = { 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E }; memória_copiar(linhas, g, 7); break; }
-        case 'V': { const uint8_t g[7] = { 0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04 }; memória_copiar(linhas, g, 7); break; }
-        case 'X': { const uint8_t g[7] = { 0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11 }; memória_copiar(linhas, g, 7); break; }
-        case 'Y': { const uint8_t g[7] = { 0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04 }; memória_copiar(linhas, g, 7); break; }
-        case 'Z': { const uint8_t g[7] = { 0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F }; memória_copiar(linhas, g, 7); break; }
-        case '+': { const uint8_t g[7] = { 0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00 }; memória_copiar(linhas, g, 7); break; }
-        case '-': { const uint8_t g[7] = { 0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00 }; memória_copiar(linhas, g, 7); break; }
-        case ':': { const uint8_t g[7] = { 0x00, 0x04, 0x04, 0x00, 0x04, 0x04, 0x00 }; memória_copiar(linhas, g, 7); break; }
-        case '.': { const uint8_t g[7] = { 0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C }; memória_copiar(linhas, g, 7); break; }
-        case '_': { const uint8_t g[7] = { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1F }; memória_copiar(linhas, g, 7); break; }
-        case '[': { const uint8_t g[7] = { 0x0E, 0x08, 0x08, 0x08, 0x08, 0x08, 0x0E }; memória_copiar(linhas, g, 7); break; }
-        case ']': { const uint8_t g[7] = { 0x0E, 0x02, 0x02, 0x02, 0x02, 0x02, 0x0E }; memória_copiar(linhas, g, 7); break; }
-        case '/': { const uint8_t g[7] = { 0x01, 0x02, 0x02, 0x04, 0x08, 0x08, 0x10 }; memória_copiar(linhas, g, 7); break; }
+        case '0': { const uint8_t g[7] = { 0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E }; memória_copiar(linhas, g, 7); return true; }
+        case '1': { const uint8_t g[7] = { 0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E }; memória_copiar(linhas, g, 7); return true; }
+        case '2': { const uint8_t g[7] = { 0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F }; memória_copiar(linhas, g, 7); return true; }
+        case '3': { const uint8_t g[7] = { 0x1E, 0x01, 0x01, 0x0E, 0x01, 0x01, 0x1E }; memória_copiar(linhas, g, 7); return true; }
+        case '4': { const uint8_t g[7] = { 0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02 }; memória_copiar(linhas, g, 7); return true; }
+        case '5': { const uint8_t g[7] = { 0x1F, 0x10, 0x10, 0x1E, 0x01, 0x01, 0x1E }; memória_copiar(linhas, g, 7); return true; }
+        case '6': { const uint8_t g[7] = { 0x0E, 0x10, 0x10, 0x1E, 0x11, 0x11, 0x0E }; memória_copiar(linhas, g, 7); return true; }
+        case '7': { const uint8_t g[7] = { 0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08 }; memória_copiar(linhas, g, 7); return true; }
+        case '8': { const uint8_t g[7] = { 0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E }; memória_copiar(linhas, g, 7); return true; }
+        case '9': { const uint8_t g[7] = { 0x0E, 0x11, 0x11, 0x0F, 0x01, 0x01, 0x0E }; memória_copiar(linhas, g, 7); return true; }
+        case 'A': { const uint8_t g[7] = { 0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11 }; memória_copiar(linhas, g, 7); return true; }
+        case 'B': { const uint8_t g[7] = { 0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E }; memória_copiar(linhas, g, 7); return true; }
+        case 'C': { const uint8_t g[7] = { 0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E }; memória_copiar(linhas, g, 7); return true; }
+        case 'D': { const uint8_t g[7] = { 0x1C, 0x12, 0x11, 0x11, 0x11, 0x12, 0x1C }; memória_copiar(linhas, g, 7); return true; }
+        case 'E': { const uint8_t g[7] = { 0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F }; memória_copiar(linhas, g, 7); return true; }
+        case 'F': { const uint8_t g[7] = { 0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10 }; memória_copiar(linhas, g, 7); return true; }
+        case 'G': { const uint8_t g[7] = { 0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F }; memória_copiar(linhas, g, 7); return true; }
+        case 'H': { const uint8_t g[7] = { 0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11 }; memória_copiar(linhas, g, 7); return true; }
+        case 'I': { const uint8_t g[7] = { 0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E }; memória_copiar(linhas, g, 7); return true; }
+        case 'J': { const uint8_t g[7] = { 0x07, 0x02, 0x02, 0x02, 0x02, 0x12, 0x0C }; memória_copiar(linhas, g, 7); return true; }
+        case 'K': { const uint8_t g[7] = { 0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11 }; memória_copiar(linhas, g, 7); return true; }
+        case 'L': { const uint8_t g[7] = { 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F }; memória_copiar(linhas, g, 7); return true; }
+        case 'M': { const uint8_t g[7] = { 0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11 }; memória_copiar(linhas, g, 7); return true; }
+        case 'N': { const uint8_t g[7] = { 0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11 }; memória_copiar(linhas, g, 7); return true; }
+        case 'O': { const uint8_t g[7] = { 0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E }; memória_copiar(linhas, g, 7); return true; }
+        case 'P': { const uint8_t g[7] = { 0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10 }; memória_copiar(linhas, g, 7); return true; }
+        case 'Q': { const uint8_t g[7] = { 0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D }; memória_copiar(linhas, g, 7); return true; }
+        case 'R': { const uint8_t g[7] = { 0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11 }; memória_copiar(linhas, g, 7); return true; }
+        case 'S': { const uint8_t g[7] = { 0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E }; memória_copiar(linhas, g, 7); return true; }
+        case 'T': { const uint8_t g[7] = { 0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04 }; memória_copiar(linhas, g, 7); return true; }
+        case 'U': { const uint8_t g[7] = { 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E }; memória_copiar(linhas, g, 7); return true; }
+        case 'V': { const uint8_t g[7] = { 0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04 }; memória_copiar(linhas, g, 7); return true; }
+        case 'W': { const uint8_t g[7] = { 0x11, 0x11, 0x11, 0x15, 0x15, 0x1B, 0x11 }; memória_copiar(linhas, g, 7); return true; }
+        case 'X': { const uint8_t g[7] = { 0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11 }; memória_copiar(linhas, g, 7); return true; }
+        case 'Y': { const uint8_t g[7] = { 0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04 }; memória_copiar(linhas, g, 7); return true; }
+        case 'Z': { const uint8_t g[7] = { 0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F }; memória_copiar(linhas, g, 7); return true; }
+        case '+': { const uint8_t g[7] = { 0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00 }; memória_copiar(linhas, g, 7); return true; }
+        case '-': { const uint8_t g[7] = { 0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00 }; memória_copiar(linhas, g, 7); return true; }
+        case ':': { const uint8_t g[7] = { 0x00, 0x04, 0x04, 0x00, 0x04, 0x04, 0x00 }; memória_copiar(linhas, g, 7); return true; }
+        case '.': { const uint8_t g[7] = { 0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C }; memória_copiar(linhas, g, 7); return true; }
+        case '_': { const uint8_t g[7] = { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1F }; memória_copiar(linhas, g, 7); return true; }
+        case '(': { const uint8_t g[7] = { 0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02 }; memória_copiar(linhas, g, 7); return true; }
+        case ')': { const uint8_t g[7] = { 0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08 }; memória_copiar(linhas, g, 7); return true; }
+        case '[': { const uint8_t g[7] = { 0x0E, 0x08, 0x08, 0x08, 0x08, 0x08, 0x0E }; memória_copiar(linhas, g, 7); return true; }
+        case ']': { const uint8_t g[7] = { 0x0E, 0x02, 0x02, 0x02, 0x02, 0x02, 0x0E }; memória_copiar(linhas, g, 7); return true; }
+        case '/': { const uint8_t g[7] = { 0x01, 0x02, 0x02, 0x04, 0x08, 0x08, 0x10 }; memória_copiar(linhas, g, 7); return true; }
+        default: return false;
+    }
+}
+
+static void obter_glifo_acentuado_5x7(uint32_t código, uint8_t linhas[7]) {
+    switch (código) {
+        case 0xC1: /* Á */ { const uint8_t g[7] = { 0x02, 0x04, 0x0E, 0x11, 0x1F, 0x11, 0x11 }; memória_copiar(linhas, g, 7); break; }
+        case 0xC0: /* À */ { const uint8_t g[7] = { 0x08, 0x04, 0x0E, 0x11, 0x1F, 0x11, 0x11 }; memória_copiar(linhas, g, 7); break; }
+        case 0xC2: /* Â */ { const uint8_t g[7] = { 0x04, 0x0A, 0x0E, 0x11, 0x1F, 0x11, 0x11 }; memória_copiar(linhas, g, 7); break; }
+        case 0xC3: /* Ã */ { const uint8_t g[7] = { 0x0D, 0x12, 0x0E, 0x11, 0x1F, 0x11, 0x11 }; memória_copiar(linhas, g, 7); break; }
+        case 0xC7: /* Ç */ { const uint8_t g[7] = { 0x0E, 0x11, 0x10, 0x10, 0x11, 0x0E, 0x04 }; memória_copiar(linhas, g, 7); break; }
+        case 0xC9: /* É */ { const uint8_t g[7] = { 0x02, 0x04, 0x1F, 0x10, 0x1E, 0x10, 0x1F }; memória_copiar(linhas, g, 7); break; }
+        case 0xCA: /* Ê */ { const uint8_t g[7] = { 0x04, 0x0A, 0x1F, 0x10, 0x1E, 0x10, 0x1F }; memória_copiar(linhas, g, 7); break; }
+        case 0xCD: /* Í */ { const uint8_t g[7] = { 0x02, 0x04, 0x0E, 0x04, 0x04, 0x04, 0x0E }; memória_copiar(linhas, g, 7); break; }
+        case 0xD3: /* Ó */ { const uint8_t g[7] = { 0x02, 0x04, 0x0E, 0x11, 0x11, 0x11, 0x0E }; memória_copiar(linhas, g, 7); break; }
+        case 0xD4: /* Ô */ { const uint8_t g[7] = { 0x04, 0x0A, 0x0E, 0x11, 0x11, 0x11, 0x0E }; memória_copiar(linhas, g, 7); break; }
+        case 0xD5: /* Õ */ { const uint8_t g[7] = { 0x0D, 0x12, 0x0E, 0x11, 0x11, 0x11, 0x0E }; memória_copiar(linhas, g, 7); break; }
+        case 0xDA: /* Ú */ { const uint8_t g[7] = { 0x02, 0x04, 0x11, 0x11, 0x11, 0x11, 0x0E }; memória_copiar(linhas, g, 7); break; }
         default: break;
+    }
+}
+
+static void obter_glifo_5x7(uint32_t código, uint8_t linhas[7]) {
+    memória_zerar(linhas, 7);
+    if (!obter_glifo_base_5x7(código, linhas)) {
+        obter_glifo_acentuado_5x7(código, linhas);
     }
 }
 
@@ -4949,8 +4976,8 @@ static void renderizar_gizmo(Tela *tela, const Modelador *modelador, Matriz4 vp)
 }
 
 static size_t barra_superior_obter_botões(const Modelador *mod, Botão_Barra botões[16]) {
-    const char *rótulo_vista = "VISTA: SOL+AR";
-    if (mod->modo_visualização == VISTA_SÓLIDO)       rótulo_vista = "VISTA: SOLIDO";
+    const char *rótulo_vista = "VISTA: SÓL+AR";
+    if (mod->modo_visualização == VISTA_SÓLIDO)       rótulo_vista = "VISTA: SÓLIDO";
     else if (mod->modo_visualização == VISTA_ARAME)   rótulo_vista = "VISTA: ARAME";
     else if (mod->modo_visualização == VISTA_RAIO_X)  rótulo_vista = "VISTA: RAIO-X";
     else if (mod->modo_visualização == VISTA_NORMAIS) rótulo_vista = "VISTA: NORMAIS";
@@ -5493,9 +5520,9 @@ static void renderizar_painel_lateral(Tela *tela, const Aplicação *app) {
     y += 14;
 
     if (modelador_objeto_ativo_const(mod)) {
-        painel_desenhar_linha_vetor3(tela, app, x_in, y, "POSICAO", CAMPO_POS_X, CAMPO_POS_Y, CAMPO_POS_Z);
+        painel_desenhar_linha_vetor3(tela, app, x_in, y, "POSIÇÃO", CAMPO_POS_X, CAMPO_POS_Y, CAMPO_POS_Z);
         y += 40;
-        painel_desenhar_linha_vetor3(tela, app, x_in, y, "ROTACAO (RAD)", CAMPO_ROT_X, CAMPO_ROT_Y, CAMPO_ROT_Z);
+        painel_desenhar_linha_vetor3(tela, app, x_in, y, "ROTAÇÃO (RAD)", CAMPO_ROT_X, CAMPO_ROT_Y, CAMPO_ROT_Z);
         y += 40;
         painel_desenhar_linha_vetor3(tela, app, x_in, y, "ESCALA", CAMPO_ESC_X, CAMPO_ESC_Y, CAMPO_ESC_Z);
         y += 46;
@@ -5521,7 +5548,7 @@ static void renderizar_painel_lateral(Tela *tela, const Aplicação *app) {
     tela_desenhar_texto(tela, x_in, y, "ESCULTURA", (Cor_RGBA){ .r = 255, .g = 180, .b = 70, .a = 255 }, 1);
     y += 14;
     const Tipo_Campo_Painel campos_esc[2] = { CAMPO_ESCULTURA_RAIO, CAMPO_ESCULTURA_FORÇA };
-    const char *nomes_esc[2] = { "RAIO:", "FORCA:" };
+    const char *nomes_esc[2] = { "RAIO:", "FORÇA:" };
     int32_t larg_esc = (LARGURA_PAINEL_LATERAL - 20) / 2;
 
     for (int32_t i = 0; i < 2; ++i) {
