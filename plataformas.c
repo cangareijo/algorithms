@@ -218,12 +218,13 @@ constexpr size_t MÁX_POWERUPS = 6;
 
 typedef struct {
     Vetor3 posição;
-    float guinada;       // Yaw (radianos)
-    float arfagem;       // Pitch (radianos)
-    float campo_visão;   // FOV (radianos)
+    float guinada;          // Yaw (radianos)
+    float arfagem;          // Pitch (radianos)
+    float campo_visão;      // FOV atual (radianos)
+    float campo_visão_base; // FOV base (radianos)
     float plano_próximo;
     float plano_distante;
-    float distância;     // Distância orbital ao jogador
+    float distância;        // Distância orbital ao jogador
 } Câmara;
 
 typedef enum {
@@ -531,7 +532,7 @@ void desenhar_prisma(Tela* tela, Entidade forma, Matriz4 vista_projeção, Vetor
 // ============================================================================
 
 bool verificar_colisão_aabb(Entidade a, Entidade b);
-void atualizar_câmara(Câmara* câmara, Entidade alvo, float delta_tempo);
+void atualizar_câmara(Câmara* câmara, Entidade alvo, TipoPowerUp powerup_ativo, float delta_tempo);
 void atualizar_plataformas(Entidade* plataformas, size_t total_plataformas, float tempo_decorrido, float delta_tempo);
 void inicializar_nível(EstadoJogo* jogo, int largura_tela, int altura_tela);
 void carregar_nível(EstadoJogo* jogo, size_t índice_nível);
@@ -2069,14 +2070,35 @@ static void aplicar_gravidade_e_integrar(Entidade* jogador, float delta_tempo) {
     jogador->posição.z += jogador->velocidade.z * delta_tempo;
 }
 
-void atualizar_câmara(Câmara* câmara, Entidade jogador, float delta_tempo) {
+void atualizar_câmara(Câmara* câmara, Entidade jogador, TipoPowerUp powerup_ativo, float delta_tempo) {
+    constexpr float AUMENTO_FOV_VELOCIDADE = 0.16f;
+    constexpr float AUMENTO_FOV_TIROLESA   = 0.22f;
+    constexpr float AUMENTO_FOV_POWERUP    = 0.12f;
+
+    float fov_base = (câmara->campo_visão_base > 0.1f) ? câmara->campo_visão_base : (PI / 3.0f);
+    float vel_h_quad = jogador.velocidade.x * jogador.velocidade.x +
+                       jogador.velocidade.z * jogador.velocidade.z;
+    float vel_h = raiz_quadrada(vel_h_quad);
+
+    float fator_vel = limitar((vel_h - 4.0f) / 8.0f, 0.0f, 1.0f);
+    float fov_alvo = fov_base + fator_vel * AUMENTO_FOV_VELOCIDADE;
+
+    if (jogador.na_tirolesa) {
+        fov_alvo += AUMENTO_FOV_TIROLESA;
+    }
+    if (powerup_ativo == POWERUP_VELOCIDADE) {
+        fov_alvo += AUMENTO_FOV_POWERUP;
+    }
+
+    float suavização_fov = limitar(8.0f * delta_tempo, 0.0f, 1.0f);
+    câmara->campo_visão += (fov_alvo - câmara->campo_visão) * suavização_fov;
+
     Vetor3 alvo = {
         jogador.posição.x,
         jogador.posição.y + 0.6f,
         jogador.posição.z
     };
 
-    // Direção para onde a câmara aponta (Yaw/Pitch em radianos)
     float cos_arfagem = matemática_cosseno(câmara->arfagem);
     Vetor3 frente = {
         matemática_seno(câmara->guinada) * cos_arfagem,
@@ -2084,7 +2106,6 @@ void atualizar_câmara(Câmara* câmara, Entidade jogador, float delta_tempo) {
         matemática_cosseno(câmara->guinada) * cos_arfagem
     };
 
-    // Posiciona a câmara atrás do alvo ao longo do vetor frente
     Vetor3 posição_desejada = {
         alvo.x - frente.x * câmara->distância,
         alvo.y - frente.y * câmara->distância,
@@ -4780,13 +4801,14 @@ void inicializar_nível(EstadoJogo* jogo, int largura_tela, int altura_tela) {
     carregar_nível(jogo, 0);
 
     jogo->câmara = (Câmara){
-        .posição        = { 0.0f, 5.0f, -8.0f },
-        .guinada        = 0.0f,
-        .arfagem        = -0.45f,
-        .campo_visão    = PI / 3.0f,
-        .plano_próximo  = 0.1f,
-        .plano_distante = 100.0f,
-        .distância      = 8.5f
+        .posição          = { 0.0f, 5.0f, -8.0f },
+        .guinada          = 0.0f,
+        .arfagem          = -0.45f,
+        .campo_visão      = PI / 3.0f,
+        .campo_visão_base = PI / 3.0f,
+        .plano_próximo    = 0.1f,
+        .plano_distante   = 100.0f,
+        .distância        = 8.5f
     };
 
     jogo->projeção = matriz4_projeção_perspetiva(
@@ -4803,7 +4825,7 @@ static void atualizar_cena_fundo(EstadoJogo* jogo, float delta_tempo) {
     jogo->tempo_decorrido += delta_tempo;
     if (jogo->fase_atual == FASE_MENU || jogo->fase_atual == FASE_VITÓRIA) {
         jogo->câmara.guinada = matemática_normalizar_ângulo(jogo->câmara.guinada + 0.35f * delta_tempo);
-        atualizar_câmara(&jogo->câmara, jogo->jogador, delta_tempo);
+        atualizar_câmara(&jogo->câmara, jogo->jogador, POWERUP_NENHUM, delta_tempo);
     }
     jogo->objetivo.rotação.y = matemática_normalizar_ângulo(jogo->objetivo.rotação.y + 1.8f * delta_tempo);
     jogo->objetivo.rotação.x = matemática_normalizar_ângulo(jogo->objetivo.rotação.x + 0.9f * delta_tempo);
@@ -5092,7 +5114,7 @@ void atualizar_jogo(
     atualizar_inimigos(jogo, áudio, delta_tempo);
     atualizar_canhões_e_projéteis(jogo, áudio, delta_tempo);
     atualizar_partículas(jogo->partículas, MÁX_PARTÍCULAS, delta_tempo);
-    atualizar_câmara(&jogo->câmara, jogo->jogador, delta_tempo);
+    atualizar_câmara(&jogo->câmara, jogo->jogador, jogo->powerup_ativo, delta_tempo);
 
     jogo->objetivo.rotação.y = matemática_normalizar_ângulo(jogo->objetivo.rotação.y + 1.8f * delta_tempo);
     jogo->objetivo.rotação.x = matemática_normalizar_ângulo(jogo->objetivo.rotação.x + 0.9f * delta_tempo);
@@ -5450,8 +5472,15 @@ void renderizar_jogo(Tela* tela, const EstadoJogo* jogo) {
 
     renderizar_céu(tela, jogo);
 
+    float aspeto = (tela->altura > 0) ? ((float)tela->largura / (float)tela->altura) : 1.0f;
+    Matriz4 projeção_atual = matriz4_projeção_perspetiva(
+        jogo->câmara.campo_visão,
+        aspeto,
+        jogo->câmara.plano_próximo,
+        jogo->câmara.plano_distante
+    );
     Matriz4 vista = matriz4_vista(jogo->câmara);
-    Matriz4 vista_projeção = matriz4_multiplicar(vista, jogo->projeção);
+    Matriz4 vista_projeção = matriz4_multiplicar(vista, projeção_atual);
 
     for (size_t i = 0; i < jogo->total_plataformas; i++) {
         const Entidade* plat = &jogo->plataformas[i];
