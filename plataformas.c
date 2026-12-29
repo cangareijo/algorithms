@@ -347,8 +347,32 @@ typedef enum {
     FASE_A_JOGAR,
     FASE_PAUSA,
     FASE_DERROTA,
-    FASE_VITÓRIA
+    FASE_VITÓRIA,
+    FASE_EDITOR,
 } FaseJogo;
+
+typedef enum {
+    ELEMENTO_PLATAFORMA = 0,
+    ELEMENTO_COLECIONÁVEL,
+    ELEMENTO_INIMIGO,
+    ELEMENTO_VENTOINHA,
+    ELEMENTO_CANHÃO,
+    ELEMENTO_CHAVE,
+    ELEMENTO_POWERUP,
+    ELEMENTO_PONTO_CONTROLO,
+    ELEMENTO_OBJETIVO,
+    TOTAL_CATEGORIAS_EDITOR
+} CategoriaElementoEditor;
+
+typedef struct {
+    Vetor3 cursor;
+    CategoriaElementoEditor categoria;
+    int subtipo;
+    int índice_selecionado;
+    bool grelha_ativa;
+    float passo_grelha;
+    float temporizador_guardado;
+} EstadoEditor;
 
 constexpr size_t MÁX_PLATAFORMAS   = 16;
 constexpr size_t MÁX_PONTOS_CONTROLO = 4;
@@ -452,6 +476,8 @@ typedef struct {
 
     float intensidade_tremor;
     float flash_dano;
+
+    EstadoEditor editor;
 } EstadoJogo;
 
 typedef struct {
@@ -5046,6 +5072,418 @@ static void atualizar_parâmetros_música(const EstadoJogo* jogo, SistemaÁudio*
     }
 }
 
+static size_t escrever_texto_buffer(char* destino, size_t capacidade, size_t pos, const char* texto) {
+    if (!texto) return pos;
+    for (size_t i = 0; texto[i] != '\0'; i++) {
+        if (pos + 1 < capacidade) {
+            destino[pos] = texto[i];
+        }
+        pos++;
+    }
+    if (capacidade > 0) {
+        destino[pos < capacidade ? pos : capacidade - 1] = '\0';
+    }
+    return pos;
+}
+
+static size_t escrever_inteiro_buffer(char* destino, size_t capacidade, size_t pos, int valor) {
+    char temp[16];
+    size_t n = 0;
+    unsigned int abs_val = (valor < 0) ? (unsigned int)(-(valor + 1)) + 1u : (unsigned int)valor;
+
+    if (valor < 0) {
+        pos = escrever_texto_buffer(destino, capacidade, pos, "-");
+    }
+    do {
+        temp[n++] = (char)('0' + (abs_val % 10u));
+        abs_val /= 10u;
+    } while (abs_val > 0u && n < sizeof(temp));
+
+    while (n > 0) {
+        char ch[2] = { temp[--n], '\0' };
+        pos = escrever_texto_buffer(destino, capacidade, pos, ch);
+    }
+    return pos;
+}
+
+static size_t escrever_float_buffer(char* destino, size_t capacidade, size_t pos, float valor) {
+    if (valor < 0.0f) {
+        pos = escrever_texto_buffer(destino, capacidade, pos, "-");
+        valor = -valor;
+    }
+    int inteiro = (int)valor;
+    int centésimas = (int)((valor - (float)inteiro) * 100.0f + 0.5f);
+    if (centésimas >= 100) {
+        inteiro++;
+        centésimas -= 100;
+    }
+
+    pos = escrever_inteiro_buffer(destino, capacidade, pos, inteiro);
+    pos = escrever_texto_buffer(destino, capacidade, pos, ".");
+    if (centésimas < 10) {
+        pos = escrever_texto_buffer(destino, capacidade, pos, "0");
+    }
+    pos = escrever_inteiro_buffer(destino, capacidade, pos, centésimas);
+    return escrever_texto_buffer(destino, capacidade, pos, "f");
+}
+
+static size_t escrever_vetor3_buffer(char* destino, size_t capacidade, size_t pos, Vetor3 v) {
+    pos = escrever_texto_buffer(destino, capacidade, pos, "{ ");
+    pos = escrever_float_buffer(destino, capacidade, pos, v.x);
+    pos = escrever_texto_buffer(destino, capacidade, pos, ", ");
+    pos = escrever_float_buffer(destino, capacidade, pos, v.y);
+    pos = escrever_texto_buffer(destino, capacidade, pos, ", ");
+    pos = escrever_float_buffer(destino, capacidade, pos, v.z);
+    return escrever_texto_buffer(destino, capacidade, pos, " }");
+}
+
+static void exportar_nível_para_ficheiro(const EstadoJogo* jogo) {
+    char buffer[16384];
+    size_t pos = 0;
+    size_t cap = sizeof(buffer);
+
+    pos = escrever_texto_buffer(buffer, cap, pos, "static constexpr DefiniçãoNível NÍVEL_PERSONALIZADO = {\n");
+    pos = escrever_texto_buffer(buffer, cap, pos, "    .posição_inicial  = ");
+    pos = escrever_vetor3_buffer(buffer, cap, pos, jogo->posição_inicial_jogador);
+    pos = escrever_texto_buffer(buffer, cap, pos, ",\n    .posição_objetivo = ");
+    pos = escrever_vetor3_buffer(buffer, cap, pos, jogo->objetivo.posição);
+    pos = escrever_texto_buffer(buffer, cap, pos, ",\n    .cor_céu          = 0x240046FF,\n");
+
+    pos = escrever_texto_buffer(buffer, cap, pos, "    .total_plataformas = ");
+    pos = escrever_inteiro_buffer(buffer, cap, pos, (int)jogo->total_plataformas);
+    pos = escrever_texto_buffer(buffer, cap, pos, ",\n    .plataformas = {\n");
+
+    for (size_t i = 0; i < jogo->total_plataformas; i++) {
+        const Entidade* p = &jogo->plataformas[i];
+        pos = escrever_texto_buffer(buffer, cap, pos, "        { .tipo = ");
+        pos = escrever_inteiro_buffer(buffer, cap, pos, (int)p->tipo);
+        pos = escrever_texto_buffer(buffer, cap, pos, ", .posição = ");
+        pos = escrever_vetor3_buffer(buffer, cap, pos, p->posição_base);
+        pos = escrever_texto_buffer(buffer, cap, pos, ", .posição_base = ");
+        pos = escrever_vetor3_buffer(buffer, cap, pos, p->posição_base);
+        pos = escrever_texto_buffer(buffer, cap, pos, ", .tamanho = ");
+        pos = escrever_vetor3_buffer(buffer, cap, pos, p->tamanho);
+        pos = escrever_texto_buffer(buffer, cap, pos, ", .rotação = ");
+        pos = escrever_vetor3_buffer(buffer, cap, pos, p->rotação);
+        pos = escrever_texto_buffer(buffer, cap, pos, ", .cor = 0x3C096CFF },\n");
+    }
+    pos = escrever_texto_buffer(buffer, cap, pos, "    },\n");
+
+    pos = escrever_texto_buffer(buffer, cap, pos, "    .total_colecionáveis = ");
+    pos = escrever_inteiro_buffer(buffer, cap, pos, (int)jogo->total_colecionáveis);
+    pos = escrever_texto_buffer(buffer, cap, pos, ",\n    .colecionáveis = {\n");
+    for (size_t i = 0; i < jogo->total_colecionáveis; i++) {
+        pos = escrever_texto_buffer(buffer, cap, pos, "        { .posição_base = ");
+        pos = escrever_vetor3_buffer(buffer, cap, pos, jogo->colecionáveis[i].posição_base);
+        pos = escrever_texto_buffer(buffer, cap, pos, ", .valor_pontos = ");
+        pos = escrever_inteiro_buffer(buffer, cap, pos, jogo->colecionáveis[i].valor_pontos);
+        pos = escrever_texto_buffer(buffer, cap, pos, " },\n");
+    }
+    pos = escrever_texto_buffer(buffer, cap, pos, "    },\n};\n");
+
+    SDL_IOStream* ficheiro = SDL_IOFromFile("nivel_exportado.c", "w");
+    if (ficheiro) {
+        size_t tamanho_final = pos < cap ? pos : cap - 1;
+        SDL_WriteIO(ficheiro, buffer, tamanho_final);
+        SDL_CloseIO(ficheiro);
+    }
+}
+
+static uint32_t obter_cor_plataforma_editor(TipoPlataforma tipo) {
+    switch (tipo) {
+        case PLATAFORMA_ELÁSTICA:    return 0xF77F00FF;
+        case PLATAFORMA_FRÁGIL:      return 0xBC6C25FF;
+        case PLATAFORMA_GELO:        return 0xA8DADCFF;
+        case PLATAFORMA_CÍCLICA:     return 0x9B5DE5FF;
+        case PLATAFORMA_INTERRUPTOR: return 0x00F5D4FF;
+        case PLATAFORMA_FECHADURA:   return 0xFFD166FF;
+        default:                     return 0x5A189AFF;
+    }
+}
+
+static void editor_inserir_elemento(EstadoJogo* jogo, SistemaÁudio* áudio) {
+    EstadoEditor* ed = &jogo->editor;
+    Vetor3 pos = ed->cursor;
+
+    if (ed->categoria == ELEMENTO_PLATAFORMA && jogo->total_plataformas < MÁX_PLATAFORMAS) {
+        TipoPlataforma tipo = (TipoPlataforma)(ed->subtipo % 7);
+        Entidade nova = {
+            .tipo            = tipo,
+            .posição         = pos,
+            .posição_base    = pos,
+            .tamanho         = { 2.0f, 0.45f, 2.0f },
+            .cor             = obter_cor_plataforma_editor(tipo),
+            .duração_visível = 2.0f,
+            .duração_oculta  = 1.4f,
+            .canal_fechadura = 1,
+            .canal_interruptor = 1
+        };
+        jogo->plataformas[jogo->total_plataformas] = nova;
+        ed->índice_selecionado = (int)jogo->total_plataformas;
+        jogo->total_plataformas++;
+        tocar_som(áudio, SOM_PONTO_CONTROLO);
+    } else if (ed->categoria == ELEMENTO_COLECIONÁVEL && jogo->total_colecionáveis < MÁX_COLECIONÁVEIS) {
+        jogo->colecionáveis[jogo->total_colecionáveis++] = (Colecionável){
+            .posição      = pos,
+            .posição_base = pos,
+            .valor_pontos = 250
+        };
+        tocar_som(áudio, SOM_COLECIONÁVEL);
+    } else if (ed->categoria == ELEMENTO_INIMIGO && jogo->total_inimigos < MÁX_INIMIGOS) {
+        TipoInimigo tipo = (TipoInimigo)(ed->subtipo % 7);
+        jogo->inimigos[jogo->total_inimigos++] = (Inimigo){
+            .tipo              = tipo,
+            .posição           = pos,
+            .ponto_inicial     = { pos.x - 2.0f, pos.y, pos.z },
+            .ponto_final       = { pos.x + 2.0f, pos.y, pos.z },
+            .tamanho           = { 0.48f, 0.48f, 0.48f },
+            .velocidade        = 1.6f,
+            .direção           = 1,
+            .raio_deteção      = 8.0f,
+            .intervalo_disparo = 2.0f,
+            .blindagem_ativa   = (tipo == INIMIGO_BLINDADO)
+        };
+        tocar_som(áudio, SOM_DANO);
+    } else if (ed->categoria == ELEMENTO_VENTOINHA && jogo->total_ventoinhas < MÁX_VENTOINHAS) {
+        jogo->ventoinhas[jogo->total_ventoinhas++] = (Ventoinha){
+            .posição          = pos,
+            .tamanho_base     = { 1.5f, 0.25f, 1.5f },
+            .altura_corrente  = 6.5f,
+            .força_ascendente = 48.0f
+        };
+        tocar_som(áudio, SOM_INTERRUPTOR);
+    } else if (ed->categoria == ELEMENTO_CANHÃO && jogo->total_canhões < MÁX_CANHÕES) {
+        jogo->canhões[jogo->total_canhões++] = (Canhão){
+            .posição             = pos,
+            .direção_disparo     = { 1.0f, 0.0f, 0.0f },
+            .intervalo_disparo   = 2.0f,
+            .velocidade_projétil = 8.0f,
+            .duração_projétil    = 1.5f
+        };
+        tocar_som(áudio, SOM_DISPARO_CANHÃO);
+    } else if (ed->categoria == ELEMENTO_CHAVE && jogo->total_chaves < MÁX_CHAVES) {
+        jogo->chaves[jogo->total_chaves++] = (Chave){
+            .posição         = pos,
+            .posição_base    = pos,
+            .canal_fechadura = 1,
+            .cor             = 0xFFD166FF
+        };
+        tocar_som(áudio, SOM_CHAVE);
+    } else if (ed->categoria == ELEMENTO_POWERUP && jogo->total_powerups < MÁX_POWERUPS) {
+        TipoPowerUp tipo = (TipoPowerUp)((ed->subtipo % 4) + 1);
+        jogo->powerups[jogo->total_powerups++] = (PowerUp){
+            .tipo           = tipo,
+            .posição        = pos,
+            .posição_base   = pos,
+            .duração_efeito = 9.0f
+        };
+        tocar_som(áudio, SOM_POWERUP);
+    } else if (ed->categoria == ELEMENTO_PONTO_CONTROLO && jogo->total_pontos_controlo < MÁX_PONTOS_CONTROLO) {
+        jogo->pontos_controlo[jogo->total_pontos_controlo++] = (PontoControlo){
+            .posição              = pos,
+            .posição_renascimento = { pos.x, pos.y + 1.4f, pos.z }
+        };
+        tocar_som(áudio, SOM_PONTO_CONTROLO);
+    } else if (ed->categoria == ELEMENTO_OBJETIVO) {
+        jogo->objetivo.posição = pos;
+        tocar_som(áudio, SOM_OBJETIVO);
+    }
+}
+
+static void editor_remover_último_elemento(EstadoJogo* jogo, SistemaÁudio* áudio) {
+    CategoriaElementoEditor cat = jogo->editor.categoria;
+    if (cat == ELEMENTO_PLATAFORMA && jogo->total_plataformas > 1) {
+        jogo->total_plataformas--;
+        if (jogo->editor.índice_selecionado >= (int)jogo->total_plataformas) {
+            jogo->editor.índice_selecionado = (int)jogo->total_plataformas - 1;
+        }
+    } else if (cat == ELEMENTO_COLECIONÁVEL && jogo->total_colecionáveis > 0) {
+        jogo->total_colecionáveis--;
+    } else if (cat == ELEMENTO_INIMIGO && jogo->total_inimigos > 0) {
+        jogo->total_inimigos--;
+    } else if (cat == ELEMENTO_VENTOINHA && jogo->total_ventoinhas > 0) {
+        jogo->total_ventoinhas--;
+    } else if (cat == ELEMENTO_CANHÃO && jogo->total_canhões > 0) {
+        jogo->total_canhões--;
+    } else if (cat == ELEMENTO_CHAVE && jogo->total_chaves > 0) {
+        jogo->total_chaves--;
+    } else if (cat == ELEMENTO_POWERUP && jogo->total_powerups > 0) {
+        jogo->total_powerups--;
+    } else if (cat == ELEMENTO_PONTO_CONTROLO && jogo->total_pontos_controlo > 0) {
+        jogo->total_pontos_controlo--;
+    }
+    tocar_som(áudio, SOM_PLATAFORMA_FRÁGIL);
+}
+
+static void editor_ajustar_plataforma_selecionada(EstadoJogo* jogo, Vetor3 delta_tamanho, float delta_rot_y) {
+    int idx = jogo->editor.índice_selecionado;
+    if (idx < 0 || (size_t)idx >= jogo->total_plataformas) return;
+
+    Entidade* plat = &jogo->plataformas[idx];
+    plat->tamanho.x = máximo(0.35f, plat->tamanho.x + delta_tamanho.x);
+    plat->tamanho.y = máximo(0.20f, plat->tamanho.y + delta_tamanho.y);
+    plat->tamanho.z = máximo(0.35f, plat->tamanho.z + delta_tamanho.z);
+    plat->rotação.y = matemática_normalizar_ângulo(plat->rotação.y + delta_rot_y);
+}
+
+static void atualizar_editor(EstadoJogo* jogo, const bool* estado_teclado, float delta_tempo) {
+    constexpr float VELOCIDADE_CURSOR = 12.0f;
+    EstadoEditor* ed = &jogo->editor;
+
+    jogo->tempo_decorrido += delta_tempo;
+    if (ed->temporizador_guardado > 0.0f) {
+        ed->temporizador_guardado = máximo(0.0f, ed->temporizador_guardado - delta_tempo);
+    }
+
+    float avançar = 0.0f, lateral = 0.0f, vertical = 0.0f;
+    if (estado_teclado[SDL_SCANCODE_W])     avançar  += 1.0f;
+    if (estado_teclado[SDL_SCANCODE_S])     avançar  -= 1.0f;
+    if (estado_teclado[SDL_SCANCODE_D])     lateral  += 1.0f;
+    if (estado_teclado[SDL_SCANCODE_A])     lateral  -= 1.0f;
+    if (estado_teclado[SDL_SCANCODE_SPACE]) vertical += 1.0f;
+    if (estado_teclado[SDL_SCANCODE_LCTRL]) vertical -= 1.0f;
+
+    float g = jogo->câmara.guinada;
+    Vetor3 frente  = { matemática_seno(g), 0.0f, matemática_cosseno(g) };
+    Vetor3 direita = { matemática_cosseno(g), 0.0f, -matemática_seno(g) };
+
+    ed->cursor.x += (frente.x * avançar + direita.x * lateral) * VELOCIDADE_CURSOR * delta_tempo;
+    ed->cursor.z += (frente.z * avançar + direita.z * lateral) * VELOCIDADE_CURSOR * delta_tempo;
+    ed->cursor.y += vertical * VELOCIDADE_CURSOR * delta_tempo;
+
+    Entidade alvo_câmara = { .posição = ed->cursor };
+    atualizar_câmara(&jogo->câmara, alvo_câmara, POWERUP_NENHUM, delta_tempo);
+}
+
+static void processar_tecla_editor(
+    SDL_Scancode tecla,
+    EstadoJogo* jogo,
+    SistemaÁudio* áudio
+) {
+    EstadoEditor* ed = &jogo->editor;
+
+    if (tecla == SDL_SCANCODE_TAB) {
+        ed->categoria = (CategoriaElementoEditor)((ed->categoria + 1) % TOTAL_CATEGORIAS_EDITOR);
+        ed->subtipo = 0;
+        tocar_som(áudio, SOM_COLECIONÁVEL);
+    } else if (tecla >= SDL_SCANCODE_1 && tecla <= SDL_SCANCODE_9) {
+        ed->categoria = (CategoriaElementoEditor)(tecla - SDL_SCANCODE_1);
+        ed->subtipo = 0;
+        tocar_som(áudio, SOM_COLECIONÁVEL);
+    } else if (tecla == SDL_SCANCODE_R) {
+        ed->subtipo++;
+        tocar_som(áudio, SOM_INTERRUPTOR);
+    } else if (tecla == SDL_SCANCODE_G) {
+        ed->grelha_ativa = !ed->grelha_ativa;
+        if (ed->grelha_ativa && ed->passo_grelha > 0.05f) {
+            float p = ed->passo_grelha;
+            ed->cursor.x = (float)((int)(ed->cursor.x / p + (ed->cursor.x >= 0 ? 0.5f : -0.5f))) * p;
+            ed->cursor.y = (float)((int)(ed->cursor.y / p + (ed->cursor.y >= 0 ? 0.5f : -0.5f))) * p;
+            ed->cursor.z = (float)((int)(ed->cursor.z / p + (ed->cursor.z >= 0 ? 0.5f : -0.5f))) * p;
+        }
+        tocar_som(áudio, SOM_ATERRAGEM);
+    } else if (tecla == SDL_SCANCODE_RETURN || tecla == SDL_SCANCODE_E) {
+        if (ed->grelha_ativa && ed->passo_grelha > 0.05f) {
+            float p = ed->passo_grelha;
+            ed->cursor.x = (float)((int)(ed->cursor.x / p + (ed->cursor.x >= 0 ? 0.5f : -0.5f))) * p;
+            ed->cursor.y = (float)((int)(ed->cursor.y / p + (ed->cursor.y >= 0 ? 0.5f : -0.5f))) * p;
+            ed->cursor.z = (float)((int)(ed->cursor.z / p + (ed->cursor.z >= 0 ? 0.5f : -0.5f))) * p;
+        }
+        editor_inserir_elemento(jogo, áudio);
+    } else if (tecla == SDL_SCANCODE_BACKSPACE || tecla == SDL_SCANCODE_X) {
+        editor_remover_último_elemento(jogo, áudio);
+    } else if (tecla == SDL_SCANCODE_LEFTBRACKET && jogo->total_plataformas > 0) {
+        ed->índice_selecionado = (ed->índice_selecionado <= 0)
+            ? ((int)jogo->total_plataformas - 1) : (ed->índice_selecionado - 1);
+    } else if (tecla == SDL_SCANCODE_RIGHTBRACKET && jogo->total_plataformas > 0) {
+        ed->índice_selecionado = (ed->índice_selecionado + 1) % (int)jogo->total_plataformas;
+    } else if (tecla == SDL_SCANCODE_RIGHT) {
+        editor_ajustar_plataforma_selecionada(jogo, (Vetor3){  0.25f, 0.0f, 0.0f }, 0.0f);
+    } else if (tecla == SDL_SCANCODE_LEFT) {
+        editor_ajustar_plataforma_selecionada(jogo, (Vetor3){ -0.25f, 0.0f, 0.0f }, 0.0f);
+    } else if (tecla == SDL_SCANCODE_UP) {
+        editor_ajustar_plataforma_selecionada(jogo, (Vetor3){ 0.0f, 0.0f,  0.25f }, 0.0f);
+    } else if (tecla == SDL_SCANCODE_DOWN) {
+        editor_ajustar_plataforma_selecionada(jogo, (Vetor3){ 0.0f, 0.0f, -0.25f }, 0.0f);
+    } else if (tecla == SDL_SCANCODE_PAGEUP) {
+        editor_ajustar_plataforma_selecionada(jogo, (Vetor3){ 0.0f,  0.15f, 0.0f }, 0.0f);
+    } else if (tecla == SDL_SCANCODE_PAGEDOWN) {
+        editor_ajustar_plataforma_selecionada(jogo, (Vetor3){ 0.0f, -0.15f, 0.0f }, 0.0f);
+    } else if (tecla == SDL_SCANCODE_T) {
+        editor_ajustar_plataforma_selecionada(jogo, (Vetor3){ 0.0f, 0.0f, 0.0f }, PI * 0.125f);
+    } else if (tecla == SDL_SCANCODE_P) {
+        if (ed->índice_selecionado >= 0 && (size_t)ed->índice_selecionado < jogo->total_plataformas) {
+            jogo->plataformas[ed->índice_selecionado].posição      = ed->cursor;
+            jogo->plataformas[ed->índice_selecionado].posição_base = ed->cursor;
+            tocar_som(áudio, SOM_ATERRAGEM);
+        }
+    } else if (tecla == SDL_SCANCODE_F5) {
+        exportar_nível_para_ficheiro(jogo);
+        ed->temporizador_guardado = 2.0f;
+        tocar_som(áudio, SOM_OBJETIVO);
+    }
+}
+
+static void renderizar_editor_3d(
+    Tela* tela,
+    const EstadoJogo* jogo,
+    Matriz4 vista_projeção,
+    Vetor3 direção_luz
+) {
+    if (jogo->fase_atual != FASE_EDITOR) return;
+
+    const EstadoEditor* ed = &jogo->editor;
+    float pulso = 0.85f + 0.15f * matemática_seno(jogo->tempo_decorrido * 8.0f);
+
+    Entidade cursor_cubo = {
+        .posição = ed->cursor,
+        .tamanho = { 0.35f * pulso, 0.35f * pulso, 0.35f * pulso },
+        .rotação = { 0.0f, jogo->tempo_decorrido * 2.0f, 0.0f },
+        .cor     = 0x00F5D488u
+    };
+    desenhar_sombra_projetada(tela, cursor_cubo, jogo->plataformas, jogo->total_plataformas, vista_projeção, jogo->cor_céu);
+    desenhar_caixa(tela, cursor_cubo, vista_projeção, jogo->câmara.posição, direção_luz, jogo->cor_céu, TEXTURA_NENHUMA, 0.0f);
+
+    if (ed->índice_selecionado >= 0 && (size_t)ed->índice_selecionado < jogo->total_plataformas) {
+        const Entidade* sel = &jogo->plataformas[ed->índice_selecionado];
+        Entidade destaque = {
+            .posição = sel->posição,
+            .tamanho = { sel->tamanho.x + 0.08f, sel->tamanho.y + 0.08f, sel->tamanho.z + 0.08f },
+            .rotação = sel->rotação,
+            .cor     = 0xFFD16655u
+        };
+        desenhar_caixa(tela, destaque, vista_projeção, jogo->câmara.posição, direção_luz, jogo->cor_céu, TEXTURA_NENHUMA, 0.0f);
+    }
+}
+
+static void renderizar_hud_editor(Tela* tela, const EstadoJogo* jogo) {
+    if (jogo->fase_atual != FASE_EDITOR) return;
+
+    const EstadoEditor* ed = &jogo->editor;
+
+    desenhar_retângulo_2d(tela, 16, 16, 260, 74, 0x00F5D4FF);
+    desenhar_retângulo_2d(tela, 18, 18, 256, 70, 0x0B132BFF);
+
+    // Barra de categorias (1 a 9)
+    for (int i = 0; i < (int)TOTAL_CATEGORIAS_EDITOR; i++) {
+        int bx = 26 + i * 26;
+        uint32_t cor = (i == (int)ed->categoria) ? 0xFFD166FF : 0x3A506BFF;
+        desenhar_retângulo_2d(tela, bx, 26, 20, 14, cor);
+    }
+
+    // Indicador de subtipo, contagem de plataformas e estado da grelha
+    desenhar_número_2d(tela, ed->subtipo + 1, 26, 52, 3, 0x00F5D4FF);
+    desenhar_número_2d(tela, (int)jogo->total_plataformas, 80, 52, 3, 0xF1FAEEFF);
+    desenhar_número_2d(tela, (int)MÁX_PLATAFORMAS, 125, 52, 3, 0x8D99AEFF);
+
+    uint32_t cor_grelha = ed->grelha_ativa ? 0x06D6A0FF : 0xE63946FF;
+    desenhar_retângulo_2d(tela, 190, 52, 16, 16, cor_grelha);
+
+    if (ed->temporizador_guardado > 0.0f) {
+        desenhar_retângulo_2d(tela, 222, 52, 36, 16, 0x06D6A0FF);
+    }
+}
+
 void atualizar_jogo(
     EstadoJogo* jogo,
     const bool* estado_teclado,
@@ -5061,6 +5499,10 @@ void atualizar_jogo(
         jogo->flash_dano = máximo(0.0f, jogo->flash_dano - 2.4f * delta_tempo);
     }
 
+    if (jogo->fase_atual == FASE_EDITOR) {
+        atualizar_editor(jogo, estado_teclado, delta_tempo);
+        return;
+    }
     if (jogo->fase_atual != FASE_A_JOGAR) {
         atualizar_cena_fundo(jogo, delta_tempo);
         return;
@@ -5183,7 +5625,7 @@ static void desenhar_ícone_cruz_2d(Tela* tela, int cx, int cy, uint32_t cor) {
 }
 
 static void renderizar_sobreposição_estado(Tela* tela, const EstadoJogo* jogo) {
-    if (jogo->fase_atual == FASE_A_JOGAR) return;
+    if (jogo->fase_atual == FASE_A_JOGAR || jogo->fase_atual == FASE_EDITOR) return;
 
     escurecer_ecrã_2d(tela);
 
@@ -5510,6 +5952,16 @@ void renderizar_jogo(Tela* tela, const EstadoJogo* jogo) {
 
     renderizar_transparentes_ordenados(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
 
+    renderizar_editor_3d(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
+    aplicar_pós_processamento_ecrã(tela, jogo);
+
+    if (jogo->fase_atual == FASE_A_JOGAR) {
+        renderizar_hud(tela, jogo);
+    } else if (jogo->fase_atual == FASE_EDITOR) {
+        renderizar_hud_editor(tela, jogo);
+    }
+    renderizar_sobreposição_estado(tela, jogo);
+
     aplicar_pós_processamento_ecrã(tela, jogo);
 
     if (jogo->fase_atual == FASE_A_JOGAR) {
@@ -5579,6 +6031,27 @@ static void processar_tecla_estado(
             tocar_som(áudio, SOM_PONTO_CONTROLO);
         }
     }
+
+    if (tecla == SDL_SCANCODE_F1) {
+        if (jogo->fase_atual == FASE_A_JOGAR || jogo->fase_atual == FASE_MENU) {
+            jogo->fase_atual = FASE_EDITOR;
+            jogo->editor.cursor = jogo->jogador.posição;
+            jogo->editor.passo_grelha = 0.5f;
+            SDL_SetWindowRelativeMouseMode(janela, true);
+            tocar_som(áudio, SOM_INTERRUPTOR);
+        } else if (jogo->fase_atual == FASE_EDITOR) {
+            jogo->jogador.posição = jogo->editor.cursor;
+            jogo->jogador.velocidade = (Vetor3){ 0.0f, 0.0f, 0.0f };
+            jogo->fase_atual = FASE_A_JOGAR;
+            SDL_SetWindowRelativeMouseMode(janela, true);
+            tocar_som(áudio, SOM_PONTO_CONTROLO);
+        }
+        return;
+    }
+    if (jogo->fase_atual == FASE_EDITOR) {
+        processar_tecla_editor(tecla, jogo, áudio);
+        return;
+    }
 }
 
 static void executar_passo_simulação(
@@ -5647,7 +6120,7 @@ int main(void) {
 
         SDL_Event evento;
         while (SDL_PollEvent(&evento)) {
-            if (evento.type == SDL_EVENT_MOUSE_MOTION && jogo.fase_atual == FASE_A_JOGAR) {
+            if (evento.type == SDL_EVENT_MOUSE_MOTION && (jogo.fase_atual == FASE_A_JOGAR || jogo.fase_atual == FASE_EDITOR)) {
                 constexpr float SENSIBILIDADE_RATO = 0.003f;
                 jogo.câmara.guinada += evento.motion.xrel * SENSIBILIDADE_RATO;
                 jogo.câmara.arfagem -= evento.motion.yrel * SENSIBILIDADE_RATO;
@@ -5689,3 +6162,20 @@ int main(void) {
 
     return 0;
 }
+
+/*
+
+Atualização e Controlos do Modo Editor
+
+• F1: Alterna entre FASE_A_JOGAR e FASE_EDITOR a qualquer momento (testa o nível imediatamente onde o cursor está).
+• W/A/S/D + Espaço/Ctrl: Move o cursor 3D livremente relativo à câmara.
+• Tab / 1–9: Muda a categoria do objeto a colocar.
+• R: Alterna o subtipo (ex.: Normal, Gelo, Elástica, Frágil, Cíclica, etc.).
+• Enter / E: Coloca o objeto na posição do cursor.
+• Backspace / X: Remove o último objeto dessa categoria.
+• Setas / PageUp / PageDown: Redimensiona a plataforma selecionada.
+• [ / ]: Seleciona a plataforma anterior/seguinte; T roda a plataforma.
+• G: Ativa/desativa o alinhamento à grelha (0.5 unidades).
+• F5: Exporta o nível completo para nivel_exportado.c.
+
+*/
