@@ -4615,20 +4615,86 @@ static void renderizar_triângulo_objeto(
     }
 }
 
-static void renderizar_cena_objetos(Tela *tela, const Modelador *modelador, Matriz4 vp) {
+static bool objeto_obter_aabb_local(Objeto_3D *obj, bool aplicar_espelho, Eixo_Gizmo eixo_espelho, Caixa_AABB *caixa_saída) {
+    if (!obj || obj->malha.contagem_triângulos == 0) {
+        return false;
+    }
+
+    malha_garantir_bvh(&obj->malha);
+    if (obj->malha.bvh.contagem_nós == 0) {
+        return false;
+    }
+
+    Caixa_AABB caixa = obj->malha.bvh.nós[0].caixa;
+    if (aplicar_espelho) {
+        Vetor3 min_esp = vetor3_espelhar(caixa.mínimo, eixo_espelho);
+        Vetor3 máx_esp = vetor3_espelhar(caixa.máximo, eixo_espelho);
+        caixa = aabb_expandir_ponto(caixa, min_esp);
+        caixa = aabb_expandir_ponto(caixa, máx_esp);
+    }
+
+    *caixa_saída = caixa;
+    return true;
+}
+
+static bool aabb_visível_no_frustum(Caixa_AABB caixa, Matriz4 mvp) {
+    const Vetor3 cantos[8] = {
+        { caixa.mínimo.x, caixa.mínimo.y, caixa.mínimo.z },
+        { caixa.máximo.x, caixa.mínimo.y, caixa.mínimo.z },
+        { caixa.mínimo.x, caixa.máximo.y, caixa.mínimo.z },
+        { caixa.máximo.x, caixa.máximo.y, caixa.mínimo.z },
+        { caixa.mínimo.x, caixa.mínimo.y, caixa.máximo.z },
+        { caixa.máximo.x, caixa.mínimo.y, caixa.máximo.z },
+        { caixa.mínimo.x, caixa.máximo.y, caixa.máximo.z },
+        { caixa.máximo.x, caixa.máximo.y, caixa.máximo.z }
+    };
+
+    Vetor4 clip[8];
+    for (int i = 0; i < 8; ++i) {
+        clip[i] = matriz4_multiplicar_vetor4(mvp, (Vetor4){ cantos[i].x, cantos[i].y, cantos[i].z, 1.0f });
+    }
+
+    for (int plano = 0; plano < 6; ++plano) {
+        int fora = 0;
+        for (int i = 0; i < 8; ++i) {
+            if (clip_avaliar_plano(clip[i], plano) < 0.0f) {
+                fora++;
+            }
+        }
+        if (fora == 8) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+static bool objeto_visível_no_frustum(Objeto_3D *obj, Matriz4 mvp, bool aplicar_espelho, Eixo_Gizmo eixo_espelho) {
+    Caixa_AABB caixa_local = { 0 };
+    if (!objeto_obter_aabb_local(obj, aplicar_espelho, eixo_espelho, &caixa_local)) {
+        return false;
+    }
+    return aabb_visível_no_frustum(caixa_local, mvp);
+}
+
+static void renderizar_cena_objetos(Tela *tela, Modelador *modelador, Matriz4 vp) {
     const Objeto_3D *ativo = modelador_objeto_ativo_const(modelador);
 
     for (size_t o = 0; o < modelador->contagem_objetos; ++o) {
-        const Objeto_3D *obj = &modelador->objetos[o];
+        Objeto_3D *obj = &modelador->objetos[o];
         if (!obj->visível) {
             continue;
         }
 
         Matriz4 mat_modelo = objeto_matriz_modelo(obj);
-        Matriz4 mat_rot = objeto_matriz_rotação(obj);
         Matriz4 mvp = matriz4_multiplicar(mat_modelo, vp);
         bool aplicar_espelho = (obj == ativo) && modelador->espelho.ativo;
 
+        if (!objeto_visível_no_frustum(obj, mvp, aplicar_espelho, modelador->espelho.eixo)) {
+            continue;
+        }
+
+        Matriz4 mat_rot = objeto_matriz_rotação(obj);
         for (size_t i = 0; i < obj->malha.contagem_triângulos; ++i) {
             renderizar_triângulo_objeto(tela, modelador, obj, mvp, mat_modelo, mat_rot, obj->malha.triângulos[i], false);
             if (aplicar_espelho) {
