@@ -387,6 +387,15 @@ typedef struct {
     size_t último_índice_clicado_outliner;
 } Aplicação;
 
+typedef struct {
+    int32_t y_início;
+    int32_t y_fim;
+    float x_esq;
+    float dx_esq;
+    float x_dir;
+    float dx_dir;
+} Faixa_Scanline;
+
 constexpr double PI = 3.14159265358979323846;
 constexpr double DOIS_PI = 6.28318530717958647692;
 constexpr double MEIO_PI = 1.57079632679489661923;
@@ -3868,29 +3877,89 @@ static uint32_t viewport_largura_útil(const Tela *tela) {
     return tela->largura - (uint32_t)LARGURA_PAINEL_LATERAL;
 }
 
+static bool calcular_intervalo_x_scanline(
+    Faixa_Scanline faixa,
+    int32_t y,
+    int32_t larg_vp,
+    int32_t *x_início_saída,
+    int32_t *x_fim_saída
+) {
+    float t = ((float)y + 0.5f) - (float)faixa.y_início;
+    float xa = faixa.x_esq + t * faixa.dx_esq;
+    float xb = faixa.x_dir + t * faixa.dx_dir;
+
+    if (xa > xb) {
+        float temp = xa;
+        xa = xb;
+        xb = temp;
+    }
+
+    int32_t x0 = matemática_chão(xa);
+    int32_t x1 = matemática_teto(xb);
+    if (x0 < 0) x0 = 0;
+    if (x1 >= larg_vp) x1 = larg_vp - 1;
+
+    *x_início_saída = x0;
+    *x_fim_saída = x1;
+    return x0 <= x1;
+}
+
+static size_t construir_faixas_scanline(
+    Vetor4 v0,
+    Vetor4 v1,
+    Vetor4 v2,
+    int32_t altura_tela,
+    Faixa_Scanline faixas[2]
+) {
+    Vetor4 pts[3] = { v0, v1, v2 };
+    if (pts[0].y > pts[1].y) { Vetor4 t = pts[0]; pts[0] = pts[1]; pts[1] = t; }
+    if (pts[1].y > pts[2].y) { Vetor4 t = pts[1]; pts[1] = pts[2]; pts[2] = t; }
+    if (pts[0].y > pts[1].y) { Vetor4 t = pts[0]; pts[0] = pts[1]; pts[1] = t; }
+
+    float dy_total = pts[2].y - pts[0].y;
+    if (dy_total <= ÉPSILON) return 0;
+
+    float dx_longo = (pts[2].x - pts[0].x) / dy_total;
+    size_t contagem = 0;
+
+    for (int parte = 0; parte < 2; ++parte) {
+        Vetor4 a = pts[parte];
+        Vetor4 b = pts[parte + 1];
+        float dy = b.y - a.y;
+        if (dy <= ÉPSILON) continue;
+
+        int32_t y0 = matemática_chão(a.y);
+        int32_t y1 = matemática_teto(b.y) - 1;
+        if (y0 < 0) y0 = 0;
+        if (y1 >= altura_tela) y1 = altura_tela - 1;
+        if (y0 > y1) continue;
+
+        float dx_curto = (b.x - a.x) / dy;
+        float avanço_longo = (float)y0 - pts[0].y;
+        float avanço_curto = (float)y0 - a.y;
+
+        faixas[contagem++] = (Faixa_Scanline){
+            .y_início = y0,
+            .y_fim = y1,
+            .x_esq = pts[0].x + avanço_longo * dx_longo,
+            .dx_esq = dx_longo,
+            .x_dir = a.x + avanço_curto * dx_curto,
+            .dx_dir = dx_curto
+        };
+    }
+    return contagem;
+}
+
 void tela_desenhar_triângulo(Tela *tela, Vetor4 v0, Vetor4 v1, Vetor4 v2, Cor_RGBA cor_base, float intensidade_luz) {
     float área = função_aresta(v0.x, v0.y, v1.x, v1.y, v2.x, v2.y);
-    if (área <= ÉPSILON) {
-        return;
-    }
+    if (área <= ÉPSILON) return;
+
+    Faixa_Scanline lista_faixas[2];
+    size_t total_faixas = construir_faixas_scanline(v0, v1, v2, (int32_t)tela->altura, lista_faixas);
+    if (total_faixas == 0) return;
 
     float inv_área = 1.0f / área;
     int32_t larg_vp = (int32_t)viewport_largura_útil(tela);
-
-    int32_t mín_x = matemática_chão(matemática_mínimo(v0.x, matemática_mínimo(v1.x, v2.x)));
-    int32_t mín_y = matemática_chão(matemática_mínimo(v0.y, matemática_mínimo(v1.y, v2.y)));
-    int32_t máx_x = matemática_teto(matemática_máximo(v0.x, matemática_máximo(v1.x, v2.x)));
-    int32_t máx_y = matemática_teto(matemática_máximo(v0.y, matemática_máximo(v1.y, v2.y)));
-
-    if (mín_x < 0) mín_x = 0;
-    if (mín_y < 0) mín_y = 0;
-    if (máx_x >= larg_vp) máx_x = larg_vp - 1;
-    if (máx_y >= (int32_t)tela->altura) máx_y = (int32_t)tela->altura - 1;
-
-    if (mín_x > máx_x || mín_y > máx_y) {
-        return;
-    }
-
     float luz = matemática_limitar(intensidade_luz, 0.15f, 1.0f);
     Cor_RGBA cor_final = {
         .r = (uint8_t)((float)cor_base.r * luz),
@@ -3899,40 +3968,33 @@ void tela_desenhar_triângulo(Tela *tela, Vetor4 v0, Vetor4 v1, Vetor4 v2, Cor_R
         .a = cor_base.a
     };
 
-    float passo_x0 = v2.y - v1.y, passo_y0 = v1.x - v2.x;
-    float passo_x1 = v0.y - v2.y, passo_y1 = v2.x - v0.x;
-    float passo_x2 = v1.y - v0.y, passo_y2 = v0.x - v1.x;
-
-    float px_inicial = (float)mín_x + 0.5f;
-    float py_inicial = (float)mín_y + 0.5f;
-
-    float linha_w0 = função_aresta(v1.x, v1.y, v2.x, v2.y, px_inicial, py_inicial);
-    float linha_w1 = função_aresta(v2.x, v2.y, v0.x, v0.y, px_inicial, py_inicial);
-    float linha_w2 = função_aresta(v0.x, v0.y, v1.x, v1.y, px_inicial, py_inicial);
-
-    float z0_norm = v0.z * inv_área;
-    float z1_norm = v1.z * inv_área;
-    float z2_norm = v2.z * inv_área;
-
+    float passo_x0 = v2.y - v1.y, passo_x1 = v0.y - v2.y, passo_x2 = v1.y - v0.y;
+    float z0_norm = v0.z * inv_área, z1_norm = v1.z * inv_área, z2_norm = v2.z * inv_área;
     float passo_zx = passo_x0 * z0_norm + passo_x1 * z1_norm + passo_x2 * z2_norm;
-    float passo_zy = passo_y0 * z0_norm + passo_y1 * z1_norm + passo_y2 * z2_norm;
-    float linha_z  = linha_w0 * z0_norm + linha_w1 * z1_norm + linha_w2 * z2_norm;
 
-    for (int32_t y = mín_y; y <= máx_y; ++y) {
-        float w0 = linha_w0, w1 = linha_w1, w2 = linha_w2, z = linha_z;
-        size_t deslocamento_linha = (size_t)y * (size_t)tela->largura;
+    for (size_t f = 0; f < total_faixas; ++f) {
+        for (int32_t y = lista_faixas[f].y_início; y <= lista_faixas[f].y_fim; ++y) {
+            int32_t x0 = 0, x1 = 0;
+            if (!calcular_intervalo_x_scanline(lista_faixas[f], y, larg_vp, &x0, &x1)) continue;
 
-        for (int32_t x = mín_x; x <= máx_x; ++x) {
-            if (w0 >= 0.0f && w1 >= 0.0f && w2 >= 0.0f && z >= 0.0f && z <= 1.0f) {
-                size_t índice = deslocamento_linha + (size_t)x;
-                if (z < tela->profundidade[índice]) {
-                    tela->profundidade[índice] = z;
-                    tela->píxeis[índice] = cor_final.valor;
+            float px = (float)x0 + 0.5f, py = (float)y + 0.5f;
+            float w0 = função_aresta(v1.x, v1.y, v2.x, v2.y, px, py);
+            float w1 = função_aresta(v2.x, v2.y, v0.x, v0.y, px, py);
+            float w2 = função_aresta(v0.x, v0.y, v1.x, v1.y, px, py);
+            float z  = w0 * z0_norm + w1 * z1_norm + w2 * z2_norm;
+            size_t linha = (size_t)y * (size_t)tela->largura;
+
+            for (int32_t x = x0; x <= x1; ++x) {
+                if (w0 >= 0.0f && w1 >= 0.0f && w2 >= 0.0f && z >= 0.0f && z <= 1.0f) {
+                    size_t idx = linha + (size_t)x;
+                    if (z < tela->profundidade[idx]) {
+                        tela->profundidade[idx] = z;
+                        tela->píxeis[idx] = cor_final.valor;
+                    }
                 }
+                w0 += passo_x0; w1 += passo_x1; w2 += passo_x2; z += passo_zx;
             }
-            w0 += passo_x0; w1 += passo_x1; w2 += passo_x2; z += passo_zx;
         }
-        linha_w0 += passo_y0; linha_w1 += passo_y1; linha_w2 += passo_y2; linha_z += passo_zy;
     }
 }
 
@@ -4011,6 +4073,48 @@ static Interpolador_Suave preparar_interpolador_suave(
     return it;
 }
 
+static void preencher_linha_triângulo_suave(
+    Tela *tela,
+    Interpolador_Suave it,
+    int32_t y,
+    int32_t x0,
+    int32_t x1,
+    Cor_RGBA cor_base,
+    Vetor3 dir_luz
+) {
+    float w0 = it.linha_w0, w1 = it.linha_w1, w2 = it.linha_w2;
+    float z = it.linha_z, inv_w = it.linha_inv_w;
+    Vetor3 n_sobre_w = it.linha_n;
+    size_t linha = (size_t)y * (size_t)tela->largura;
+
+    for (int32_t x = x0; x <= x1; ++x) {
+        if (w0 >= 0.0f && w1 >= 0.0f && w2 >= 0.0f && z >= 0.0f && z <= 1.0f && inv_w > ÉPSILON) {
+            size_t idx = linha + (size_t)x;
+            if (z < tela->profundidade[idx]) {
+                Vetor3 n = vetor3_escalar(n_sobre_w, 1.0f / inv_w);
+                float comp_sq = n.x * n.x + n.y * n.y + n.z * n.z;
+                float difusa = 0.0f;
+                if (comp_sq > ÉPSILON * ÉPSILON) {
+                    float prod = n.x * dir_luz.x + n.y * dir_luz.y + n.z * dir_luz.z;
+                    if (prod > 0.0f) difusa = prod * matemática_inverso_raiz_quadrada(comp_sq);
+                }
+                float luz = matemática_limitar(0.25f + 0.75f * difusa, 0.25f, 1.0f);
+                Cor_RGBA cor_final = {
+                    .r = (uint8_t)((float)cor_base.r * luz),
+                    .g = (uint8_t)((float)cor_base.g * luz),
+                    .b = (uint8_t)((float)cor_base.b * luz),
+                    .a = cor_base.a
+                };
+                tela->profundidade[idx] = z;
+                tela->píxeis[idx] = cor_final.valor;
+            }
+        }
+        w0 += it.passo_x0; w1 += it.passo_x1; w2 += it.passo_x2;
+        z += it.passo_zx; inv_w += it.passo_inv_wx;
+        n_sobre_w = vetor3_somar(n_sobre_w, it.passo_nx);
+    }
+}
+
 void tela_desenhar_triângulo_suave(
     Tela *tela,
     VérticeProjetado v0,
@@ -4020,78 +4124,25 @@ void tela_desenhar_triângulo_suave(
     Vetor3 dir_luz
 ) {
     float área = função_aresta(v0.ecrã.x, v0.ecrã.y, v1.ecrã.x, v1.ecrã.y, v2.ecrã.x, v2.ecrã.y);
-    if (área <= ÉPSILON) {
-        return;
-    }
+    if (área <= ÉPSILON) return;
 
+    Faixa_Scanline lista_faixas[2];
+    size_t total_faixas = construir_faixas_scanline(v0.ecrã, v1.ecrã, v2.ecrã, (int32_t)tela->altura, lista_faixas);
+    if (total_faixas == 0) return;
+
+    float inv_área = 1.0f / área;
     int32_t larg_vp = (int32_t)viewport_largura_útil(tela);
-    int32_t mín_x = matemática_chão(matemática_mínimo(v0.ecrã.x, matemática_mínimo(v1.ecrã.x, v2.ecrã.x)));
-    int32_t mín_y = matemática_chão(matemática_mínimo(v0.ecrã.y, matemática_mínimo(v1.ecrã.y, v2.ecrã.y)));
-    int32_t máx_x = matemática_teto(matemática_máximo(v0.ecrã.x, matemática_máximo(v1.ecrã.x, v2.ecrã.x)));
-    int32_t máx_y = matemática_teto(matemática_máximo(v0.ecrã.y, matemática_máximo(v1.ecrã.y, v2.ecrã.y)));
 
-    if (mín_x < 0) mín_x = 0;
-    if (mín_y < 0) mín_y = 0;
-    if (máx_x >= larg_vp) máx_x = larg_vp - 1;
-    if (máx_y >= (int32_t)tela->altura) máx_y = (int32_t)tela->altura - 1;
+    for (size_t f = 0; f < total_faixas; ++f) {
+        for (int32_t y = lista_faixas[f].y_início; y <= lista_faixas[f].y_fim; ++y) {
+            int32_t x0 = 0, x1 = 0;
+            if (!calcular_intervalo_x_scanline(lista_faixas[f], y, larg_vp, &x0, &x1)) continue;
 
-    if (mín_x > máx_x || mín_y > máx_y) {
-        return;
-    }
-
-    Interpolador_Suave it = preparar_interpolador_suave(
-        v0, v1, v2, 1.0f / área, (float)mín_x + 0.5f, (float)mín_y + 0.5f
-    );
-
-    float r_base = (float)cor_base.r;
-    float g_base = (float)cor_base.g;
-    float b_base = (float)cor_base.b;
-
-    for (int32_t y = mín_y; y <= máx_y; ++y) {
-        float w0 = it.linha_w0, w1 = it.linha_w1, w2 = it.linha_w2;
-        float z = it.linha_z, inv_w = it.linha_inv_w;
-        Vetor3 n_sobre_w = it.linha_n;
-        size_t deslocamento_linha = (size_t)y * (size_t)tela->largura;
-
-        for (int32_t x = mín_x; x <= máx_x; ++x) {
-            if (w0 >= 0.0f && w1 >= 0.0f && w2 >= 0.0f && z >= 0.0f && z <= 1.0f && inv_w > ÉPSILON) {
-                size_t índice = deslocamento_linha + (size_t)x;
-                if (z < tela->profundidade[índice]) {
-                    float w_píxel = 1.0f / inv_w;
-                    Vetor3 n = vetor3_escalar(n_sobre_w, w_píxel);
-                    float comp_sq = n.x * n.x + n.y * n.y + n.z * n.z;
-                    float difusa = 0.0f;
-
-                    if (comp_sq > ÉPSILON * ÉPSILON) {
-                        float prod = n.x * dir_luz.x + n.y * dir_luz.y + n.z * dir_luz.z;
-                        if (prod > 0.0f) {
-                            difusa = prod * matemática_inverso_raiz_quadrada(comp_sq);
-                        }
-                    }
-
-                    float luz = 0.25f + 0.75f * difusa;
-                    if (luz > 1.0f) luz = 1.0f;
-
-                    Cor_RGBA cor_final = {
-                        .r = (uint8_t)(r_base * luz),
-                        .g = (uint8_t)(g_base * luz),
-                        .b = (uint8_t)(b_base * luz),
-                        .a = cor_base.a
-                    };
-
-                    tela->profundidade[índice] = z;
-                    tela->píxeis[índice] = cor_final.valor;
-                }
-            }
-
-            w0 += it.passo_x0; w1 += it.passo_x1; w2 += it.passo_x2;
-            z += it.passo_zx; inv_w += it.passo_inv_wx;
-            n_sobre_w.x += it.passo_nx.x; n_sobre_w.y += it.passo_nx.y; n_sobre_w.z += it.passo_nx.z;
+            Interpolador_Suave it = preparar_interpolador_suave(
+                v0, v1, v2, inv_área, (float)x0 + 0.5f, (float)y + 0.5f
+            );
+            preencher_linha_triângulo_suave(tela, it, y, x0, x1, cor_base, dir_luz);
         }
-
-        it.linha_w0 += it.passo_y0; it.linha_w1 += it.passo_y1; it.linha_w2 += it.passo_y2;
-        it.linha_z += it.passo_zy; it.linha_inv_w += it.passo_inv_wy;
-        it.linha_n.x += it.passo_ny.x; it.linha_n.y += it.passo_ny.y; it.linha_n.z += it.passo_ny.z;
     }
 }
 
@@ -4234,41 +4285,38 @@ void tela_desenhar_triângulo_transparente(
     uint8_t opacidade
 ) {
     float área = função_aresta(v0.x, v0.y, v1.x, v1.y, v2.x, v2.y);
-    if (área <= ÉPSILON || opacidade == 0) {
-        return;
-    }
+    if (área <= ÉPSILON || opacidade == 0) return;
+
+    Faixa_Scanline lista_faixas[2];
+    size_t total_faixas = construir_faixas_scanline(v0, v1, v2, (int32_t)tela->altura, lista_faixas);
+    if (total_faixas == 0) return;
 
     float inv_área = 1.0f / área;
     int32_t larg_vp = (int32_t)viewport_largura_útil(tela);
-    int32_t mín_x = matemática_chão(matemática_mínimo(v0.x, matemática_mínimo(v1.x, v2.x)));
-    int32_t mín_y = matemática_chão(matemática_mínimo(v0.y, matemática_mínimo(v1.y, v2.y)));
-    int32_t máx_x = matemática_teto(matemática_máximo(v0.x, matemática_máximo(v1.x, v2.x)));
-    int32_t máx_y = matemática_teto(matemática_máximo(v0.y, matemática_máximo(v1.y, v2.y)));
-
-    if (mín_x < 0) mín_x = 0;
-    if (mín_y < 0) mín_y = 0;
-    if (máx_x >= larg_vp) máx_x = larg_vp - 1;
-    if (máx_y >= (int32_t)tela->altura) máx_y = (int32_t)tela->altura - 1;
-
     float luz = matemática_limitar(intensidade_luz, 0.15f, 1.0f);
     uint32_t r_frente = (uint32_t)((float)cor_base.r * luz);
     uint32_t g_frente = (uint32_t)((float)cor_base.g * luz);
     uint32_t b_frente = (uint32_t)((float)cor_base.b * luz);
-    uint32_t alfa = (uint32_t)opacidade;
-    uint32_t inv_alfa = 255U - alfa;
+    uint32_t alfa = (uint32_t)opacidade, inv_alfa = 255U - alfa;
 
-    for (int32_t y = mín_y; y <= máx_y; ++y) {
-        size_t linha = (size_t)y * (size_t)tela->largura;
-        float py = (float)y + 0.5f;
-        for (int32_t x = mín_x; x <= máx_x; ++x) {
-            float px = (float)x + 0.5f;
-            float w0 = função_aresta(v1.x, v1.y, v2.x, v2.y, px, py) * inv_área;
-            float w1 = função_aresta(v2.x, v2.y, v0.x, v0.y, px, py) * inv_área;
-            float w2 = função_aresta(v0.x, v0.y, v1.x, v1.y, px, py) * inv_área;
+    float passo_x0 = v2.y - v1.y, passo_x1 = v0.y - v2.y, passo_x2 = v1.y - v0.y;
+    float z0_norm = v0.z * inv_área, z1_norm = v1.z * inv_área, z2_norm = v2.z * inv_área;
+    float passo_zx = passo_x0 * z0_norm + passo_x1 * z1_norm + passo_x2 * z2_norm;
 
-            if (w0 >= 0.0f && w1 >= 0.0f && w2 >= 0.0f) {
-                float z = w0 * v0.z + w1 * v1.z + w2 * v2.z;
-                if (z >= 0.0f && z <= 1.0f) {
+    for (size_t f = 0; f < total_faixas; ++f) {
+        for (int32_t y = lista_faixas[f].y_início; y <= lista_faixas[f].y_fim; ++y) {
+            int32_t x0 = 0, x1 = 0;
+            if (!calcular_intervalo_x_scanline(lista_faixas[f], y, larg_vp, &x0, &x1)) continue;
+
+            float px = (float)x0 + 0.5f, py = (float)y + 0.5f;
+            float w0 = função_aresta(v1.x, v1.y, v2.x, v2.y, px, py);
+            float w1 = função_aresta(v2.x, v2.y, v0.x, v0.y, px, py);
+            float w2 = função_aresta(v0.x, v0.y, v1.x, v1.y, px, py);
+            float z  = w0 * z0_norm + w1 * z1_norm + w2 * z2_norm;
+            size_t linha = (size_t)y * (size_t)tela->largura;
+
+            for (int32_t x = x0; x <= x1; ++x) {
+                if (w0 >= 0.0f && w1 >= 0.0f && w2 >= 0.0f && z >= 0.0f && z <= 1.0f) {
                     Cor_RGBA fundo = { .valor = tela->píxeis[linha + (size_t)x] };
                     Cor_RGBA mistura = {
                         .r = (uint8_t)((r_frente * alfa + (uint32_t)fundo.r * inv_alfa) / 255U),
@@ -4278,6 +4326,7 @@ void tela_desenhar_triângulo_transparente(
                     };
                     tela->píxeis[linha + (size_t)x] = mistura.valor;
                 }
+                w0 += passo_x0; w1 += passo_x1; w2 += passo_x2; z += passo_zx;
             }
         }
     }
