@@ -443,6 +443,9 @@ typedef struct {
     Câmara câmara;
     Matriz4 projeção;
     float tempo_decorrido;
+
+    float intensidade_tremor;
+    float flash_dano;
 } EstadoJogo;
 
 typedef struct {
@@ -3725,6 +3728,125 @@ static void renderizar_tirolesas(
     }
 }
 
+static float calcular_fator_borda_ecrã(float nx, float ny, float intensidade_vinheta) {
+    float dist_quad = nx * nx + ny * ny;
+    float vinheta = 1.0f - intensidade_vinheta * dist_quad * 0.42f;
+    return limitar(vinheta, 0.35f, 1.0f);
+}
+
+static void aplicar_pós_processamento_linha(
+    uint32_t* destino_linha,
+    const uint32_t* origem_linha,
+    int largura,
+    float ny,
+    int desvio_cromático,
+    uint32_t cor_aura,
+    float pulso_aura,
+    float flash_dano
+) {
+    float inv_meia_larg = 2.0f / (float)largura;
+    uint32_t ar = (cor_aura >> 24) & 0xFFu;
+    uint32_t ag = (cor_aura >> 16) & 0xFFu;
+    uint32_t ab = (cor_aura >>  8) & 0xFFu;
+
+    for (int x = 0; x < largura; x++) {
+        float nx = (float)x * inv_meia_larg - 1.0f;
+        float dist_borda = limitar((nx * nx + ny * ny) * 0.55f, 0.0f, 1.0f);
+
+        int xr = x + desvio_cromático;
+        int xb = x - desvio_cromático;
+        if (xr >= largura) xr = largura - 1;
+        if (xb < 0)        xb = 0;
+
+        uint32_t r = (origem_linha[xr] >> 24) & 0xFFu;
+        uint32_t g = (origem_linha[x]  >> 16) & 0xFFu;
+        uint32_t b = (origem_linha[xb] >>  8) & 0xFFu;
+
+        float vinheta = calcular_fator_borda_ecrã(nx, ny, 0.65f);
+        float rf = (float)r * vinheta;
+        float gf = (float)g * vinheta;
+        float bf = (float)b * vinheta;
+
+        if (pulso_aura > 0.001f) {
+            float m = pulso_aura * dist_borda;
+            rf += ((float)ar - rf) * m;
+            gf += ((float)ag - gf) * m;
+            bf += ((float)ab - bf) * m;
+        }
+
+        if (flash_dano > 0.001f) {
+            float m = flash_dano * (0.25f + 0.75f * dist_borda);
+            rf += (230.0f - rf) * m;
+            gf += (57.0f  - gf) * m;
+            bf += (70.0f  - bf) * m;
+        }
+
+        uint32_t ro = (uint32_t)limitar(rf, 0.0f, 255.0f);
+        uint32_t go = (uint32_t)limitar(gf, 0.0f, 255.0f);
+        uint32_t bo = (uint32_t)limitar(bf, 0.0f, 255.0f);
+        destino_linha[x] = (ro << 24) | (go << 16) | (bo << 8) | 0xFFu;
+    }
+}
+
+static void aplicar_pós_processamento_ecrã(Tela* tela, const EstadoJogo* jogo) {
+    constexpr int LARGURA_MÁX_LINHA = 2048;
+    if (tela->largura > LARGURA_MÁX_LINHA || tela->largura <= 0 || tela->altura <= 0) {
+        return;
+    }
+
+    uint32_t linha_temp[LARGURA_MÁX_LINHA];
+
+    int desvio_cromático = 0;
+    uint32_t cor_aura    = 0x00000000u;
+    float pulso_aura     = 0.0f;
+
+    if (jogo->powerup_ativo != POWERUP_NENHUM) {
+        cor_aura = obter_cor_powerup(jogo->powerup_ativo);
+        float onda = 0.5f + 0.5f * matemática_seno(jogo->tempo_decorrido * 10.0f);
+        pulso_aura = 0.22f + 0.16f * onda;
+        desvio_cromático = (jogo->powerup_ativo == POWERUP_VELOCIDADE) ? 3 : 2;
+    }
+
+    if (jogo->flash_dano > 0.05f) {
+        int extra = (int)(jogo->flash_dano * 5.0f);
+        if (extra > desvio_cromático) desvio_cromático = extra;
+    }
+
+    int tremor_x = 0;
+    int tremor_y = 0;
+    if (jogo->intensidade_tremor > 0.001f) {
+        float amp = jogo->intensidade_tremor * 14.0f;
+        tremor_x = (int)(matemática_seno(jogo->tempo_decorrido * 73.0f) * amp);
+        tremor_y = (int)(matemática_cosseno(jogo->tempo_decorrido * 61.0f) * amp);
+    }
+
+    float inv_meia_alt = 2.0f / (float)tela->altura;
+    int y_início = (tremor_y > 0) ? (tela->altura - 1) : 0;
+    int y_fim    = (tremor_y > 0) ? -1 : tela->altura;
+    int y_passo  = (tremor_y > 0) ? -1 : 1;
+
+    for (int y = y_início; y != y_fim; y += y_passo) {
+        int y_orig = y - tremor_y;
+        if (y_orig < 0) y_orig = 0;
+        if (y_orig >= tela->altura) y_orig = tela->altura - 1;
+
+        const uint32_t* src = tela->píxeis + (size_t)y_orig * (size_t)tela->largura;
+        for (int x = 0; x < tela->largura; x++) {
+            int x_orig = x - tremor_x;
+            if (x_orig < 0) x_orig = 0;
+            if (x_orig >= tela->largura) x_orig = tela->largura - 1;
+            linha_temp[x] = src[x_orig];
+        }
+
+        float ny = (float)y * inv_meia_alt - 1.0f;
+        uint32_t* dst = tela->píxeis + (size_t)y * (size_t)tela->largura;
+        aplicar_pós_processamento_linha(
+            dst, linha_temp, tela->largura, ny,
+            desvio_cromático, cor_aura, pulso_aura, jogo->flash_dano
+        );
+    }
+}
+
 static void aplicar_dano_jogador(
     EstadoJogo* jogo,
     SistemaÁudio* áudio,
@@ -3736,6 +3858,8 @@ static void aplicar_dano_jogador(
     jogo->vidas--;
     jogo->jogador.agarrado_borda = false;
     jogo->jogador.na_tirolesa    = false;
+    jogo->intensidade_tremor     = 1.0f;
+    jogo->flash_dano             = 0.85f;
     emitir_partículas(jogo, jogo->jogador.posição, (Vetor3){ 0.0f, 2.5f, 0.0f }, 16, 0xE63946FF);
 
     if (jogo->vidas <= 0) {
@@ -4698,6 +4822,13 @@ void atualizar_jogo(
 ) {
     atualizar_parâmetros_música(jogo, áudio);
 
+    if (jogo->intensidade_tremor > 0.0f) {
+        jogo->intensidade_tremor = máximo(0.0f, jogo->intensidade_tremor - 2.8f * delta_tempo);
+    }
+    if (jogo->flash_dano > 0.0f) {
+        jogo->flash_dano = máximo(0.0f, jogo->flash_dano - 2.4f * delta_tempo);
+    }
+
     if (jogo->fase_atual != FASE_A_JOGAR) {
         atualizar_cena_fundo(jogo, delta_tempo);
         return;
@@ -4737,6 +4868,9 @@ void atualizar_jogo(
         Vetor3 pés = { jogo->jogador.posição.x, jogo->jogador.posição.y - jogo->jogador.tamanho.y, jogo->jogador.posição.z };
         emitir_partículas(jogo, pés, (Vetor3){ 0.0f, 0.5f, 0.0f }, 8, 0xF1FAEEFF);
         tocar_som(áudio, SOM_ATERRAGEM);
+        if (velocidade_y_antes < -13.0f) {
+            jogo->intensidade_tremor = máximo(jogo->intensidade_tremor, 0.35f);
+        }
     }
     if (estava_na_parede && !jogo->jogador.na_parede && jogo->jogador.tempo_salto_parede > 0.15f) {
         emitir_partículas(jogo, jogo->jogador.posição, vetor3_escalar(jogo->jogador.normal_parede, 2.0f), 6, 0xA8DADCFF);
@@ -5136,6 +5270,8 @@ void renderizar_jogo(Tela* tela, const EstadoJogo* jogo) {
     renderizar_partículas(tela, jogo->partículas, MÁX_PARTÍCULAS, vista_projeção, jogo->câmara.posição, DIREÇÃO_LUZ, jogo->cor_céu);
 
     renderizar_transparentes_ordenados(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
+
+    aplicar_pós_processamento_ecrã(tela, jogo);
 
     if (jogo->fase_atual == FASE_A_JOGAR) {
         renderizar_hud(tela, jogo);
