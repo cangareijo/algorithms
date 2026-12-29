@@ -447,6 +447,7 @@ double calculate_tsp_tour_weight(const Graph *g);
 double calculate_fractional_chromatic_number(const Graph *g);
 double calculate_fractional_chromatic_index(const Graph *g);
 double calculate_fractional_clique_number(const Graph *g);
+
 double calculateWeightedEccentricity(const Graph *g, unsigned v);
 double getNormalizedInDegree(const Graph *g, unsigned v);
 double getNormalizedOutDegree(const Graph *g, unsigned v);
