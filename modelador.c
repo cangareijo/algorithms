@@ -687,47 +687,6 @@ Vetor4 vetor4_interpolar(Vetor4 a, Vetor4 b, float t) {
     };
 }
 
-static size_t recortar_triângulo_plano_próximo(
-    const VérticeClip entrada[3],
-    float plano_próximo,
-    VérticeClip saída[4]
-) {
-    size_t contagem_saída = 0;
-
-    for (size_t i = 0; i < 3; ++i) {
-        VérticeClip atual = entrada[i];
-        VérticeClip anterior = entrada[(i + 2) % 3];
-
-        float dist_atual = atual.pos.w - plano_próximo;
-        float dist_anterior = anterior.pos.w - plano_próximo;
-
-        bool atual_dentro = (dist_atual >= 0.0f) && (atual.pos.z >= 0.0f);
-        bool anterior_dentro = (dist_anterior >= 0.0f) && (anterior.pos.z >= 0.0f);
-
-        if (atual_dentro != anterior_dentro) {
-            float denom = dist_anterior - dist_atual;
-            float t = (matemática_absoluto(denom) > ÉPSILON) ? (dist_anterior / denom) : 0.0f;
-            t = matemática_limitar(t, 0.0f, 1.0f);
-
-            Vetor3 n_interp = vetor3_somar(
-                vetor3_escalar(anterior.normal, 1.0f - t),
-                vetor3_escalar(atual.normal, t)
-            );
-
-            saída[contagem_saída++] = (VérticeClip){
-                .pos = vetor4_interpolar(anterior.pos, atual.pos, t),
-                .normal = vetor3_normalizar(n_interp)
-            };
-        }
-
-        if (atual_dentro) {
-            saída[contagem_saída++] = atual;
-        }
-    }
-
-    return contagem_saída;
-}
-
 /* --- Operações com Matriz4 (Row-Major) --- */
 
 Matriz4 matriz4_identidade(void) {
@@ -4136,74 +4095,79 @@ void tela_desenhar_triângulo_suave(
     }
 }
 
+static float clip_avaliar_plano(Vetor4 pos, int plano) {
+    switch (plano) {
+        case 0: return pos.w + pos.x; /* Esquerda: x >= -w */
+        case 1: return pos.w - pos.x; /* Direita:  x <=  w */
+        case 2: return pos.w + pos.y; /* Base:     y >= -w */
+        case 3: return pos.w - pos.y; /* Topo:     y <=  w */
+        case 4: return pos.z;         /* Próximo:  z >=  0 */
+        default: return pos.w - pos.z; /* Distante: z <=  w */
+    }
+}
+
+static bool clip_segmento_homogéneo(Vetor4 *c0, Vetor4 *c1) {
+    float t0 = 0.0f;
+    float t1 = 1.0f;
+    Vetor4 delta = {
+        c1->x - c0->x,
+        c1->y - c0->y,
+        c1->z - c0->z,
+        c1->w - c0->w
+    };
+
+    for (int plano = 0; plano < 6; ++plano) {
+        float num = clip_avaliar_plano(*c0, plano);
+        float den = -clip_avaliar_plano(delta, plano);
+
+        if (matemática_absoluto(den) < ÉPSILON) {
+            if (num < 0.0f) return false;
+        } else {
+            float t = num / den;
+            if (den > 0.0f) {
+                if (t > t0) t0 = t;
+            } else {
+                if (t < t1) t1 = t;
+            }
+            if (t0 > t1) return false;
+        }
+    }
+
+    Vetor4 orig0 = *c0;
+    *c0 = vetor4_interpolar(orig0, *c1, t0);
+    *c1 = vetor4_interpolar(orig0, *c1, t1);
+    return true;
+}
+
 void tela_desenhar_segmento_3d(Tela *tela, Matriz4 vp, float plano_próximo, Vetor3 p0, Vetor3 p1, Cor_RGBA cor) {
+    (void)plano_próximo;
     Vetor4 clip0 = matriz4_multiplicar_vetor4(vp, (Vetor4){ p0.x, p0.y, p0.z, 1.0f });
     Vetor4 clip1 = matriz4_multiplicar_vetor4(vp, (Vetor4){ p1.x, p1.y, p1.z, 1.0f });
 
-    if (clip0.w <= plano_próximo && clip1.w <= plano_próximo) {
+    if (!clip_segmento_homogéneo(&clip0, &clip1)) {
         return;
     }
 
-    if (clip0.w <= plano_próximo) {
-        float t = (plano_próximo - clip0.w) / (clip1.w - clip0.w);
-        clip0.x += t * (clip1.x - clip0.x);
-        clip0.y += t * (clip1.y - clip0.y);
-        clip0.z += t * (clip1.z - clip0.z);
-        clip0.w = plano_próximo;
-    } else if (clip1.w <= plano_próximo) {
-        float t = (plano_próximo - clip1.w) / (clip0.w - clip1.w);
-        clip1.x += t * (clip0.x - clip1.x);
-        clip1.y += t * (clip0.y - clip1.y);
-        clip1.z += t * (clip0.z - clip1.z);
-        clip1.w = plano_próximo;
-    }
-
     uint32_t larg_vp = viewport_largura_útil(tela);
-    float inv_w0 = 1.0f / clip0.w;
-    float inv_w1 = 1.0f / clip1.w;
+    float inv_w0 = (matemática_absoluto(clip0.w) > ÉPSILON) ? (1.0f / clip0.w) : 0.0f;
+    float inv_w1 = (matemática_absoluto(clip1.w) > ÉPSILON) ? (1.0f / clip1.w) : 0.0f;
 
     float meia_largura = (float)larg_vp * 0.5f;
     float meia_altura  = (float)tela->altura * 0.5f;
 
-    float x0 = ((clip0.x * inv_w0) + 1.0f) * meia_largura;
-    float y0 = (1.0f - (clip0.y * inv_w0)) * meia_altura;
-    float z0 = clip0.z * inv_w0;
+    float vx0 = ((clip0.x * inv_w0) + 1.0f) * meia_largura;
+    float vy0 = (1.0f - (clip0.y * inv_w0)) * meia_altura;
+    float vz0 = matemática_limitar(clip0.z * inv_w0, 0.0f, 1.0f);
 
-    float x1 = ((clip1.x * inv_w1) + 1.0f) * meia_largura;
-    float y1 = (1.0f - (clip1.y * inv_w1)) * meia_altura;
-    float z1 = clip1.z * inv_w1;
+    float vx1 = ((clip1.x * inv_w1) + 1.0f) * meia_largura;
+    float vy1 = (1.0f - (clip1.y * inv_w1)) * meia_altura;
+    float vz1 = matemática_limitar(clip1.z * inv_w1, 0.0f, 1.0f);
 
-    float dx = x1 - x0, dy = y1 - y0, dz = z1 - z0;
-    float t_mín = 0.0f, t_máx = 1.0f;
-
-    const float máx_x = (float)larg_vp - 1.0f;
-    const float máx_y = (float)tela->altura - 1.0f;
-
-    const float p[4] = { -dx, dx, -dy, dy };
-    const float q[4] = { x0, máx_x - x0, y0, máx_y - y0 };
-
-    for (int i = 0; i < 4; ++i) {
-        if (matemática_absoluto(p[i]) < ÉPSILON) {
-            if (q[i] < 0.0f) return;
-        } else {
-            float t = q[i] / p[i];
-            if (p[i] < 0.0f) {
-                if (t > t_mín) t_mín = t;
-            } else {
-                if (t < t_máx) t_máx = t;
-            }
-        }
-    }
-
-    if (t_mín > t_máx) return;
-
-    float vx0 = x0 + t_mín * dx, vy0 = y0 + t_mín * dy, vz0 = z0 + t_mín * dz;
-    float vx1 = x0 + t_máx * dx, vy1 = y0 + t_máx * dy, vz1 = z0 + t_máx * dz;
     float vdx = vx1 - vx0, vdy = vy1 - vy0, vdz = vz1 - vz0;
-
     float passos = matemática_máximo(matemática_absoluto(vdx), matemática_absoluto(vdy));
+
     if (passos < 1.0f) {
-        tela_desenhar_píxel(tela, (int32_t)vx0, (int32_t)vy0, vz0, cor);
+        tela_desenhar_píxel_limite_x(tela, (int32_t)vx0, (int32_t)vy0, vz0, cor, (int32_t)larg_vp);
         return;
     }
 
@@ -4212,7 +4176,7 @@ void tela_desenhar_segmento_3d(Tela *tela, Matriz4 vp, float plano_próximo, Vet
 
     int32_t total_passos = (int32_t)passos;
     for (int32_t i = 0; i <= total_passos; ++i) {
-        tela_desenhar_píxel(tela, (int32_t)x, (int32_t)y, z, cor);
+        tela_desenhar_píxel_limite_x(tela, (int32_t)x, (int32_t)y, z, cor, (int32_t)larg_vp);
         x += inc_x; y += inc_y; z += inc_z;
     }
 }
@@ -4425,6 +4389,76 @@ static void renderizar_grelha(Tela *tela, Matriz4 vp, float plano_próximo) {
     }
 }
 
+static size_t clip_contra_plano_único(
+    const VérticeClip *entrada,
+    size_t contagem_entrada,
+    int plano,
+    VérticeClip *saída
+) {
+    if (contagem_entrada == 0) return 0;
+    size_t contagem_saída = 0;
+
+    for (size_t i = 0; i < contagem_entrada; ++i) {
+        VérticeClip atual = entrada[i];
+        VérticeClip anterior = entrada[(i + contagem_entrada - 1) % contagem_entrada];
+
+        float dist_atual = clip_avaliar_plano(atual.pos, plano);
+        float dist_anterior = clip_avaliar_plano(anterior.pos, plano);
+
+        bool atual_dentro = dist_atual >= 0.0f;
+        bool anterior_dentro = dist_anterior >= 0.0f;
+
+        if (atual_dentro != anterior_dentro) {
+            float denom = dist_anterior - dist_atual;
+            float t = (matemática_absoluto(denom) > ÉPSILON) ? (dist_anterior / denom) : 0.0f;
+            t = matemática_limitar(t, 0.0f, 1.0f);
+
+            Vetor3 n_interp = vetor3_somar(
+                vetor3_escalar(anterior.normal, 1.0f - t),
+                vetor3_escalar(atual.normal, t)
+            );
+
+            saída[contagem_saída++] = (VérticeClip){
+                .pos = vetor4_interpolar(anterior.pos, atual.pos, t),
+                .normal = vetor3_normalizar(n_interp)
+            };
+        }
+
+        if (atual_dentro) {
+            saída[contagem_saída++] = atual;
+        }
+    }
+
+    return contagem_saída;
+}
+
+static size_t recortar_triângulo_frustum(
+    const VérticeClip entrada[3],
+    VérticeClip saída[9]
+) {
+    VérticeClip buffer_a[9];
+    VérticeClip buffer_b[9];
+
+    for (size_t i = 0; i < 3; ++i) {
+        buffer_a[i] = entrada[i];
+    }
+
+    size_t contagem = 3;
+    for (int plano = 0; plano < 6; ++plano) {
+        if ((plano & 1) == 0) {
+            contagem = clip_contra_plano_único(buffer_a, contagem, plano, buffer_b);
+        } else {
+            contagem = clip_contra_plano_único(buffer_b, contagem, plano, buffer_a);
+        }
+        if (contagem < 3) return 0;
+    }
+
+    for (size_t i = 0; i < contagem; ++i) {
+        saída[i] = buffer_a[i];
+    }
+    return contagem;
+}
+
 static void renderizar_triângulo_objeto(
     Tela *tela,
     const Modelador *modelador,
@@ -4480,8 +4514,8 @@ static void renderizar_triângulo_objeto(
         { matriz4_multiplicar_vetor4(mvp, (Vetor4){ v2.posição.x, v2.posição.y, v2.posição.z, 1.0f }), transformar_direção(mat_rot, v2.normal) }
     };
 
-    VérticeClip recortados[4];
-    size_t total_vértices = recortar_triângulo_plano_próximo(entrada, câmara->plano_próximo, recortados);
+    VérticeClip recortados[9];
+    size_t total_vértices = recortar_triângulo_frustum(entrada, recortados);
     if (total_vértices < 3) return;
 
     for (size_t t = 1; t + 1 < total_vértices; ++t) {
@@ -4489,10 +4523,10 @@ static void renderizar_triângulo_objeto(
         VérticeProjetado proj[3];
 
         for (size_t k = 0; k < 3; ++k) {
-            float inv_w = 1.0f / c[k].pos.w;
+            float inv_w = (matemática_absoluto(c[k].pos.w) > ÉPSILON) ? (1.0f / c[k].pos.w) : 0.0f;
             proj[k].ecrã.x = ((c[k].pos.x * inv_w) + 1.0f) * (larg_vp * 0.5f);
             proj[k].ecrã.y = (1.0f - (c[k].pos.y * inv_w)) * ((float)tela->altura * 0.5f);
-            proj[k].ecrã.z = c[k].pos.z * inv_w;
+            proj[k].ecrã.z = matemática_limitar(c[k].pos.z * inv_w, 0.0f, 1.0f);
             proj[k].ecrã.w = c[k].pos.w;
             proj[k].inv_w  = inv_w;
             proj[k].normal = c[k].normal;
@@ -4521,7 +4555,9 @@ static void renderizar_triângulo_objeto(
             float z1_a = matemática_máximo(0.0f, proj[1].ecrã.z - 0.0005f);
             float z2_a = matemática_máximo(0.0f, proj[2].ecrã.z - 0.0005f);
 
-            tela_desenhar_linha_z(tela, x0, y0, z0_a, x1, y1, z1_a, cor_aresta);
+            if (t == 1) {
+                tela_desenhar_linha_z(tela, x0, y0, z0_a, x1, y1, z1_a, cor_aresta);
+            }
             tela_desenhar_linha_z(tela, x1, y1, z1_a, x2, y2, z2_a, cor_aresta);
             if (t + 2 == total_vértices) {
                 tela_desenhar_linha_z(tela, x2, y2, z2_a, x0, y0, z0_a, cor_aresta);
