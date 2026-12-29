@@ -261,6 +261,7 @@ typedef struct {
 typedef struct {
     uint32_t* píxeis;       // Buffer de cor RGBA8888
     float* profundidade;    // Z-Buffer
+    uint32_t* linha_pós;    // Buffer auxiliar dinâmico para pós-processamento
     int largura;
     int altura;
 } Tela;
@@ -3257,6 +3258,68 @@ static void desenhar_dois_dígitos_2d(Tela* tela, int valor, int x, int y, int e
     desenhar_dígito_2d(tela, v % 10, x + 4 * escala, y, escala, cor);
 }
 
+static bool redimensionar_tela(
+    Tela* tela,
+    SDL_Renderer* renderizador,
+    SDL_Texture** textura,
+    EstadoJogo* jogo,
+    int nova_largura,
+    int nova_altura
+) {
+    if (nova_largura <= 0 || nova_altura <= 0) {
+        return true;
+    }
+    if (tela->largura == nova_largura && tela->altura == nova_altura && *textura != NULL) {
+        return true;
+    }
+
+    size_t total_píxeis = (size_t)nova_largura * (size_t)nova_altura;
+    uint32_t* novos_píxeis    = realloc(tela->píxeis, total_píxeis * sizeof(uint32_t));
+    float* nova_profundidade  = realloc(tela->profundidade, total_píxeis * sizeof(float));
+    uint32_t* nova_linha_pós  = realloc(tela->linha_pós, (size_t)nova_largura * sizeof(uint32_t));
+
+    if (!novos_píxeis || !nova_profundidade || !nova_linha_pós) {
+        if (novos_píxeis)      tela->píxeis       = novos_píxeis;
+        if (nova_profundidade) tela->profundidade = nova_profundidade;
+        if (nova_linha_pós)    tela->linha_pós    = nova_linha_pós;
+        return false;
+    }
+
+    SDL_Texture* nova_textura = SDL_CreateTexture(
+        renderizador,
+        SDL_PIXELFORMAT_RGBA8888,
+        SDL_TEXTUREACCESS_STREAMING,
+        nova_largura,
+        nova_altura
+    );
+    if (!nova_textura) {
+        tela->píxeis       = novos_píxeis;
+        tela->profundidade = nova_profundidade;
+        tela->linha_pós    = nova_linha_pós;
+        return false;
+    }
+
+    if (*textura) {
+        SDL_DestroyTexture(*textura);
+    }
+
+    *textura           = nova_textura;
+    tela->píxeis       = novos_píxeis;
+    tela->profundidade = nova_profundidade;
+    tela->linha_pós    = nova_linha_pós;
+    tela->largura      = nova_largura;
+    tela->altura       = nova_altura;
+
+    jogo->projeção = matriz4_projeção_perspetiva(
+        jogo->câmara.campo_visão,
+        (float)nova_largura / (float)nova_altura,
+        jogo->câmara.plano_próximo,
+        jogo->câmara.plano_distante
+    );
+
+    return true;
+}
+
 static void renderizar_hud(Tela* tela, const EstadoJogo* jogo) {
     // Painel esquerdo: vidas, colecionáveis, pontuação e chaves
     desenhar_retângulo_2d(tela, 16, 16, 206, 76, 0x1D3557FF);
@@ -3935,12 +3998,9 @@ static void aplicar_pós_processamento_linha(
 }
 
 static void aplicar_pós_processamento_ecrã(Tela* tela, const EstadoJogo* jogo) {
-    constexpr int LARGURA_MÁX_LINHA = 2048;
-    if (tela->largura > LARGURA_MÁX_LINHA || tela->largura <= 0 || tela->altura <= 0) {
+    if (!tela->linha_pós || tela->largura <= 0 || tela->altura <= 0) {
         return;
     }
-
-    uint32_t linha_temp[LARGURA_MÁX_LINHA];
 
     int desvio_cromático = 0;
     uint32_t cor_aura    = 0x00000000u;
@@ -3981,13 +4041,13 @@ static void aplicar_pós_processamento_ecrã(Tela* tela, const EstadoJogo* jogo)
             int x_orig = x - tremor_x;
             if (x_orig < 0) x_orig = 0;
             if (x_orig >= tela->largura) x_orig = tela->largura - 1;
-            linha_temp[x] = src[x_orig];
+            tela->linha_pós[x] = src[x_orig];
         }
 
         float ny = (float)y * inv_meia_alt - 1.0f;
         uint32_t* dst = tela->píxeis + (size_t)y * (size_t)tela->largura;
         aplicar_pós_processamento_linha(
-            dst, linha_temp, tela->largura, ny,
+            dst, tela->linha_pós, tela->largura, ny,
             desvio_cromático, cor_aura, pulso_aura, jogo->flash_dano
         );
     }
@@ -5514,31 +5574,31 @@ static void executar_passo_simulação(
 }
 
 int main(void) {
-    constexpr int LARGURA = 800;
-    constexpr int ALTURA  = 600;
+    constexpr int LARGURA_INICIAL = 800;
+    constexpr int ALTURA_INICIAL  = 600;
 
     if (!SDL_Init(SDL_INIT_VIDEO)) return 1;
 
     SistemaÁudio áudio = {0};
     inicializar_áudio(&áudio);
 
-    SDL_Window* janela = SDL_CreateWindow("Plataformas 3D - C23", LARGURA, ALTURA, 0);
+    SDL_Window* janela = SDL_CreateWindow(
+        "Plataformas 3D - C23",
+        LARGURA_INICIAL,
+        ALTURA_INICIAL,
+        SDL_WINDOW_RESIZABLE
+    );
     SDL_Renderer* renderizador = janela ? SDL_CreateRenderer(janela, NULL) : NULL;
-    SDL_Texture* textura = renderizador ? SDL_CreateTexture(
-        renderizador, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_STREAMING, LARGURA, ALTURA
-    ) : NULL;
+    SDL_Texture* textura       = NULL;
+    Tela tela                  = {0};
+    EstadoJogo jogo            = {0};
 
-    size_t total_píxeis = (size_t)LARGURA * (size_t)ALTURA;
-    Tela tela = {
-        .píxeis       = malloc(total_píxeis * sizeof(uint32_t)),
-        .profundidade = malloc(total_píxeis * sizeof(float)),
-        .largura      = LARGURA,
-        .altura       = ALTURA
-    };
+    inicializar_nível(&jogo, LARGURA_INICIAL, ALTURA_INICIAL);
 
-    if (!textura || !tela.píxeis || !tela.profundidade) {
+    if (!renderizador || !redimensionar_tela(&tela, renderizador, &textura, &jogo, LARGURA_INICIAL, ALTURA_INICIAL)) {
         free(tela.píxeis);
         free(tela.profundidade);
+        free(tela.linha_pós);
         libertar_áudio(&áudio);
         if (textura) SDL_DestroyTexture(textura);
         if (renderizador) SDL_DestroyRenderer(renderizador);
@@ -5546,9 +5606,6 @@ int main(void) {
         SDL_Quit();
         return 1;
     }
-
-    EstadoJogo jogo = {0};
-    inicializar_nível(&jogo, LARGURA, ALTURA);
 
     uint64_t tempo_anterior = SDL_GetTicksNS();
     float acumulador_tempo  = 0.0f;
@@ -5567,6 +5624,11 @@ int main(void) {
                 jogo.câmara.arfagem -= evento.motion.yrel * SENSIBILIDADE_RATO;
                 jogo.câmara.arfagem = limitar(jogo.câmara.arfagem, -1.35f, 0.65f);
             }
+            if (evento.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
+                if (!redimensionar_tela(&tela, renderizador, &textura, &jogo, evento.window.data1, evento.window.data2)) {
+                    a_correr = false;
+                }
+            }
             if (evento.type == SDL_EVENT_QUIT) {
                 a_correr = false;
             }
@@ -5577,16 +5639,19 @@ int main(void) {
 
         const bool* estado_teclado = SDL_GetKeyboardState(NULL);
         executar_passo_simulação(&jogo, estado_teclado, &áudio, &acumulador_tempo, delta_tempo);
-        renderizar_jogo(&tela, &jogo);
 
-        SDL_UpdateTexture(textura, NULL, tela.píxeis, LARGURA * (int)sizeof(uint32_t));
-        SDL_RenderClear(renderizador);
-        SDL_RenderTexture(renderizador, textura, NULL, NULL);
-        SDL_RenderPresent(renderizador);
+        if (tela.largura > 0 && tela.altura > 0 && textura) {
+            renderizar_jogo(&tela, &jogo);
+            SDL_UpdateTexture(textura, NULL, tela.píxeis, tela.largura * (int)sizeof(uint32_t));
+            SDL_RenderClear(renderizador);
+            SDL_RenderTexture(renderizador, textura, NULL, NULL);
+            SDL_RenderPresent(renderizador);
+        }
     }
 
     free(tela.píxeis);
     free(tela.profundidade);
+    free(tela.linha_pós);
     libertar_áudio(&áudio);
     SDL_DestroyTexture(textura);
     SDL_DestroyRenderer(renderizador);
