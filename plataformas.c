@@ -94,6 +94,10 @@ typedef struct {
     bool a_planar;
     bool pode_planar;
 
+    bool agachado;
+    float tempo_agachado;
+    float altura_base;
+
     bool agarrado_borda;
     Vetor3 normal_borda;
     float tempo_largar_borda;
@@ -540,6 +544,8 @@ void resolver_colisões_jogador(Entidade* jogador, Entidade* plataformas, size_t
 void atualizar_física(
     Entidade* jogador,
     const bool* estado_teclado,
+    const Entidade* plataformas,
+    size_t total_plataformas,
     float guinada_câmara,
     TipoPowerUp powerup_ativo,
     SistemaÁudio* áudio,
@@ -1855,6 +1861,66 @@ static void atualizar_movimento_borda(
     (void)delta_tempo;
 }
 
+static bool pode_levantar_jogador(const Entidade* jogador, const Entidade* plataformas, size_t total_plataformas) {
+    float altura_original = (jogador->altura_base > 0.05f) ? jogador->altura_base : 0.5f;
+    float diferença = altura_original - jogador->tamanho.y;
+    if (diferença <= 0.001f) return true;
+
+    Entidade teste = *jogador;
+    teste.tamanho.y = altura_original;
+    teste.posição.y += diferença;
+
+    for (size_t i = 0; i < total_plataformas; i++) {
+        if (!plataformas[i].destruída && testar_colisão_obb_jogador(teste, plataformas[i]).colidiu) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static void atualizar_agachamento(
+    Entidade* jogador,
+    const bool* estado_teclado,
+    const Entidade* plataformas,
+    size_t total_plataformas,
+    float delta_tempo
+) {
+    constexpr float ALTURA_AGACHADO = 0.28f;
+
+    if (jogador->altura_base <= 0.05f) {
+        jogador->altura_base = jogador->tamanho.y;
+    }
+
+    bool quer_agachar = (estado_teclado[SDL_SCANCODE_LCTRL] || estado_teclado[SDL_SCANCODE_C]) &&
+                        !jogador->na_tirolesa &&
+                        !jogador->agarrado_borda;
+
+    if (quer_agachar) {
+        if (!jogador->agachado) {
+            float diff = jogador->altura_base - ALTURA_AGACHADO;
+            jogador->tamanho.y = ALTURA_AGACHADO;
+            if (jogador->no_chão) {
+                jogador->posição.y -= diff;
+            }
+            jogador->agachado = true;
+            jogador->tempo_agachado = 0.0f;
+        }
+        if (jogador->no_chão) {
+            jogador->tempo_agachado = mínimo(1.0f, jogador->tempo_agachado + delta_tempo);
+        }
+    } else if (jogador->agachado) {
+        if (pode_levantar_jogador(jogador, plataformas, total_plataformas)) {
+            float diff = jogador->altura_base - jogador->tamanho.y;
+            jogador->tamanho.y = jogador->altura_base;
+            if (jogador->no_chão) {
+                jogador->posição.y += diff;
+            }
+            jogador->agachado = false;
+            jogador->tempo_agachado = 0.0f;
+        }
+    }
+}
+
 static void atualizar_movimento_horizontal(
     Entidade* jogador,
     const bool* estado_teclado,
@@ -1864,6 +1930,10 @@ static void atualizar_movimento_horizontal(
     float delta_tempo
 ) {
     float mult_vel = (powerup_ativo == POWERUP_VELOCIDADE) ? 1.45f : 1.0f;
+    if (jogador->agachado && jogador->no_chão) {
+        mult_vel *= 0.45f;
+    }
+
     float velocidade_máxima = 7.0f * mult_vel;
     float aceleração_chão   = 55.0f * mult_vel;
     constexpr float ATRITO_CHÃO     = 65.0f;
@@ -2797,14 +2867,17 @@ void resolver_colisões_jogador(
 static void atualizar_salto(
     Entidade* jogador,
     const bool* estado_teclado,
+    const Entidade* plataformas,
+    size_t total_plataformas,
     TipoPowerUp powerup_ativo,
     SistemaÁudio* áudio,
     float delta_tempo
 ) {
-    constexpr float FORÇA_SALTO       = 12.0f;
-    constexpr float FORÇA_SALTO_DUPLO = 10.5f;
-    constexpr float IMPULSO_PAREDE_H  = 8.5f;
-    constexpr float IMPULSO_PAREDE_V  = 11.5f;
+    constexpr float FORÇA_SALTO        = 12.0f;
+    constexpr float FORÇA_SALTO_ALTURA = 15.8f;
+    constexpr float FORÇA_SALTO_DUPLO  = 10.5f;
+    constexpr float IMPULSO_PAREDE_H   = 8.5f;
+    constexpr float IMPULSO_PAREDE_V   = 11.5f;
 
     int max_saltos = saltos_aéreos_máximos(powerup_ativo);
 
@@ -2848,7 +2921,23 @@ static void atualizar_salto(
     bool pode_saltar_chão = jogador->no_chão || jogador->temporizador_coyote > 0.0f;
 
     if (jogador->temporizador_buffer_salto > 0.0f && pode_saltar_chão) {
-        jogador->velocidade.y              = FORÇA_SALTO;
+        float força = FORÇA_SALTO;
+        if (jogador->agachado) {
+            float carga = limitar(jogador->tempo_agachado / 0.25f, 0.35f, 1.0f);
+            força = FORÇA_SALTO + (FORÇA_SALTO_ALTURA - FORÇA_SALTO) * carga;
+            if (pode_levantar_jogador(jogador, plataformas, total_plataformas)) {
+                float altura_orig = (jogador->altura_base > 0.05f) ? jogador->altura_base : 0.5f;
+                jogador->posição.y += (altura_orig - jogador->tamanho.y);
+                jogador->tamanho.y = altura_orig;
+                jogador->agachado = false;
+            }
+            jogador->tempo_agachado = 0.0f;
+            tocar_som(áudio, SOM_TRAMPOLIM);
+        } else {
+            tocar_som(áudio, SOM_SALTO);
+        }
+
+        jogador->velocidade.y              = força;
         jogador->no_chão                   = false;
         jogador->a_saltar                  = true;
         jogador->a_planar                  = false;
@@ -2856,7 +2945,6 @@ static void atualizar_salto(
         jogador->saltos_restantes          = max_saltos;
         jogador->temporizador_coyote       = 0.0f;
         jogador->temporizador_buffer_salto = 0.0f;
-        tocar_som(áudio, SOM_SALTO);
     } else if (jogador->temporizador_buffer_salto > 0.0f && jogador->na_parede && jogador->tempo_salto_parede <= 0.0f) {
         jogador->velocidade.x              = jogador->normal_parede.x * IMPULSO_PAREDE_H;
         jogador->velocidade.y              = IMPULSO_PAREDE_V;
@@ -2899,13 +2987,16 @@ static void atualizar_salto(
 void atualizar_física(
     Entidade* jogador,
     const bool* estado_teclado,
+    const Entidade* plataformas,
+    size_t total_plataformas,
     float guinada_câmara,
     TipoPowerUp powerup_ativo,
     SistemaÁudio* áudio,
     float delta_tempo
 ) {
+    atualizar_agachamento(jogador, estado_teclado, plataformas, total_plataformas, delta_tempo);
     atualizar_movimento_horizontal(jogador, estado_teclado, guinada_câmara, powerup_ativo, áudio, delta_tempo);
-    atualizar_salto(jogador, estado_teclado, powerup_ativo, áudio, delta_tempo);
+    atualizar_salto(jogador, estado_teclado, plataformas, total_plataformas, powerup_ativo, áudio, delta_tempo);
     aplicar_gravidade_e_integrar(jogador, delta_tempo);
 }
 
@@ -4711,7 +4802,9 @@ static void atualizar_animação_jogador(
     bool aterrou_agora = (!estava_no_chão && jogador->no_chão && velocidade_y_antes < -2.5f);
 
     if (saltou_agora) {
-        jogador->escala_visual = (Vetor3){ 0.76f, 1.34f, 0.76f };
+        float esticar = (jogador->velocidade.y > 13.5f) ? 1.52f : 1.34f;
+        float estreitar = (jogador->velocidade.y > 13.5f) ? 0.68f : 0.76f;
+        jogador->escala_visual = (Vetor3){ estreitar, esticar, estreitar };
     } else if (aterrou_agora) {
         float impacto = limitar(valor_absoluto(velocidade_y_antes) / 22.0f, 0.15f, 1.0f);
         jogador->escala_visual = (Vetor3){
@@ -4722,7 +4815,9 @@ static void atualizar_animação_jogador(
     }
 
     float alvo_y = 1.0f;
-    if (jogador->a_planar) {
+    if (jogador->agachado) {
+        alvo_y = 0.88f - 0.10f * limitar(jogador->tempo_agachado / 0.25f, 0.0f, 1.0f);
+    } else if (jogador->a_planar) {
         alvo_y = 0.72f + 0.05f * matemática_seno(jogador->fase_corrida + 10.0f);
     } else if (!jogador->no_chão) {
         alvo_y = 1.0f + limitar(valor_absoluto(jogador->velocidade.y) * 0.016f, 0.0f, 0.24f);
@@ -4847,7 +4942,7 @@ void atualizar_jogo(
 
     atualizar_interruptores(jogo, áudio, delta_tempo);
     atualizar_plataformas(jogo->plataformas, jogo->total_plataformas, jogo->tempo_decorrido, delta_tempo);
-    atualizar_física(&jogo->jogador, estado_teclado, jogo->câmara.guinada, jogo->powerup_ativo, áudio, delta_tempo);
+    atualizar_física(&jogo->jogador, estado_teclado, jogo->plataformas, jogo->total_plataformas, jogo->câmara.guinada, jogo->powerup_ativo, áudio, delta_tempo);
     atualizar_tirolesas(jogo, áudio, delta_tempo);
     atualizar_ventoinhas(jogo, delta_tempo);
     atualizar_powerups(jogo, áudio, delta_tempo);
