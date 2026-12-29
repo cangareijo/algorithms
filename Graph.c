@@ -149,6 +149,13 @@ bool is_dag(const Graph *g);
 bool is_line_graph(const Graph *g);
 bool is_series_parallel(const Graph *g);
 bool is_triangle_free(const Graph *g);
+bool is_simple_undirected(const Graph *g);
+bool is_cubic_planar(const Graph *g);
+bool is_distance_hereditary(const Graph *g);
+bool is_unit_disk_graph(const Graph *g);
+bool is_circle_graph(const Graph *g);
+bool is_apex_graph(const Graph *g);
+bool is_halin_graph(const Graph *g);
 
 bool is_clique(const Graph *g, const bool *set);
 bool is_maximal_clique(const Graph *g, const bool *set);
@@ -165,7 +172,7 @@ bool is_totally_dominated_vertex(const Graph *g, const bool *set, unsigned v);
 bool is_clique_extension(const Graph *g, const bool *set, unsigned v);
 bool is_roman_dominating_set(const Graph *g, const char *set);
 bool is_roman_dominated_vertex(const Graph *g, const char *set, unsigned v);
-bool isKRegular(const Graph *g, unsigned k);
+bool is_k_regular(const Graph *g, unsigned k);
 bool is_k_connected(const Graph *g, unsigned k);
 bool is_isolated(const Graph *g, unsigned v);
 bool is_source(const Graph *g, unsigned v);
@@ -287,7 +294,8 @@ Graph *copy_graph(const Graph *g);
 Graph *createTranspose(const Graph *g);
 Graph *createUnweighted(const Graph *g);
 Graph *createUndirected(const Graph *g);
-Graph *createComplement(const Graph *g);
+Graph *create_complement(const Graph *g);
+Graph *create_complement_undirected(const Graph *g);
 Graph *createDirectedLine(const Graph *g);
 Graph *createUndirectedLine(const Graph *g);
 Graph *createUnderlying(const Graph *g);
@@ -315,6 +323,7 @@ Graph *find_undirected_bridges(const Graph *g);
 Graph *create_transitive_reduction(const Graph *g);
 Graph *create_mycielskian(const Graph *g);
 Graph *createPower(const Graph *g, unsigned k);
+Graph *create_graph_without_vertex(const Graph *g, unsigned v);
 Graph *get_minimum_spanning_arborescence(const Graph *g, unsigned v);
 Graph *createVertexSubgraph(const Graph *g, const bool *set);
 Graph *createEdgeSubgraph(const Graph *g, const bool *set);
@@ -500,6 +509,7 @@ double calculate_graph_tenacity(const Graph *g);
 double calculate_scattering_number(const Graph *g);
 double calculate_estrada_index(const Graph *g);
 double calculate_balaban_j_index(const Graph *g);
+double calculate_harary_index(const Graph *g);
 double calculate_von_neumann_entropy(const Graph *g);
 double calculate_tsp_tour_weight(const Graph *g);
 double calculate_fractional_chromatic_number(const Graph *g);
@@ -1285,7 +1295,7 @@ bool is_edgeless(const Graph *g) {
 }
 
 bool is_regular(const Graph *g) {
-  return isKRegular(g, get_out_degree(g, 0));
+  return is_k_regular(g, get_out_degree(g, 0));
 }
 
 bool isComplete(const Graph *g) {
@@ -1517,7 +1527,7 @@ bool is_undirected_path_graph(const Graph *g) {
 }
 
 bool isCycleGraph(const Graph *g) {
-  return getSize(g) >= 3 && !has_self_loops(g) && !has_parallel_edges(g) && is_undirected(g) && is_weakly_connected(g) && isKRegular(g, 2);
+  return getSize(g) >= 3 && !has_self_loops(g) && !has_parallel_edges(g) && is_undirected(g) && is_weakly_connected(g) && is_k_regular(g, 2);
 }
 
 bool isStarGraph(const Graph *g) {
@@ -1598,7 +1608,7 @@ bool has_infinite_weights(const Graph *g) {
 }
 
 bool isCubic(const Graph *g) {
-  return isKRegular(g, 3);
+  return is_k_regular(g, 3);
 }
 
 bool has_directed_cycle(const Graph *g) {
@@ -1659,7 +1669,7 @@ bool is_pancyclic(const Graph *g) {
 
 bool is_self_complementary(const Graph *g) {
   if (!g) return false;
-  Graph *complement = createComplement(g);
+  Graph *complement = create_complement(g);
   if (!complement) return false;
   bool result = is_isomorphic(g, complement);
   delete_graph(complement);
@@ -1838,15 +1848,13 @@ bool is_outerplanar(const Graph *g) {
 }
 
 bool is_maximal_planar(const Graph *g) {
-  if (!is_valid(g) || !is_undirected(g)) return false;
-  if (has_self_loops(g) || has_parallel_edges(g)) return false;
+  if (!is_simple_undirected(g)) return false;
   if (g->size <= 2) return isComplete(g);
   return is_planar(g) && count_undirected_edges(g) == 3 * g->size - 6;
 }
 
 bool is_maximal_outerplanar(const Graph *g) {
-  if (!is_valid(g) || !is_undirected(g)) return false;
-  if (has_self_loops(g) || has_parallel_edges(g)) return false;
+  if (!is_simple_undirected(g)) return false;
   if (g->size <= 1) return true;
   return is_outerplanar(g) && count_undirected_edges(g) == 2 * g->size - 3;
 }
@@ -2016,14 +2024,12 @@ bool is_panconnected(const Graph *g) {
 }
 
 bool is_cactus(const Graph *g) {
-  if (!is_valid(g) || !is_undirected(g) || !is_weakly_connected(g) || has_self_loops(g) || has_parallel_edges(g))
-    return false;
+  if (!is_simple_undirected(g) || !is_weakly_connected(g)) return false;
   return count_simple_cycles(g) == count_undirected_edges(g) + 1 - g->size;
 }
 
 bool is_split_graph(const Graph *g) {
-  if (!is_valid(g) || !is_undirected(g)) return false;
-  if (has_self_loops(g) || has_parallel_edges(g)) return false;
+  if (!is_simple_undirected(g)) return false;
   unsigned n = g->size;
   if (n <= 2) return true;
 
@@ -2072,8 +2078,7 @@ static bool orient_and_propagate(unsigned n, bool adj[n][n], int dir[n][n], unsi
 }
 
 bool is_comparability_graph(const Graph *g) {
-  if (!is_valid(g) || !is_undirected(g)) return false;
-  if (has_self_loops(g) || has_parallel_edges(g)) return false;
+  if (!is_simple_undirected(g)) return false;
   unsigned n = g->size;
   if (n <= 2) return true;
 
@@ -2104,8 +2109,7 @@ bool is_comparability_graph(const Graph *g) {
 }
 
 bool is_threshold_graph(const Graph *g) {
-  if (!is_valid(g) || !is_undirected(g)) return false;
-  if (has_self_loops(g) || has_parallel_edges(g)) return false;
+  if (!is_simple_undirected(g)) return false;
   unsigned n = g->size;
   if (n <= 1) return true;
 
@@ -2133,13 +2137,12 @@ bool is_threshold_graph(const Graph *g) {
 }
 
 bool is_strongly_regular(const Graph *g) {
-  if (!is_valid(g) || !is_undirected(g)) return false;
-  if (has_self_loops(g) || has_parallel_edges(g)) return false;
+  if (!is_simple_undirected(g)) return false;
   unsigned n = g->size;
   if (n < 3) return false;
 
   unsigned k = get_out_degree(g, 0);
-  if (k == 0 || k >= n - 1 || !isKRegular(g, k)) return false;
+  if (k == 0 || k >= n - 1 || !is_k_regular(g, k)) return false;
 
   unsigned lambda = UINT_MAX;
   unsigned mu = UINT_MAX;
@@ -2188,8 +2191,7 @@ bool is_dag(const Graph *g) {
 }
 
 bool is_line_graph(const Graph *g) {
-  if (!is_valid(g) || !is_undirected(g)) return false;
-  if (has_self_loops(g) || has_parallel_edges(g)) return false;
+  if (!is_simple_undirected(g)) return false;
   if (g->size <= 3) return true;
 
   // Beineke's 9 forbidden induced subgraphs:
@@ -2321,6 +2323,490 @@ bool is_series_parallel(const Graph *g) {
 
 bool is_triangle_free(const Graph *g) {
   return is_valid(g) && countTriangles(g) == 0;
+}
+
+bool is_simple_undirected(const Graph *g) {
+  return is_valid(g) && is_undirected(g) && !has_self_loops(g) && !has_parallel_edges(g);
+}
+
+bool is_cubic_planar(const Graph *g) {
+  return is_simple_undirected(g) && g->size > 0 && is_k_regular(g, 3) && is_planar(g);
+}
+
+bool is_distance_hereditary(const Graph *g) {
+  if (!is_simple_undirected(g)) return false;
+
+  unsigned n = g->size;
+  if (n <= 4) return true;
+
+  bool active[n];
+  for (unsigned i = 0; i < n; i++) active[i] = true;
+
+  unsigned remaining = n;
+  while (remaining > 1) {
+    bool reduced = false;
+
+    for (unsigned u = 0; u < n && !reduced; u++) {
+      if (!active[u]) continue;
+
+      // Count active neighbors of u
+      unsigned deg_u = 0;
+      for (unsigned w = 0; w < n; w++)
+        if (active[w] && has_undirected_edge(g, u, w)) deg_u++;
+
+      // Isolated or pendant vertex (degree 0 or 1 in active subgraph)
+      if (deg_u <= 1) {
+        active[u] = false;
+        remaining--;
+        reduced = true;
+        break;
+      }
+
+      // Check if u has an active twin v (false twin or true twin)
+      for (unsigned v = u + 1; v < n; v++) {
+        if (!active[v]) continue;
+
+        bool twin = true;
+        for (unsigned w = 0; w < n; w++) {
+          if (!active[w] || w == u || w == v) continue;
+          if (has_undirected_edge(g, u, w) != has_undirected_edge(g, v, w)) {
+            twin = false;
+            break;
+          }
+        }
+
+        if (twin) {
+          active[v] = false;
+          remaining--;
+          reduced = true;
+          break;
+        }
+      }
+    }
+
+    if (!reduced) return false;
+  }
+
+  return true;
+}
+
+static double udg_dist_sq(double x1, double y1, double x2, double y2) {
+  double dx = x1 - x2;
+  double dy = y1 - y2;
+  return dx * dx + dy * dy;
+}
+
+static bool udg_is_valid_realization(const Graph *g, const double *x, const double *y) {
+  const double eps = 1e-6;
+  for (unsigned u = 0; u < g->size; u++) {
+    for (unsigned v = u + 1; v < g->size; v++) {
+      double d2 = udg_dist_sq(x[u], y[u], x[v], y[v]);
+      bool adj = has_undirected_edge(g, u, v);
+      if (adj && d2 > 1.0 + eps) return false;
+      if (!adj && d2 <= 1.0 - eps) return false;
+    }
+  }
+  return true;
+}
+
+bool is_unit_disk_graph(const Graph *g) {
+  if (!is_simple_undirected(g)) return false;
+
+  unsigned n = g->size;
+  if (n <= 6) return true;
+
+  // Quick necessary filter: a unit disk graph is claw-6-free (no induced K_{1,6})
+  Graph *k16 = createStar(7);
+  if (k16) {
+    bool has_k16 = has_induced_subgraph(g, k16);
+    delete_graph(k16);
+    if (has_k16) return false;
+  }
+
+  // Multi-start spring/repulsion relaxation to find a unit-disk realization in R^2
+  const unsigned restarts = 40;
+  const unsigned max_steps = 4000;
+  const double margin = 0.02;
+
+  double x[n], y[n], fx[n], fy[n];
+  unsigned seed = 123456789u;
+
+  for (unsigned r = 0; r < restarts; r++) {
+    // Initialize points on a perturbed circle of radius ~0.6
+    for (unsigned i = 0; i < n; i++) {
+      seed = seed * 1664525u + 1013904223u;
+      double jitter_x = ((double)(seed & 0xFFFFu) / 65535.0 - 0.5) * 0.4;
+      seed = seed * 1664525u + 1013904223u;
+      double jitter_y = ((double)(seed & 0xFFFFu) / 65535.0 - 0.5) * 0.4;
+      double angle = (2.0 * 3.14159265358979323846 * (double)i) / (double)n;
+      x[i] = 0.6 * cos(angle) + jitter_x;
+      y[i] = 0.6 * sin(angle) + jitter_y;
+    }
+
+    for (unsigned step = 0; step < max_steps; step++) {
+      if (udg_is_valid_realization(g, x, y)) return true;
+
+      for (unsigned i = 0; i < n; i++) {
+        fx[i] = 0.0;
+        fy[i] = 0.0;
+      }
+
+      double lr = 0.08 * (1.0 - (double)step / (double)max_steps) + 0.002;
+      bool violated = false;
+
+      for (unsigned u = 0; u < n; u++) {
+        for (unsigned v = u + 1; v < n; v++) {
+          double dx = x[v] - x[u];
+          double dy = y[v] - y[u];
+          double d = sqrt(dx * dx + dy * dy);
+          if (d < 1e-9) {
+            dx = 1e-4;
+            dy = 0.0;
+            d = 1e-4;
+          }
+
+          bool adj = has_undirected_edge(g, u, v);
+          if (adj && d > 1.0 - margin) {
+            // Pull adjacent vertices inside unit distance
+            double push = d - (1.0 - margin);
+            fx[u] += push * (dx / d);
+            fy[u] += push * (dy / d);
+            fx[v] -= push * (dx / d);
+            fy[v] -= push * (dy / d);
+            violated = true;
+          } else if (!adj && d < 1.0 + margin) {
+            // Push non-adjacent vertices outside unit distance
+            double push = (1.0 + margin) - d;
+            fx[u] -= push * (dx / d);
+            fy[u] -= push * (dy / d);
+            fx[v] += push * (dx / d);
+            fy[v] += push * (dy / d);
+            violated = true;
+          }
+        }
+      }
+
+      if (!violated && udg_is_valid_realization(g, x, y)) return true;
+
+      for (unsigned i = 0; i < n; i++) {
+        x[i] += lr * fx[i];
+        y[i] += lr * fy[i];
+      }
+    }
+
+    if (udg_is_valid_realization(g, x, y)) return true;
+  }
+
+  return false;
+}
+
+static bool circle_graph_backtrack(
+    const Graph *g,
+    unsigned n,
+    unsigned pos,
+    int circle[2 * n],
+    int first_pos[n],
+    int second_pos[n],
+    unsigned next_vertex) {
+  if (pos == 2 * n) return true;
+
+  // Option 1: Close an already-opened chord v at position 'pos'
+  for (unsigned v = 0; v < next_vertex; v++) {
+    if (second_pos[v] != -1) continue;
+
+    // Verify intersection with every already-closed chord u:
+    // u and v alternate (interlace) iff first_pos[u] < first_pos[v] < second_pos[u] < pos
+    // (since first_pos[v] < pos and second_pos[u] < pos are already guaranteed).
+    bool ok = true;
+    for (unsigned u = 0; u < next_vertex; u++) {
+      if (u == v || second_pos[u] == -1) continue;
+      bool interlace = (first_pos[u] < first_pos[v] && first_pos[v] < second_pos[u]) ||
+                       (first_pos[v] < first_pos[u] && first_pos[u] < (int)pos);
+      if (interlace != has_undirected_edge(g, u, v)) {
+        ok = false;
+        break;
+      }
+    }
+
+    if (ok) {
+      circle[pos] = (int)v;
+      second_pos[v] = (int)pos;
+      if (circle_graph_backtrack(g, n, pos + 1, circle, first_pos, second_pos, next_vertex))
+        return true;
+      second_pos[v] = -1;
+      circle[pos] = -1;
+    }
+  }
+
+  // Option 2: Open the next unused vertex chord at position 'pos'
+  // (Symmetry breaking: first appearances of vertices always occur in order 0, 1, ..., n-1)
+  if (next_vertex < n) {
+    unsigned v = next_vertex;
+    circle[pos] = (int)v;
+    first_pos[v] = (int)pos;
+    if (circle_graph_backtrack(g, n, pos + 1, circle, first_pos, second_pos, next_vertex + 1))
+      return true;
+    first_pos[v] = -1;
+    circle[pos] = -1;
+  }
+
+  return false;
+}
+
+bool is_circle_graph(const Graph *g) {
+  if (!is_simple_undirected(g)) return false;
+
+  unsigned n = g->size;
+  if (n <= 5) return true;
+
+  int circle[2 * n];
+  int first_pos[n];
+  int second_pos[n];
+  for (unsigned i = 0; i < 2 * n; i++) circle[i] = -1;
+  for (unsigned i = 0; i < n; i++) {
+    first_pos[i] = -1;
+    second_pos[i] = -1;
+  }
+
+  return circle_graph_backtrack(g, n, 0, circle, first_pos, second_pos, 0);
+}
+
+bool is_apex_graph(const Graph *g) {
+  if (!is_valid(g)) return false;
+  if (g->size <= 5) return true;
+  if (is_planar(g)) return true;
+
+  for (unsigned v = 0; v < g->size; v++) {
+    Graph *sub = create_graph_without_vertex(g, v);
+    if (!sub) return false;
+
+    bool planar = is_planar(sub);
+    delete_graph(sub);
+
+    if (planar) return true;
+  }
+
+  return false;
+}
+
+static bool halin_is_valid_decomposition(const Graph *g, const bool *is_cycle_edge, unsigned m, const unsigned *eu, const unsigned *ev) {
+  unsigned n = g->size;
+  Graph *tree = create_graph(n);
+  Graph *cycle = create_graph(n);
+  if (!tree || !cycle) {
+    delete_graph(tree);
+    delete_graph(cycle);
+    return false;
+  }
+
+  for (unsigned e = 0; e < m; e++) {
+    if (is_cycle_edge[e])
+      add_undirected_edge(cycle, eu[e], ev[e]);
+    else
+      add_undirected_edge(tree, eu[e], ev[e]);
+  }
+
+  // 1. T must be an undirected tree with no vertices of degree 2
+  bool valid_tree = is_undirected_tree(tree);
+  unsigned leaf_count = 0;
+  bool is_leaf[n] = {};
+  if (valid_tree) {
+    for (unsigned v = 0; v < n; v++) {
+      unsigned d = get_out_degree(tree, v);
+      if (d == 2) {
+        valid_tree = false;
+        break;
+      }
+      if (d == 1) {
+        is_leaf[v] = true;
+        leaf_count++;
+      }
+    }
+  }
+
+  // 2. C must be a single cycle spanning all leaves of T (and no internal vertices of T)
+  bool valid_cycle = false;
+  if (valid_tree && leaf_count >= 3) {
+    Graph *cycle_sub = create_induced_subgraph(cycle, is_leaf);
+    bool no_internal_edges = true;
+    for (unsigned v = 0; v < n; v++)
+      if (!is_leaf[v] && get_out_degree(cycle, v) != 0) {
+        no_internal_edges = false;
+        break;
+      }
+
+    valid_cycle = no_internal_edges && cycle_sub && isCycleGraph(cycle_sub);
+    delete_graph(cycle_sub);
+  }
+
+  delete_graph(tree);
+  delete_graph(cycle);
+  return valid_tree && valid_cycle;
+}
+
+static bool halin_search_cycle_edges(
+    const Graph *g,
+    unsigned m,
+    const unsigned *eu,
+    const unsigned *ev,
+    unsigned idx,
+    unsigned chosen,
+    unsigned target_cycle_edges,
+    bool *is_cycle_edge) {
+  if (chosen == target_cycle_edges)
+    return halin_is_valid_decomposition(g, is_cycle_edge, m, eu, ev);
+  if (idx == m || chosen + (m - idx) < target_cycle_edges)
+    return false;
+
+  is_cycle_edge[idx] = true;
+  if (halin_search_cycle_edges(g, m, eu, ev, idx + 1, chosen + 1, target_cycle_edges, is_cycle_edge))
+    return true;
+
+  is_cycle_edge[idx] = false;
+  return halin_search_cycle_edges(g, m, eu, ev, idx + 1, chosen, target_cycle_edges, is_cycle_edge);
+}
+
+bool is_halin_graph(const Graph *g) {
+  if (!is_simple_undirected(g)) return false;
+
+  unsigned n = g->size;
+  if (n < 4) return false;
+
+  for (unsigned v = 0; v < n; v++)
+    if (get_out_degree(g, v) < 3) return false;
+
+  if (!is_planar(g) || !is_k_connected(g, 3)) return false;
+
+  unsigned m = count_undirected_edges(g);
+  if (m < n + 2 || m > 2 * n - 2) return false;
+
+  unsigned target_cycle_edges = m - (n - 1);
+  unsigned eu[m], ev[m];
+  unsigned e = 0;
+  for (unsigned u = 0; u < n; u++)
+    for (unsigned v = u + 1; v < n; v++)
+      if (has_undirected_edge(g, u, v)) {
+        eu[e] = u;
+        ev[e] = v;
+        e++;
+      }
+
+  bool is_cycle_edge[m] = {};
+  return halin_search_cycle_edges(g, m, eu, ev, 0, 0, target_cycle_edges, is_cycle_edge);
+}
+
+static bool toroidal_is_genus_at_most_one(
+    unsigned n,
+    unsigned m,
+    unsigned components,
+    const unsigned deg[n],
+    const unsigned rotation[n][n],
+    const unsigned dart_u[2 * m],
+    const unsigned dart_v[2 * m],
+    const unsigned dart_id[n][n]) {
+  unsigned next_dart[2 * m];
+  for (unsigned d = 0; d < 2 * m; d++) {
+    unsigned a = dart_u[d], b = dart_v[d];
+    unsigned pos = 0;
+    while (rotation[b][pos] != a) pos++;
+    unsigned c = rotation[b][(pos + 1) % deg[b]];
+    next_dart[d] = dart_id[b][c];
+  }
+
+  bool visited[2 * m] = {};
+  unsigned faces = 0;
+  for (unsigned d = 0; d < 2 * m; d++)
+    if (!visited[d]) {
+      faces++;
+      for (unsigned curr = d; !visited[curr]; curr = next_dart[curr])
+        visited[curr] = true;
+    }
+
+  // Euler's formula on an orientable surface of genus g_surf: V - E + F = 1 + C - 2 * g_surf
+  // For toroidal graphs (g_surf <= 1): V - E + F >= C - 1  <=>  n + faces + 1 >= m + components
+  return n + faces + 1 >= m + components;
+}
+
+static bool toroidal_search_rotations(
+    unsigned v,
+    unsigned pos,
+    unsigned n,
+    unsigned m,
+    unsigned components,
+    const unsigned deg[n],
+    const unsigned neighbors[n][n],
+    bool used[n][n],
+    unsigned rotation[n][n],
+    const unsigned dart_u[2 * m],
+    const unsigned dart_v[2 * m],
+    const unsigned dart_id[n][n]) {
+  if (v == n)
+    return toroidal_is_genus_at_most_one(n, m, components, deg, rotation, dart_u, dart_v, dart_id);
+
+  // Move to the next vertex once all neighbors of v are ordered
+  if (pos == deg[v])
+    return toroidal_search_rotations(v + 1, 0, n, m, components, deg, neighbors, used, rotation, dart_u, dart_v, dart_id);
+
+  // Symmetry breaking: fix rotation[v][0] = neighbors[v][0] for every vertex with deg[v] > 0
+  if (pos == 0) {
+    rotation[v][0] = neighbors[v][0];
+    used[v][0] = true;
+    bool ok = toroidal_search_rotations(v, 1, n, m, components, deg, neighbors, used, rotation, dart_u, dart_v, dart_id);
+    used[v][0] = false;
+    return ok;
+  }
+
+  for (unsigned i = 1; i < deg[v]; i++) {
+    if (used[v][i]) continue;
+    used[v][i] = true;
+    rotation[v][pos] = neighbors[v][i];
+    if (toroidal_search_rotations(v, pos + 1, n, m, components, deg, neighbors, used, rotation, dart_u, dart_v, dart_id))
+      return true;
+    used[v][i] = false;
+  }
+
+  return false;
+}
+
+bool is_toroidal(const Graph *g) {
+  if (!is_valid(g)) return false;
+  if (is_planar(g)) return true;
+
+  Graph *u = createUnderlying(g);
+  if (!u) return false;
+
+  unsigned n = u->size;
+  unsigned m = count_undirected_edges(u);
+  unsigned components = count_components(u);
+
+  // Necessary Euler edge bound for simple toroidal graphs: E <= 3 * (V - C + 1)
+  if (m > 3 * (n - components + 1)) {
+    delete_graph(u);
+    return false;
+  }
+
+  unsigned deg[n] = {};
+  unsigned neighbors[n][n];
+  unsigned dart_u[2 * m], dart_v[2 * m], dart_count = 0;
+  unsigned dart_id[n][n];
+
+  for (unsigned a = 0; a < n; a++) {
+    for (unsigned b = 0; b < n; b++) {
+      if (has_undirected_edge(u, a, b)) {
+        neighbors[a][deg[a]++] = b;
+        dart_u[dart_count] = a;
+        dart_v[dart_count] = b;
+        dart_id[a][b] = dart_count++;
+      }
+    }
+  }
+
+  bool used[n][n] = {};
+  unsigned rotation[n][n] = {};
+  bool result = toroidal_search_rotations(0, 0, n, m, components, deg, neighbors, used, rotation, dart_u, dart_v, dart_id);
+
+  delete_graph(u);
+  return result;
 }
 
 
@@ -2470,7 +2956,7 @@ bool is_roman_dominated_vertex(const Graph *g, const char *set, unsigned v) {
   return false;
 }
 
-bool isKRegular(const Graph *g, unsigned k) {
+bool is_k_regular(const Graph *g, unsigned k) {
   if (!g) return true;
   for (unsigned v = 0; v < g->size; v++)
     if (getInDegree(g, v) != k || get_out_degree(g, v) != k)
@@ -2883,8 +3369,8 @@ bool is_automorphism(const Graph *g, const unsigned *mapping) {
 }
 
 bool is_self_complement(const Graph *g, const unsigned *mapping) {
-  if (!is_valid(g) || has_self_loops(g) || has_parallel_edges(g)) return false;
-  Graph *complement = createComplement(g);
+  if (!is_simple_undirected(g)) return false;
+  Graph *complement = create_complement(g);
   if (!complement) return false;
   bool result = is_isomorphism(g, complement, mapping);
   delete_graph(complement);
@@ -4041,14 +4527,32 @@ static void graph_to_canonical_string_recursive(const Graph *g, unsigned *permut
   return g2;
 }
 
-[[nodiscard]] Graph *createComplement(const Graph *g) {
+[[nodiscard]] Graph *create_complement(const Graph *g) {
   if (!g) return nullptr;
-  Graph *g2 = create_graph(g->size);
+
+  Graph *c = create_graph(g->size);
+  if (!c) return nullptr;
+
   for (unsigned u = 0; u < g->size; u++)
     for (unsigned v = 0; v < g->size; v++)
       if (u != v && !has_directed_edge(g, u, v))
-        add_directed_edge(g2, u, v);
-  return g2;
+        add_directed_edge(c, u, v);
+
+  return c;
+}
+
+[[nodiscard]] Graph *create_complement_undirected(const Graph *g) {
+  if (!is_valid(g)) return nullptr;
+
+  Graph *c = create_graph(g->size);
+  if (!c) return nullptr;
+
+  for (unsigned u = 0; u < g->size; u++)
+    for (unsigned v = u + 1; v < g->size; v++)
+      if (!has_directed_edge(g, u, v) && !has_directed_edge(g, v, u))
+        add_undirected_edge(c, u, v);
+
+  return c;
 }
 
 [[nodiscard]] Graph *createDirectedLine(const Graph *g) {
@@ -4820,6 +5324,14 @@ static void create_cactus_graph_dfs(
       if (u != v && calculate_unweighted_distance(g, u, v) <= k)
         add_directed_edge(power, u, v);
   return power;
+}
+
+[[nodiscard]] Graph *create_graph_without_vertex(const Graph *g, unsigned v) {
+  if (!is_valid(g) || v >= g->size) return nullptr;
+  Graph *copy = copy_graph(g);
+  if (!copy) return nullptr;
+  deleteVertex(copy, v);
+  return copy;
 }
 
 [[nodiscard]] Graph *get_minimum_spanning_arborescence(const Graph *g, unsigned root) {
@@ -8328,6 +8840,22 @@ double calculate_balaban_j_index(const Graph *g) {
         sum += 1 / sqrt(D[u] * D[e->destination]);
       }
   return M + 2 <= g->size ? 0 : M / (M - g->size + 2) * sum;
+}
+
+double calculate_harary_index(const Graph *g) {
+  if (!is_valid(g) || g->size < 2) return 0.0;
+
+  unsigned **distances = calculate_all_pairs_unweighted_distances(g);
+  if (!distances) return 0.0;
+
+  double sum = 0.0;
+  for (unsigned u = 0; u < g->size; u++)
+    for (unsigned v = u + 1; v < g->size; v++)
+      if (distances[u][v] > 0 && distances[u][v] != UINT_MAX)
+        sum += 1.0 / (double)distances[u][v];
+
+  free_unsigned_matrix(g->size, distances);
+  return sum;
 }
 
 double calculate_von_neumann_entropy(const Graph *g) {
