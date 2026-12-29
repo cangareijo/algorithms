@@ -133,6 +133,14 @@ typedef struct Malha {
     size_t contagem_triângulos;
     size_t capacidade_triângulos;
 
+    /* Topologia Persistente (Adjacência de Cantos / Half-Edge Plano) */
+    uint32_t *meia_aresta_gémea;   /* 3 * contagem_triângulos: canto oposto ou UINT32_MAX */
+    uint32_t *meia_aresta_aresta;  /* 3 * contagem_triângulos: índice em malha->arestas */
+    uint32_t *vértice_meia_aresta; /* contagem_vértices: um canto que parte do vértice */
+    size_t capacidade_cantos;
+    size_t capacidade_topo_vértices;
+    bool topologia_suja;
+
     /* Buffer reutilizável para evitar calloc/free a cada fotograma */
     bool *máscara_trabalho;
     size_t capacidade_máscara;
@@ -1582,6 +1590,9 @@ void malha_libertar(Malha *malha) {
     free(malha->vértices);
     free(malha->arestas);
     free(malha->triângulos);
+    free(malha->meia_aresta_gémea);
+    free(malha->meia_aresta_aresta);
+    free(malha->vértice_meia_aresta);
     free(malha->máscara_trabalho);
     bvh_libertar(&malha->bvh);
     *malha = (Malha){ 0 };
@@ -1682,96 +1693,142 @@ static uint64_t dispersão_aresta_64(uint32_t menor, uint32_t maior) {
     return chave == 0 ? 1 : chave; /* 0 fica reservado para espaço vazio */
 }
 
-static bool malha_inserir_aresta_tabela(
-    Malha *malha,
-    uint64_t *tabela_chaves,
-    size_t máscara_tabela,
-    uint32_t a,
-    uint32_t b
-) {
-    if (a == b) {
-        return true;
+static bool malha_garantir_buffers_topologia(Malha *malha) {
+    size_t n_v = malha->contagem_vértices;
+    size_t n_cantos = malha->contagem_triângulos * 3;
+
+    if (n_v > malha->capacidade_topo_vértices) {
+        size_t bytes = 0;
+        if (ckd_mul(&bytes, n_v, sizeof(uint32_t))) return false;
+        uint32_t *novo_v = realloc(malha->vértice_meia_aresta, bytes);
+        if (!novo_v) return false;
+        malha->vértice_meia_aresta = novo_v;
+        malha->capacidade_topo_vértices = n_v;
     }
 
-    uint32_t menor = a < b ? a : b;
-    uint32_t maior = a < b ? b : a;
-    uint64_t chave = ((uint64_t)menor << 32) | (uint64_t)maior;
-    if (chave == 0) {
-        chave = UINT64_MAX;
+    if (n_cantos > malha->capacidade_cantos) {
+        size_t bytes = 0;
+        if (ckd_mul(&bytes, n_cantos, sizeof(uint32_t))) return false;
+        uint32_t *novas_gémeas = realloc(malha->meia_aresta_gémea, bytes);
+        if (!novas_gémeas) return false;
+        malha->meia_aresta_gémea = novas_gémeas;
+
+        uint32_t *novas_arestas = realloc(malha->meia_aresta_aresta, bytes);
+        if (!novas_arestas) return false;
+        malha->meia_aresta_aresta = novas_arestas;
+        malha->capacidade_cantos = n_cantos;
     }
 
-    size_t índice = (size_t)dispersão_aresta_64(menor, maior) & máscara_tabela;
-
-    while (tabela_chaves[índice] != 0) {
-        if (tabela_chaves[índice] == chave) {
-            return true; /* Aresta já registada */
-        }
-        índice = (índice + 1) & máscara_tabela;
+    for (size_t i = 0; i < n_v; ++i) {
+        malha->vértice_meia_aresta[i] = UINT32_MAX;
     }
-
-    if (malha->contagem_arestas >= malha->capacidade_arestas) {
-        size_t nova_capacidade = malha->capacidade_arestas == 0 ? 64 : malha->capacidade_arestas * 2;
-        size_t bytes_necessários = 0;
-
-        if (ckd_mul(&bytes_necessários, nova_capacidade, sizeof(Aresta))) {
-            return false;
-        }
-
-        Aresta *novo_bloco = realloc(malha->arestas, bytes_necessários);
-        if (!novo_bloco) {
-            return false;
-        }
-
-        malha->arestas = novo_bloco;
-        malha->capacidade_arestas = nova_capacidade;
+    for (size_t i = 0; i < n_cantos; ++i) {
+        malha->meia_aresta_gémea[i] = UINT32_MAX;
+        malha->meia_aresta_aresta[i] = UINT32_MAX;
     }
-
-    tabela_chaves[índice] = chave;
-    malha->arestas[malha->contagem_arestas++] = (Aresta){
-        .v0 = menor,
-        .v1 = maior,
-        .selecionada = false
-    };
     return true;
 }
 
-void malha_reconstruir_arestas(Malha *malha) {
-    if (!malha) {
-        return;
+static void malha_emparelhar_cantos_ordenados(
+    Malha *malha,
+    const Aresta_Adjacência *lista,
+    size_t n_cantos
+) {
+    size_t i = 0;
+    while (i < n_cantos) {
+        size_t j = i + 1;
+        while (j < n_cantos && lista[j].v_mín == lista[i].v_mín && lista[j].v_máx == lista[i].v_máx) {
+            j++;
+        }
+
+        uint32_t idx_aresta = UINT32_MAX;
+        if (malha->contagem_arestas >= malha->capacidade_arestas) {
+            size_t nova_cap = malha->capacidade_arestas == 0 ? 64 : malha->capacidade_arestas * 2;
+            size_t bytes = 0;
+            if (!ckd_mul(&bytes, nova_cap, sizeof(Aresta))) {
+                Aresta *bloco = realloc(malha->arestas, bytes);
+                if (bloco) {
+                    malha->arestas = bloco;
+                    malha->capacidade_arestas = nova_cap;
+                }
+            }
+        }
+
+        if (malha->contagem_arestas < malha->capacidade_arestas) {
+            idx_aresta = (uint32_t)malha->contagem_arestas++;
+            malha->arestas[idx_aresta] = (Aresta){
+                .v0 = lista[i].v_mín,
+                .v1 = lista[i].v_máx,
+                .selecionada = false
+            };
+        }
+
+        for (size_t k = i; k < j; ++k) {
+            malha->meia_aresta_aresta[lista[k].triângulo] = idx_aresta;
+        }
+
+        if (j - i == 2 && lista[i].sentido != lista[i + 1].sentido) {
+            uint32_t c0 = lista[i].triângulo;
+            uint32_t c1 = lista[i + 1].triângulo;
+            malha->meia_aresta_gémea[c0] = c1;
+            malha->meia_aresta_gémea[c1] = c0;
+        }
+        i = j;
     }
+}
+
+void malha_reconstruir_arestas(Malha *malha) {
+    if (!malha) return;
 
     malha->contagem_arestas = 0;
-    if (malha->contagem_triângulos == 0) {
+    size_t n_tri = malha->contagem_triângulos;
+    size_t n_cantos = n_tri * 3;
+
+    if (n_tri == 0 || !malha_garantir_buffers_topologia(malha)) {
+        malha->topologia_suja = false;
         return;
     }
 
-    /* Capacidade potência de 2 com fator de carga <= 50% (3 arestas máx. por triângulo) */
-    size_t estimativa = malha->contagem_triângulos * 6;
-    size_t capacidade_tabela = 64;
-    while (capacidade_tabela < estimativa) {
-        if (ckd_mul(&capacidade_tabela, capacidade_tabela, 2)) {
-            return;
+    Aresta_Adjacência *lista = malloc(n_cantos * sizeof(Aresta_Adjacência));
+    if (!lista) return;
+
+    for (size_t t = 0; t < n_tri; ++t) {
+        const uint32_t *idx = malha->triângulos[t].índices;
+        for (uint32_t a = 0; a < 3; ++a) {
+            uint32_t va = idx[a];
+            uint32_t vb = idx[(a + 1) % 3];
+            uint32_t canto = (uint32_t)(t * 3 + a);
+
+            if (malha->vértice_meia_aresta[va] == UINT32_MAX) {
+                malha->vértice_meia_aresta[va] = canto;
+            }
+            if (va < vb) {
+                lista[canto] = (Aresta_Adjacência){ va, vb, canto, 0 };
+            } else {
+                lista[canto] = (Aresta_Adjacência){ vb, va, canto, 1 };
+            }
         }
     }
 
-    uint64_t *tabela_chaves = calloc(capacidade_tabela, sizeof(uint64_t));
-    if (!tabela_chaves) {
-        return;
+    ordenar_arestas_adjacência(lista, n_cantos);
+    malha_emparelhar_cantos_ordenados(malha, lista, n_cantos);
+
+    /* Priorizar cantos de fronteira em vértice_meia_aresta para travessias completas */
+    for (size_t c = 0; c < n_cantos; ++c) {
+        if (malha->meia_aresta_gémea[c] == UINT32_MAX) {
+            uint32_t v_origem = malha->triângulos[c / 3].índices[c % 3];
+            malha->vértice_meia_aresta[v_origem] = (uint32_t)c;
+        }
     }
 
-    size_t máscara = capacidade_tabela - 1;
+    free(lista);
+    malha->topologia_suja = false;
+}
 
-    for (size_t i = 0; i < malha->contagem_triângulos; ++i) {
-        uint32_t i0 = malha->triângulos[i].índices[0];
-        uint32_t i1 = malha->triângulos[i].índices[1];
-        uint32_t i2 = malha->triângulos[i].índices[2];
-
-        malha_inserir_aresta_tabela(malha, tabela_chaves, máscara, i0, i1);
-        malha_inserir_aresta_tabela(malha, tabela_chaves, máscara, i1, i2);
-        malha_inserir_aresta_tabela(malha, tabela_chaves, máscara, i2, i0);
+static void malha_garantir_topologia(Malha *malha) {
+    if (malha && malha->topologia_suja) {
+        malha_reconstruir_arestas(malha);
     }
-
-    free(tabela_chaves);
 }
 
 void malha_criar_plano(Malha *malha, float tamanho) {
@@ -6162,45 +6219,85 @@ static bool escultura_iniciar_agarrar(Estado_Escultura *esc, const Objeto_3D *ob
     return true;
 }
 
-static void escultura_aplicar_suavizar(const Estado_Escultura *esc, Malha *malha, Vetor3 centro_local, Configuração_Espelho espelho) {
+static size_t malha_obter_vizinhos_vértice(
+    Malha *malha,
+    uint32_t v,
+    uint32_t *vizinhos_saída,
+    size_t máximo_vizinhos
+) {
+    malha_garantir_topologia(malha);
+    if (!malha->vértice_meia_aresta || v >= malha->contagem_vértices) {
+        return 0;
+    }
+
+    uint32_t canto_inicial = malha->vértice_meia_aresta[v];
+    if (canto_inicial == UINT32_MAX) {
+        return 0;
+    }
+
+    size_t contagem = 0;
+    uint32_t canto_atual = canto_inicial;
+
+    do {
+        uint32_t tri = canto_atual / 3;
+        uint32_t local = canto_atual % 3;
+        uint32_t v_destino = malha->triângulos[tri].índices[(local + 1) % 3];
+
+        if (contagem < máximo_vizinhos) {
+            vizinhos_saída[contagem++] = v_destino;
+        }
+
+        uint32_t canto_anterior = tri * 3 + ((local + 2) % 3);
+        uint32_t gémea = malha->meia_aresta_gémea[canto_anterior];
+
+        if (gémea == UINT32_MAX) {
+            /* Se atingiu uma fronteira, regista o vértice oposto antes de parar */
+            uint32_t v_fronteira = malha->triângulos[tri].índices[(local + 2) % 3];
+            if (contagem < máximo_vizinhos) {
+                vizinhos_saída[contagem++] = v_fronteira;
+            }
+            break;
+        }
+        canto_atual = gémea;
+    } while (canto_atual != canto_inicial && contagem < máximo_vizinhos);
+
+    return contagem;
+}
+
+static void escultura_aplicar_suavizar(
+    const Estado_Escultura *esc,
+    Malha *malha,
+    Vetor3 centro_local,
+    Configuração_Espelho espelho
+) {
     size_t n_v = malha->contagem_vértices;
     if (n_v == 0) return;
 
-    Vetor3 *soma_vizinhos = calloc(n_v, sizeof(Vetor3));
-    uint32_t *contagem = calloc(n_v, sizeof(uint32_t));
-    if (!soma_vizinhos || !contagem) {
-        free(soma_vizinhos);
-        free(contagem);
-        return;
-    }
-
-    for (size_t i = 0; i < malha->contagem_arestas; ++i) {
-        uint32_t a = malha->arestas[i].v0;
-        uint32_t b = malha->arestas[i].v1;
-        soma_vizinhos[a] = vetor3_somar(soma_vizinhos[a], malha->vértices[b].posição);
-        contagem[a]++;
-        soma_vizinhos[b] = vetor3_somar(soma_vizinhos[b], malha->vértices[a].posição);
-        contagem[b]++;
-    }
-
+    malha_garantir_topologia(malha);
     float fator = matemática_limitar(esc->força * 0.65f, 0.05f, 0.95f);
     bool alterou = false;
+    uint32_t vizinhos[64];
 
     for (size_t i = 0; i < n_v; ++i) {
-        if (contagem[i] == 0) continue;
         Vetor3 pos = malha->vértices[i].posição;
         float dist = vetor3_comprimento(vetor3_subtrair(pos, centro_local));
         float peso = escultura_calcular_atenuação(dist, esc->raio);
         if (peso <= 0.0f) continue;
 
-        Vetor3 média = vetor3_escalar(soma_vizinhos[i], 1.0f / (float)contagem[i]);
+        size_t total_viz = malha_obter_vizinhos_vértice(malha, (uint32_t)i, vizinhos, 64);
+        if (total_viz == 0) continue;
+
+        Vetor3 soma = { 0.0f, 0.0f, 0.0f };
+        for (size_t k = 0; k < total_viz; ++k) {
+            soma = vetor3_somar(soma, malha->vértices[vizinhos[k]].posição);
+        }
+
+        Vetor3 média = vetor3_escalar(soma, 1.0f / (float)total_viz);
         Vetor3 pos_nova = vetor3_somar(pos, vetor3_escalar(vetor3_subtrair(média, pos), fator * peso));
         malha->vértices[i].posição = aplicar_recorte_espelho(pos, pos_nova, espelho);
         alterou = true;
     }
 
-    free(soma_vizinhos);
-    free(contagem);
     if (alterou) {
         malha_recalcular_normais(malha);
     }
