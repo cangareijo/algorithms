@@ -271,74 +271,6 @@ char *graph_to_string(const Graph *g);
 char *graph_to_canonical_string(const Graph *g);
 char *mapped_graph_to_string(const Graph *g, const unsigned *map);
 
-Graph *create_petersen_graph(void);
-Graph *create_icosahedral_graph(void);
-Graph *create_dodecahedral_graph(void);
-Graph *string_to_graph(const char *string);
-Graph *create_graph(unsigned n);
-Graph *create_directed_path(unsigned n);
-Graph *create_undirected_path(unsigned n);
-Graph *create_cycle_graph(unsigned n);
-Graph *createStar(unsigned n);
-Graph *createWheel(unsigned n);
-Graph *createComplete(unsigned n);
-Graph *create_hypercube(unsigned n);
-Graph *create_prism_graph(unsigned n);
-Graph *create_moebius_ladder(unsigned n);
-Graph *create_grid_graph(unsigned rows, unsigned cols);
-Graph *create_complete_bipartite(unsigned m, unsigned n);
-Graph *create_barabasi_albert(unsigned n, unsigned m);
-Graph *create_kneser_graph(unsigned n, unsigned k);
-Graph *create_random(unsigned n, double p, bool directed, bool weighted);
-Graph *copy_graph(const Graph *g);
-Graph *createTranspose(const Graph *g);
-Graph *createUnweighted(const Graph *g);
-Graph *createUndirected(const Graph *g);
-Graph *create_complement(const Graph *g);
-Graph *create_complement_undirected(const Graph *g);
-Graph *createDirectedLine(const Graph *g);
-Graph *createUndirectedLine(const Graph *g);
-Graph *createUnderlying(const Graph *g);
-Graph *find_minimum_spanning_tree_by_kruskal(const Graph *g);
-Graph *find_minimum_spanning_tree_by_prim(const Graph *g);
-Graph *find_minimum_spanning_forest(const Graph *g);
-Graph *find_maximum_spanning_tree(const Graph *g);
-Graph *create_directed_barycentric_subdivision(const Graph *g);
-Graph *create_undirected_barycentric_subdivision(const Graph *g);
-Graph *createTransitiveClosure(const Graph *g);
-Graph *find_feedback_arc_set(const Graph *g);
-Graph *find_greedy_feedback_arc_set(const Graph *g);
-Graph *find_undirected_unweighted_feedback_edge_set(const Graph *g);
-Graph *create_cactus_graph(const Graph *g);
-Graph *createDualGraph(const Graph *g);
-Graph *createBipartiteDoubleCover(const Graph *g);
-Graph *create_strongly_connected_components_quotient(const Graph *g);
-Graph *createDualHypergraphProjection(const Graph *g);
-Graph *create_clique_graph(const Graph *g);
-Graph *create_gomory_hu_tree(const Graph *g);
-Graph *create_tree_decomposition(const Graph *g);
-Graph *create_block_cut_tree(const Graph *g);
-Graph *find_directed_bridges(const Graph *g);
-Graph *find_undirected_bridges(const Graph *g);
-Graph *create_transitive_reduction(const Graph *g);
-Graph *create_mycielskian(const Graph *g);
-Graph *createPower(const Graph *g, unsigned k);
-Graph *create_graph_without_vertex(const Graph *g, unsigned v);
-Graph *get_minimum_spanning_arborescence(const Graph *g, unsigned v);
-Graph *createVertexSubgraph(const Graph *g, const bool *set);
-Graph *createEdgeSubgraph(const Graph *g, const bool *set);
-Graph *create_induced_subgraph(const Graph *g, const bool *set);
-Graph *createUnion(const Graph *g1, const Graph *g2);
-Graph *createDisjointUnion(const Graph *g1, const Graph *g2);
-Graph *create_cartesian_product(const Graph *g1, const Graph *g2);
-Graph *createTensorProduct(const Graph *g1, const Graph *g2);
-Graph *createLexicographicalProduct(const Graph *g1, const Graph *g2);
-Graph *createStrongProduct(const Graph *g1, const Graph *g2);
-Graph *createRootedProduct(const Graph *g1, const Graph *g2);
-Graph *create_modular_product(const Graph *g1, const Graph *g2);
-Graph *create_corona_product(const Graph *g1, const Graph *g2);
-Graph *create_join(const Graph *g1, const Graph *g2);
-
 unsigned getSize(const Graph *g);
 unsigned count_directed_edges(const Graph *g);
 unsigned count_undirected_edges(const Graph *g);
@@ -586,6 +518,76 @@ double **calculate_tutte_polynomial(const Graph *g);
 
 double complex *calculate_adjacency_spectrum(const Graph *g);
 double complex *calculate_ihara_zeta_function_poles(const Graph *g, unsigned *count);
+
+Graph *create_petersen_graph(void);
+Graph *create_icosahedral_graph(void);
+Graph *create_dodecahedral_graph(void);
+Graph *string_to_graph(const char *string);
+Graph *create_graph(unsigned n);
+Graph *create_directed_path(unsigned n);
+Graph *create_undirected_path(unsigned n);
+Graph *create_cycle_graph(unsigned n);
+Graph *createStar(unsigned n);
+Graph *createWheel(unsigned n);
+Graph *createComplete(unsigned n);
+Graph *create_hypercube(unsigned n);
+Graph *create_prism_graph(unsigned n);
+Graph *create_moebius_ladder(unsigned n);
+Graph *create_grid_graph(unsigned rows, unsigned cols);
+Graph *create_complete_bipartite(unsigned m, unsigned n);
+Graph *create_barabasi_albert(unsigned n, unsigned m);
+Graph *create_kneser_graph(unsigned n, unsigned k);
+Graph *create_random(unsigned n, double p, bool directed, bool weighted);
+
+Graph *copy_graph(const Graph *g);
+Graph *createTranspose(const Graph *g);
+Graph *createUnweighted(const Graph *g);
+Graph *createUndirected(const Graph *g);
+Graph *create_complement(const Graph *g);
+Graph *create_complement_undirected(const Graph *g);
+Graph *createDirectedLine(const Graph *g);
+Graph *createUndirectedLine(const Graph *g);
+Graph *createUnderlying(const Graph *g);
+Graph *find_minimum_spanning_tree_by_kruskal(const Graph *g);
+Graph *find_minimum_spanning_tree_by_prim(const Graph *g);
+Graph *find_minimum_spanning_forest(const Graph *g);
+Graph *find_maximum_spanning_tree(const Graph *g);
+Graph *create_directed_barycentric_subdivision(const Graph *g);
+Graph *create_undirected_barycentric_subdivision(const Graph *g);
+Graph *createTransitiveClosure(const Graph *g);
+Graph *find_feedback_arc_set(const Graph *g);
+Graph *find_greedy_feedback_arc_set(const Graph *g);
+Graph *find_undirected_unweighted_feedback_edge_set(const Graph *g);
+Graph *create_cactus_graph(const Graph *g);
+Graph *createDualGraph(const Graph *g);
+Graph *createBipartiteDoubleCover(const Graph *g);
+Graph *create_strongly_connected_components_quotient(const Graph *g);
+Graph *createDualHypergraphProjection(const Graph *g);
+Graph *create_clique_graph(const Graph *g);
+Graph *create_gomory_hu_tree(const Graph *g);
+Graph *create_tree_decomposition(const Graph *g);
+Graph *create_block_cut_tree(const Graph *g);
+Graph *find_directed_bridges(const Graph *g);
+Graph *find_undirected_bridges(const Graph *g);
+Graph *create_transitive_reduction(const Graph *g);
+Graph *create_mycielskian(const Graph *g);
+
+Graph *createPower(const Graph *g, unsigned k);
+Graph *create_graph_without_vertex(const Graph *g, unsigned v);
+Graph *get_minimum_spanning_arborescence(const Graph *g, unsigned v);
+Graph *createVertexSubgraph(const Graph *g, const bool *set);
+Graph *createEdgeSubgraph(const Graph *g, const bool *set);
+Graph *create_induced_subgraph(const Graph *g, const bool *set);
+Graph *createUnion(const Graph *g1, const Graph *g2);
+Graph *createDisjointUnion(const Graph *g1, const Graph *g2);
+Graph *create_cartesian_product(const Graph *g1, const Graph *g2);
+Graph *createTensorProduct(const Graph *g1, const Graph *g2);
+Graph *createLexicographicalProduct(const Graph *g1, const Graph *g2);
+Graph *createStrongProduct(const Graph *g1, const Graph *g2);
+Graph *createRootedProduct(const Graph *g1, const Graph *g2);
+Graph *create_modular_product(const Graph *g1, const Graph *g2);
+Graph *create_corona_product(const Graph *g1, const Graph *g2);
+Graph *create_join(const Graph *g1, const Graph *g2);
 
 int main();
 
@@ -4157,1516 +4159,6 @@ static void graph_to_canonical_string_recursive(const Graph *g, unsigned *permut
   }
   sprintf(cursor, "}");
   return string;
-}
-
-
-
-[[nodiscard]] Graph *create_petersen_graph(void) {
-  Graph *g = create_graph(10);
-  if (!g) return nullptr;
-
-  for (unsigned i = 0; i < 5; i++) {
-    add_undirected_edge(g, i, (i + 1) % 5);           // Outer 5-cycle: 0-1-2-3-4-0
-    add_undirected_edge(g, i, i + 5);                 // Spokes: 0-5, 1-6, 2-7, 3-8, 4-9
-    add_undirected_edge(g, i + 5, ((i + 2) % 5) + 5); // Inner pentagram: 5-7-9-6-8-5
-  }
-
-  return g;
-}
-
-[[nodiscard]] Graph *create_icosahedral_graph(void) {
-  Graph *g = create_graph(12);
-  if (!g) return nullptr;
-
-  for (unsigned i = 0; i < 5; i++) {
-    unsigned top = 1 + i;
-    unsigned top_next = 1 + (i + 1) % 5;
-    unsigned bot = 6 + i;
-    unsigned bot_next = 6 + (i + 1) % 5;
-
-    add_undirected_edge(g, 0, top);            // Top pole (0) to upper pentagon
-    add_undirected_edge(g, top, top_next);     // Upper pentagon: 1-2-3-4-5-1
-    add_undirected_edge(g, top, bot);          // Antiprism zigzag (vertical)
-    add_undirected_edge(g, top, bot_next);     // Antiprism zigzag (diagonal)
-    add_undirected_edge(g, bot, bot_next);     // Lower pentagon: 6-7-8-9-10-6
-    add_undirected_edge(g, bot, 11);           // Lower pentagon to bottom pole (11)
-  }
-
-  return g;
-}
-
-[[nodiscard]] Graph *create_dodecahedral_graph(void) {
-  Graph *g = create_graph(20);
-  if (!g) return nullptr;
-
-  for (unsigned i = 0; i < 5; i++) {
-    add_undirected_edge(g, i, (i + 1) % 5);               // Outer 5-cycle: 0-1-2-3-4-0
-    add_undirected_edge(g, i, 5 + 2 * i);                 // Spokes from outer to middle ring
-    add_undirected_edge(g, 5 + i, 5 + (i + 1) % 5);       // Middle 10-cycle (first half)
-    add_undirected_edge(g, 10 + i, 10 + (i + 1) % 5);     // Middle 10-cycle (second half)
-    add_undirected_edge(g, 5 + 2 * i + 1, 15 + i);        // Spokes from middle to inner ring
-    add_undirected_edge(g, 15 + i, 15 + (i + 1) % 5);     // Inner 5-cycle: 15-16-17-18-19-15
-  }
-
-  return g;
-}
-
-[[nodiscard]] Graph *string_to_graph(const char *string) {
-  if (!string) return nullptr;
-  const char *cursor1 = string;
-  int consumed = 0;
-  if (sscanf(cursor1, "{%n", &consumed) != 0 || consumed == 0) return nullptr;
-  cursor1 += consumed;
-  if (sscanf(cursor1, "}%n", &consumed) == 0 && consumed > 0) {
-    cursor1 += consumed;
-    if (*cursor1 != '\0') return nullptr;
-    return create_graph(0);
-  }
-  unsigned max_vertex = 0;
-  unsigned total_edges = 0;
-  const char *cursor2 = cursor1;
-  while (true) {
-    unsigned u, v;
-    double w;
-    consumed = 0;
-    const char *format = total_edges == 0 ? "(%u, %u, %lf)%n" : ", (%u, %u, %lf)%n";
-    if (sscanf(cursor2, format, &u, &v, &w, &consumed) != 3) return nullptr;
-    if (u > max_vertex) max_vertex = u;
-    if (v > max_vertex) max_vertex = v;
-    total_edges++;
-    cursor2 += consumed;
-    consumed = 0;
-    if (sscanf(cursor2, "}%n", &consumed) == 0 && consumed > 0) {
-      cursor2 += consumed;
-      if (*cursor2 != '\0') return nullptr;
-      break;
-    }
-  }
-  Graph *g = create_graph(max_vertex + 1);
-  if (!g) return nullptr;
-  unsigned edge_index = 0;
-  while (edge_index < total_edges) {
-    unsigned u, v;
-    double w;
-    consumed = 0;
-    const char *format = edge_index == 0 ? "(%u, %u, %lf)%n" : ", (%u, %u, %lf)%n";
-    sscanf(cursor1, format, &u, &v, &w, &consumed);
-    add_weighted_directed_edge(g, u, v, w);
-    cursor1 += consumed;
-    edge_index++;
-  }
-  return g;
-}
-
-[[nodiscard]] Graph *create_graph(unsigned n) {
-  Graph *g = malloc(sizeof(Graph));
-  Edge **edges = calloc(n, sizeof(Edge *));
-  if (!g || (n > 0 && !edges)) {
-    free(g);
-    free(edges);
-    return nullptr;
-  }
-  g->size = n;
-  g->edges = edges;
-  return g;
-}
-
-[[nodiscard]] Graph *create_directed_path(unsigned n) {
-  Graph *g = create_graph(n);
-  for (unsigned v = 1; v < n; v++) add_directed_edge(g, v - 1, v);
-  return g;
-}
-
-[[nodiscard]] Graph *create_undirected_path(unsigned n) {
-  Graph *g = create_graph(n);
-  for (unsigned v = 1; v < n; v++) add_undirected_edge(g, v - 1, v);
-  return g;
-}
-
-[[nodiscard]] Graph *create_cycle_graph(unsigned n) {
-  Graph *g = create_graph(n);
-  for (unsigned v = 0; v < n; v++) add_undirected_edge(g, v, (v + 1) % n);
-  return g;
-}
-
-[[nodiscard]] Graph *createStar(unsigned n) {
-  Graph *g = create_graph(n);
-  for (unsigned v = 1; v < n; v++) add_undirected_edge(g, 0, v);
-  return g;
-}
-
-[[nodiscard]] Graph *createWheel(unsigned n) {
-  Graph *g = create_graph(n);
-  for (unsigned v = 1; v < n; v++) add_undirected_edge(g, 0, v);
-  for (unsigned v = 2; v < n; v++) add_undirected_edge(g, v - 1, v);
-  add_undirected_edge(g, n - 1, 1);
-  return g;
-}
-
-[[nodiscard]] Graph *createComplete(unsigned n) {
-  Graph *g = create_graph(n);
-  for (unsigned u = 0; u < n; u++)
-    for (unsigned v = 0; v < n; v++)
-      if (u != v)
-        add_directed_edge(g, u, v);
-  return g;
-}
-
-[[nodiscard]] Graph *create_hypercube(unsigned d) {
-  unsigned n = 1;
-  for (unsigned i = 0; i < d; i++) n *= 2;
-
-  Graph *g = create_graph(n);
-  if (!g) return nullptr;
-
-  unsigned step = 1;
-  for (unsigned dim = 0; dim < d; dim++) {
-    for (unsigned u = 0; u < n; u++)
-      if ((u / step) % 2 == 0)
-        add_undirected_edge(g, u, u + step);
-    step *= 2;
-  }
-
-  return g;
-}
-
-[[nodiscard]] Graph *create_prism_graph(unsigned n) {
-  if (n < 3) return nullptr;
-
-  Graph *g = create_graph(2 * n);
-  if (!g) return nullptr;
-
-  for (unsigned i = 0; i < n; i++) {
-    unsigned next = (i + 1) % n;
-    add_undirected_edge(g, i, next);
-    add_undirected_edge(g, n + i, n + next);
-    add_undirected_edge(g, i, n + i);
-  }
-
-  return g;
-}
-
-[[nodiscard]] Graph *create_moebius_ladder(unsigned n) {
-  if (n < 2) return nullptr;
-
-  unsigned num_vertices = 2 * n;
-  Graph *g = create_graph(num_vertices);
-  if (!g) return nullptr;
-
-  for (unsigned i = 0; i < num_vertices; i++) {
-    add_undirected_edge(g, i, (i + 1) % num_vertices);   // Outer 2n-cycle
-  }
-
-  for (unsigned i = 0; i < n; i++) {
-    add_undirected_edge(g, i, i + n);                    // Antipodal rungs
-  }
-
-  return g;
-}
-
-[[nodiscard]] Graph *create_grid_graph(unsigned rows, unsigned cols) {
-  Graph *g = create_graph(rows * cols);
-  if (!g) return nullptr;
-
-  for (unsigned r = 0; r < rows; r++)
-    for (unsigned c = 0; c < cols; c++) {
-      unsigned u = r * cols + c;
-      if (r + 1 < rows) add_undirected_edge(g, u, (r + 1) * cols + c);
-      if (c + 1 < cols) add_undirected_edge(g, u, r * cols + (c + 1));
-    }
-
-  return g;
-}
-
-[[nodiscard]] Graph *create_complete_bipartite(unsigned m, unsigned n) {
-  Graph *g = create_graph(m + n);
-  if (!g) return nullptr;
-
-  for (unsigned u = 0; u < m; u++)
-    for (unsigned v = 0; v < n; v++)
-      add_undirected_edge(g, u, m + v);
-
-  return g;
-}
-
-[[nodiscard]] Graph *create_barabasi_albert(unsigned n, unsigned m) {
-  if (m == 0 || m >= n) return nullptr;
-
-  Graph *g = create_graph(n);
-  if (!g) return nullptr;
-
-  // Step 1: Initialize a connected core of m + 1 vertices (complete graph K_{m+1})
-  unsigned init = m + 1;
-  unsigned deg[n] = {};
-  unsigned total_deg = 0;
-
-  for (unsigned u = 0; u < init; u++)
-    for (unsigned v = u + 1; v < init; v++) {
-      add_undirected_edge(g, u, v);
-      deg[u]++;
-      deg[v]++;
-      total_deg += 2;
-    }
-
-  // Step 2: Add remaining vertices one by one, attaching each to m distinct existing vertices
-  // with probability proportional to vertex degree: P(i) = deg[i] / total_deg
-  for (unsigned u = init; u < n; u++) {
-    bool chosen[n] = {};
-    unsigned added = 0;
-    unsigned step_deg = total_deg;
-
-    while (added < m) {
-      unsigned r = (unsigned)rand() % step_deg;
-      unsigned sum = 0;
-      for (unsigned v = 0; v < u; v++) {
-        if (chosen[v]) continue;
-        sum += deg[v];
-        if (r < sum) {
-          chosen[v] = true;
-          step_deg -= deg[v];
-          add_undirected_edge(g, u, v);
-          added++;
-          break;
-        }
-      }
-    }
-
-    for (unsigned v = 0; v < u; v++)
-      if (chosen[v]) {
-        deg[v]++;
-        deg[u]++;
-        total_deg += 2;
-      }
-  }
-
-  return g;
-}
-
-[[nodiscard]] Graph *create_kneser_graph(unsigned n, unsigned k) {
-  if (k > n) return nullptr;
-  if (k == 0) return create_graph(1);
-
-  unsigned count = 0;
-  bool subset[n] = {};
-  while (next_subset(n, subset))
-    if (count_subset_elements(n, subset) == k)
-      count++;
-
-  Graph *g = create_graph(count);
-  if (!g) return nullptr;
-
-  bool vertices[count][n] = {};
-  unsigned index = 0;
-  bool current[n] = {};
-  while (next_subset(n, current))
-    if (count_subset_elements(n, current) == k) {
-      for (unsigned i = 0; i < n; i++) vertices[index][i] = current[i];
-      index++;
-    }
-
-  for (unsigned u = 0; u < count; u++)
-    for (unsigned v = u + 1; v < count; v++) {
-      bool disjoint = true;
-      for (unsigned i = 0; i < n; i++)
-        if (vertices[u][i] && vertices[v][i]) {
-          disjoint = false;
-          break;
-        }
-      if (disjoint) add_undirected_edge(g, u, v);
-    }
-
-  return g;
-}
-
-[[nodiscard]] Graph *create_random(unsigned n, double p, bool directed, bool weighted) {
-  if (p < 0 || p > 1) return nullptr;
-  Graph *g = create_graph(n);
-  for (unsigned u = 0; u < n; u++)
-    for (unsigned v = directed ? 0 : u + 1; v < n; v++)
-      if (u != v)
-        if (rand() / ((double)RAND_MAX + 1) < p) {
-          double weight = weighted ? 1 + (rand() / ((double)RAND_MAX + 1)) * 9 : 1;
-          if (directed) add_weighted_directed_edge(g, u, v, weight); else add_weighted_undirected_edge(g, u, v, weight);
-        }
-  return g;
-}
-
-[[nodiscard]] Graph *copy_graph(const Graph *g) {
-  if (!g || (g->size > 0 && !g->edges)) return nullptr;
-  Graph *copy = create_graph(g->size);
-  for (unsigned v = 0; v < g->size; v++)
-    for (Edge *e = g->edges[v]; e; e = e->next)
-      add_weighted_directed_edge(copy, v, e->destination, e->weight);
-  return copy;
-}
-
-[[nodiscard]] Graph *createTranspose(const Graph *g) {
-  if (!g || (g->size > 0 && !g->edges)) return nullptr;
-  Graph *transpose = create_graph(g->size);
-  for (unsigned v = 0; v < g->size; v++)
-    for (Edge *e = g->edges[v]; e; e = e->next)
-      add_weighted_directed_edge(transpose, e->destination, v, e->weight);
-  return transpose;
-}
-
-[[nodiscard]] Graph *createUnweighted(const Graph *g) {
-  if (!g || (g->size > 0 && !g->edges)) return nullptr;
-  Graph *g2 = create_graph(g->size);
-  for (unsigned v = 0; v < g->size; v++)
-    for (Edge *e = g->edges[v]; e; e = e->next)
-      add_directed_edge(g2, v, e->destination);
-  return g2;
-}
-
-[[nodiscard]] Graph *createUndirected(const Graph *g) {
-  if (!g || (g->size > 0 && !g->edges)) return nullptr;
-  Graph *g2 = create_graph(g->size);
-  for (unsigned v = 0; v < g->size; v++)
-    for (Edge *e = g->edges[v]; e; e = e->next)
-      add_weighted_undirected_edge(g2, v, e->destination, e->weight);
-  return g2;
-}
-
-[[nodiscard]] Graph *create_complement(const Graph *g) {
-  if (!g) return nullptr;
-
-  Graph *c = create_graph(g->size);
-  if (!c) return nullptr;
-
-  for (unsigned u = 0; u < g->size; u++)
-    for (unsigned v = 0; v < g->size; v++)
-      if (u != v && !has_directed_edge(g, u, v))
-        add_directed_edge(c, u, v);
-
-  return c;
-}
-
-[[nodiscard]] Graph *create_complement_undirected(const Graph *g) {
-  if (!is_valid(g)) return nullptr;
-
-  Graph *c = create_graph(g->size);
-  if (!c) return nullptr;
-
-  for (unsigned u = 0; u < g->size; u++)
-    for (unsigned v = u + 1; v < g->size; v++)
-      if (!has_directed_edge(g, u, v) && !has_directed_edge(g, v, u))
-        add_undirected_edge(c, u, v);
-
-  return c;
-}
-
-[[nodiscard]] Graph *createDirectedLine(const Graph *g) {
-  if (!g || (g->size > 0 && !g->edges)) return nullptr;
-  Graph *g2 = create_graph(count_directed_edges(g));
-  unsigned i = 0;
-  for (unsigned u = 0; u < g->size; u++)
-    for (Edge *d = g->edges[u]; d; d = d->next) {
-      unsigned j = 0;
-      for (unsigned v = 0; v < g->size; v++)
-        for (Edge *e = g->edges[v]; e; e = e->next) {
-          if (d->destination == v)
-            add_directed_edge(g2, i, j);
-          j++;
-        }
-      i++;
-    }
-  return g2;
-}
-
-[[nodiscard]] Graph *createUndirectedLine(const Graph *g) {
-  if (!g || (g->size > 0 && !g->edges)) return nullptr;
-  Graph *g2 = create_graph(count_undirected_edges(g));
-  unsigned i = 0;
-  for (unsigned u = 0; u < g->size; u++) {
-    unsigned uSelf = 0;
-    for (Edge *d = g->edges[u]; d; d = d->next) {
-      if (u < d->destination || (u == d->destination && uSelf % 2 == 0)) {
-        unsigned j = 0;
-        for (unsigned v = 0; v < g->size; v++) {
-          unsigned vSelf = 0;
-          for (Edge *e = g->edges[v]; e; e = e->next) {
-            if (v < e->destination || (v == e->destination && vSelf % 2 == 0)) {
-              if (i < j && (u == v || u == e->destination || d->destination == v || d->destination == e->destination))
-                add_undirected_edge(g2, i, j);
-              if (i == j && (u == e->destination || d->destination == v))
-                add_undirected_edge(g2, i, j);
-              j++;
-            }
-            if (v == e->destination) vSelf++;
-          }
-        }
-        i++;
-      }
-      if (u == d->destination) uSelf++;
-    }
-  }
-  return g2;
-}
-
-[[nodiscard]] Graph *createUnderlying(const Graph *g) {
-  if (!g || (g->size > 0 && !g->edges)) return nullptr;
-  Graph *g2 = create_graph(g->size);
-  for (unsigned v = 0; v < g->size; v++)
-    for (Edge *e = g->edges[v]; e; e = e->next)
-      if (v != e->destination && !has_undirected_edge(g2, v, e->destination))
-        add_undirected_edge(g2, v, e->destination);
-  return g2;
-}
-
-[[nodiscard]] Graph *find_minimum_spanning_tree_by_kruskal(const Graph *g) {
-  if (!g || (g->size > 0 && !g->edges)) return nullptr;
-  Graph *tree = create_graph(g->size);
-  if (!tree || g->size == 0) return tree;
-  unsigned parents[g->size];
-  for (unsigned v = 0; v < g->size; v++) parents[v] = v;
-  while (true) {
-    unsigned source = 0, target = 0;
-    double minimum = INFINITY;
-    for (unsigned v = 0; v < g->size; v++)
-      for (Edge *e = g->edges[v]; e; e = e->next) {
-        if (e->destination >= g->size) continue;
-        unsigned root = v;
-        while (root != parents[root]) root = parents[root];
-        unsigned head = e->destination;
-        while (head != parents[head]) head = parents[head];
-        if (root != head && e->weight < minimum) {
-          source = v;
-          target = e->destination;
-          minimum = e->weight;
-        }
-      }
-    if (minimum == INFINITY) break;
-    unsigned root = source;
-    while (root != parents[root]) root = parents[root];
-    unsigned head = target;
-    while (head != parents[head]) head = parents[head];
-    parents[root] = head;
-    add_weighted_undirected_edge(tree, source, target, minimum);
-  }
-  return tree;
-}
-
-[[nodiscard]] Graph *find_minimum_spanning_tree_by_prim(const Graph *g) {
-  if (!g || (g->size > 0 && !g->edges)) return nullptr;
-  Graph *tree = create_graph(g->size);
-  if (!tree || g->size == 0) return tree;
-  bool visited[g->size] = {};
-  visited[0] = true;
-  while (true) {
-    unsigned source = 0, target = 0;
-    double minimum = INFINITY;
-    for (unsigned v = 0; v < g->size; v++)
-      if (visited[v])
-        for (Edge *e = g->edges[v]; e; e = e->next)
-          if (e->destination < g->size && !visited[e->destination] && e->weight < minimum) {
-            source = v;
-            target = e->destination;
-            minimum = e->weight;
-          }
-    if (minimum == INFINITY) break;
-    visited[target] = true;
-    add_weighted_undirected_edge(tree, source, target, minimum);
-  }
-  return tree;
-}
-
-[[nodiscard]] Graph *find_minimum_spanning_forest(const Graph *g) {
-  if (!is_valid(g) || !is_undirected(g)) return nullptr;
-  Graph *forest = create_graph(g->size);
-  if (!forest || g->size == 0) return forest;
-
-  unsigned parent[g->size];
-  for (unsigned v = 0; v < g->size; v++) parent[v] = v;
-
-  while (true) {
-    unsigned best_u = g->size, best_v = g->size;
-    double min_weight = INFINITY;
-
-    for (unsigned u = 0; u < g->size; u++)
-      for (Edge *e = g->edges[u]; e; e = e->next)
-        if (u < e->destination && uf_find(parent, u) != uf_find(parent, e->destination) && e->weight < min_weight) {
-          best_u = u;
-          best_v = e->destination;
-          min_weight = e->weight;
-        }
-
-    if (best_u == g->size) break;
-    uf_union(parent, best_u, best_v);
-    add_weighted_undirected_edge(forest, best_u, best_v, min_weight);
-  }
-
-  return forest;
-}
-
-[[nodiscard]] Graph *find_maximum_spanning_tree(const Graph *g) {
-  if (!is_valid(g) || !is_undirected(g)) return nullptr;
-  if (g->size == 0) return create_graph(0);
-  if (!is_weakly_connected(g)) return nullptr;
-
-  Graph *tree = create_graph(g->size);
-  if (!tree) return nullptr;
-
-  unsigned parent[g->size];
-  for (unsigned v = 0; v < g->size; v++) parent[v] = v;
-
-  while (true) {
-    unsigned best_u = g->size, best_v = g->size;
-    double max_weight = -INFINITY;
-
-    for (unsigned u = 0; u < g->size; u++)
-      for (Edge *e = g->edges[u]; e; e = e->next)
-        if (u < e->destination && uf_find(parent, u) != uf_find(parent, e->destination) && e->weight > max_weight) {
-          best_u = u;
-          best_v = e->destination;
-          max_weight = e->weight;
-        }
-
-    if (best_u == g->size) break;
-    uf_union(parent, best_u, best_v);
-    add_weighted_undirected_edge(tree, best_u, best_v, max_weight);
-  }
-
-  return tree;
-}
-
-[[nodiscard]] Graph *create_directed_barycentric_subdivision(const Graph *g) {
-  if (!g || (g->size > 0 && !g->edges)) return nullptr;
-  Graph *g2 = create_graph(g->size + count_directed_edges(g));
-  unsigned u = g->size;
-  for (unsigned v = 0; v < g->size; v++)
-    for (Edge *e = g->edges[v]; e; e = e->next) {
-      add_weighted_directed_edge(g2, v, u, e->weight);
-      add_weighted_directed_edge(g2, u, e->destination, e->weight);
-      u++;
-    }
-  return g2;
-}
-
-[[nodiscard]] Graph *create_undirected_barycentric_subdivision(const Graph *g) {
-  if (!is_valid(g) || !is_undirected(g)) return nullptr;
-  unsigned n = g->size, m = count_undirected_edges(g);
-  Graph *sub = create_graph(n + m);
-  if (!sub) return nullptr;
-
-  unsigned mid = n;
-  for (unsigned u = 0; u < n; u++) {
-    bool skip_loop = false;
-    for (Edge *e = g->edges[u]; e; e = e->next) {
-      unsigned v = e->destination;
-      if (u > v) continue;
-      if (u == v && (skip_loop = !skip_loop)) continue;
-      add_weighted_undirected_edge(sub, u, mid, e->weight / 2.0);
-      add_weighted_undirected_edge(sub, mid, v, e->weight / 2.0);
-      mid++;
-    }
-  }
-  return sub;
-}
-
-[[nodiscard]] Graph *createTransitiveClosure(const Graph *g) {
-  if (!g) return nullptr;
-  Graph *closure = create_graph(g->size);
-  for (unsigned u = 0; u < g->size; u++)
-    for (unsigned v = 0; v < g->size; v++)
-      if (u != v && has_path(g, u, v))
-        add_directed_edge(closure, u, v);
-  return closure;
-}
-
-[[nodiscard]] Graph *find_feedback_arc_set(const Graph *g) {
-  if (!g || (g->size > 0 && !g->edges)) return nullptr;
-  Graph *fas = create_graph(g->size);
-  if (g->size == 0 || !fas) return fas;
-  unsigned n = g->size, p[n], best_p[n], pos[n], min_arcs = UINT_MAX;
-  for (unsigned i = 0; i < n; i++) p[i] = i;
-  do {
-    unsigned arcs = 0;
-    for (unsigned i = 0; i < n; i++) pos[p[i]] = i;
-    for (unsigned u = 0; u < n; u++)
-      for (Edge *e = g->edges[u]; e; e = e->next)
-        if (e->destination < n && pos[u] >= pos[e->destination])
-          arcs++;
-    if (arcs < min_arcs) {
-      min_arcs = arcs;
-      for (unsigned i = 0; i < n; i++) best_p[i] = p[i];
-    }
-  } while (next_permutation(n, p));
-  for (unsigned i = 0; i < n; i++) pos[best_p[i]] = i;
-  for (unsigned u = 0; u < n; u++)
-    for (Edge *e = g->edges[u]; e; e = e->next)
-      if (e->destination < n && pos[u] >= pos[e->destination])
-        add_weighted_directed_edge(fas, u, e->destination, e->weight);
-  return fas;
-}
-
-[[nodiscard]] Graph *find_greedy_feedback_arc_set(const Graph *g) {
-  if (!g || (g->size > 0 && !g->edges)) return nullptr;
-  Graph *fas = create_graph(g->size);
-  if (g->size == 0 || !fas) return fas;
-  unsigned n = g->size, in_deg[n] = {}, out_deg[n] = {}, order[n], pos[n], head = 0, tail = n;
-  bool removed[n] = {};
-  for (unsigned u = 0; u < n; u++)
-    for (Edge *e = g->edges[u]; e; e = e->next)
-      if (e->destination < n && e->destination != u) {
-        out_deg[u]++;
-        in_deg[e->destination]++;
-      }
-  while (head < tail) {
-    unsigned sink = UINT_MAX, source = UINT_MAX, best = UINT_MAX;
-    int max_diff = INT_MIN;
-    for (unsigned u = 0; u < n; u++) {
-      if (removed[u]) continue;
-      if (out_deg[u] == 0) { sink = u; break; }
-      if (in_deg[u] == 0 && source == UINT_MAX) source = u;
-      int diff = (int)out_deg[u] - (int)in_deg[u];
-      if (diff > max_diff) {
-        max_diff = diff;
-        best = u;
-      }
-    }
-    unsigned chosen = sink != UINT_MAX ? sink : (source != UINT_MAX ? source : best);
-    removed[chosen] = true;
-    if (sink != UINT_MAX) order[--tail] = chosen;
-    else order[head++] = chosen;
-    for (Edge *e = g->edges[chosen]; e; e = e->next)
-      if (e->destination < n && !removed[e->destination] && e->destination != chosen)
-        in_deg[e->destination]--;
-    for (unsigned u = 0; u < n; u++)
-      if (!removed[u] && u != chosen)
-        for (Edge *e = g->edges[u]; e; e = e->next)
-          if (e->destination == chosen)
-            out_deg[u]--;
-  }
-  for (unsigned i = 0; i < n; i++) pos[order[i]] = i;
-  for (unsigned u = 0; u < n; u++)
-    for (Edge *e = g->edges[u]; e; e = e->next)
-      if (e->destination < n && pos[u] >= pos[e->destination])
-        add_weighted_directed_edge(fas, u, e->destination, e->weight);
-  return fas;
-}
-
-static void find_undirected_unweighted_feedback_edge_set_dfs(const Graph *g, unsigned v, unsigned parent, bool *visited, Graph *fes) {
-  visited[v] = true;
-  for (Edge *e = g->edges[v]; e; e = e->next)
-    if (e->destination != parent && e->destination < g->size) {
-      if (visited[e->destination]) {
-        if (v < e->destination) add_undirected_edge(fes, v, e->destination);
-        else if (v == e->destination) add_directed_edge(fes, v, e->destination);
-      } else {
-        find_undirected_unweighted_feedback_edge_set_dfs(g, e->destination, v, visited, fes);
-      }
-    }
-}
-
-[[nodiscard]] Graph *find_undirected_unweighted_feedback_edge_set(const Graph *g) {
-  if (!g || (g->size > 0 && !g->edges)) return nullptr;
-  Graph *fes = create_graph(g->size);
-  if (!fes || g->size == 0) return fes;
-  bool visited[g->size] = {};
-  for (unsigned v = 0; v < g->size; v++)
-    if (!visited[v])
-      find_undirected_unweighted_feedback_edge_set_dfs(g, v, g->size, visited, fes);
-  return fes;
-}
-
-static void create_cactus_graph_dfs(
-  const Graph *g, unsigned v, unsigned discovery[g->size], unsigned parent[g->size], bool taken[g->size][g->size], unsigned *timer)
-{
-  discovery[v] = ++(*timer);
-  for (Edge *e = g->edges[v]; e; e = e->next) {
-    if (e->destination >= g->size || e->destination == parent[v]) continue;
-    if (discovery[e->destination] && discovery[e->destination] < discovery[v]) {
-      bool free = true;
-      for (unsigned u = v; u != e->destination; u = parent[u])
-        if (taken[u][parent[u]]) {
-          free = false;
-          break;
-        }
-      if (free) {
-        taken[v][e->destination] = taken[e->destination][v] = true;
-        for (unsigned u = v; u != e->destination; u = parent[u]) taken[u][parent[u]] = taken[parent[u]][u] = true;
-      }
-    } else if (!discovery[e->destination]) {
-      parent[e->destination] = v;
-      create_cactus_graph_dfs(g, e->destination, discovery, parent, taken, timer);
-    }
-  }
-}
-
-[[nodiscard]] Graph *create_cactus_graph(const Graph *g) {
-  if (!is_valid(g) || !is_undirected(g) || !is_weakly_connected(g))
-    return nullptr;
-
-  Graph *cactus = create_graph(g->size);
-  if (g->size == 0 || !cactus) return cactus;
-
-  unsigned discovery[g->size] = {}, parent[g->size], timer = 0;
-  bool taken[g->size][g->size] = {};
-  for (unsigned v = 0; v < g->size; v++) parent[v] = g->size;
-
-  create_cactus_graph_dfs(g, 0, discovery, parent, taken, &timer);
-
-  for (unsigned u = 0; u < g->size; u++) {
-    if (parent[u] != g->size)
-      add_undirected_edge(cactus, u, parent[u]);
-    for (Edge *e = g->edges[u]; e; e = e->next)
-      if (
-        e->destination < g->size && u < e->destination &&
-        parent[u] != e->destination && parent[e->destination] != u &&
-        taken[u][e->destination]
-      ) {
-        add_undirected_edge(cactus, u, e->destination);
-        taken[u][e->destination] = false;
-      }
-  }
-  return cactus;
-}
-
-[[nodiscard]] Graph *createDualGraph(const Graph *g) {
-  if (!g) return nullptr;
-  if (g->size == 0) return create_graph(0);
-  if (!g->edges) return nullptr;
-  unsigned total = 0;
-  for (unsigned v = 0; v < g->size; v++)
-    for (Edge *e = g->edges[v]; e; e = e->next)
-      total++;
-  if (total == 0) return create_graph(1);
-  unsigned sources[total];
-  unsigned targets[total];
-  double weights[total];
-  unsigned occurrences[total];
-  unsigned faces[total];
-  for (unsigned i = 0; i < total; i++) faces[i] = UINT_MAX;
-  for (unsigned v = 0, i = 0; v < g->size; v++)
-    for (Edge *e = g->edges[v]; e; e = e->next) {
-      unsigned occurrence = 0;
-      for (unsigned j = 0; j < i; j++)
-        if (sources[j] == v && targets[j] == e->destination && weights[j] == e->weight)
-          occurrence++;
-      sources[i] = v;
-      targets[i] = e->destination;
-      weights[i] = e->weight;
-      occurrences[i] = occurrence;
-      i++;
-    }
-  unsigned face = 0;
-  for (unsigned i = 0; i < total; i++)
-    if (faces[i] == UINT_MAX) {
-      unsigned current = i;
-      while (current != UINT_MAX && faces[current] == UINT_MAX) {
-        faces[current] = face;
-        unsigned reverse_occurrence = sources[current] == targets[current] ? occurrences[current] ^ 1 : occurrences[current];
-        unsigned occurrence = 0;
-        unsigned next = UINT_MAX;
-        for (unsigned v = 0, j = 0; v < g->size && next == UINT_MAX; v++) {
-          unsigned first = j;
-          for (Edge *e = g->edges[v]; e && next == UINT_MAX; e = e->next, j++)
-            if (v == targets[current] && e->destination == sources[current] && e->weight == weights[current]) {
-              if (occurrence == reverse_occurrence) next = e->next ? j + 1 : first;
-              occurrence++;
-            }
-        }
-        current = next;
-      }
-      face++;
-    }
-  Graph *dual = create_graph(face);
-  for (unsigned i = 0; i < total; i++) {
-    unsigned reverse_occurrence = sources[i] == targets[i] ? occurrences[i] ^ 1 : occurrences[i];
-    unsigned r = UINT_MAX;
-    for (unsigned j = 0; j < total && r == UINT_MAX; j++)
-      if (sources[j] == targets[i] && targets[j] == sources[i] && weights[j] == weights[i] && occurrences[j] == reverse_occurrence)
-        r = j;
-    if (r != UINT_MAX && i < r) add_weighted_undirected_edge(dual, faces[i], faces[r], weights[i]);
-  }
-  return dual;
-}
-
-[[nodiscard]] Graph *createBipartiteDoubleCover(const Graph *g) {
-  if (!g || (g->size > 0 && !g->edges)) return nullptr;
-  Graph *g2 = create_graph(g->size * 2);
-  if (!g2) return nullptr;
-  for (unsigned v = 0; v < g->size; v++)
-    for (Edge *e = g->edges[v]; e; e = e->next) {
-      add_weighted_directed_edge(g2, v, e->destination + g->size, e->weight);
-      add_weighted_directed_edge(g2, v + g->size, e->destination, e->weight);
-    }
-  return g2;
-}
-
-[[nodiscard]] Graph *create_strongly_connected_components_quotient(const Graph *g) {
-  if (!g || (g->size > 0 && !g->edges)) return nullptr;
-  if (g->size == 0) return create_graph(0);
-  unsigned *scc = get_strongly_connected_components(g);
-  Graph *q = create_graph(count_strongly_connected_components(g));
-  if (!scc || !q) {
-    free(scc);
-    delete_graph(q);
-    return nullptr;
-  }
-  for (unsigned u = 0; u < g->size; u++)
-    for (Edge *e = g->edges[u]; e; e = e->next)
-      if (e->destination < g->size && scc[u] != scc[e->destination] && !has_directed_edge(q, scc[u], scc[e->destination]))
-        add_directed_edge(q, scc[u], scc[e->destination]);
-  free(scc);
-  return q;
-}
-
-[[nodiscard]] Graph *createDualHypergraphProjection(const Graph *g) {
-  if (!g || (g->size > 0 && !g->edges)) return nullptr;
-  Graph *projection = create_graph(g->size);
-  if (!projection) return nullptr;
-  for (unsigned u = 0; u < g->size; u++)
-    for (unsigned v = 0; v < g->size; v++)
-      for (unsigned w = 0; w < g->size; w++)
-        if (u != v && has_directed_edge(g, u, w) && has_directed_edge(g, w, v) && !has_directed_edge(projection, u, v))
-          add_directed_edge(projection, u, v);
-  return projection;
-}
-
-[[nodiscard]] Graph *create_clique_graph(const Graph *g) {
-  if (!is_valid(g)) return nullptr;
-  unsigned n = g->size ? g->size : 1;
-  bool subset[n] = {};
-  unsigned numCliques = 0;
-  do {
-    if (is_maximal_clique(g, subset)) numCliques++;
-  } while (g->size > 0 && next_subset(g->size, subset));
-  bool cliques[numCliques ? numCliques : 1][n] = {};
-  for (unsigned v = 0; v < n; v++) subset[v] = false;
-  unsigned idx = 0;
-  do {
-    if (is_maximal_clique(g, subset)) {
-      for (unsigned v = 0; v < g->size; v++)
-        cliques[idx][v] = subset[v];
-      idx++;
-    }
-  } while (g->size > 0 && next_subset(g->size, subset));
-  Graph *cg = create_graph(numCliques);
-  if (!cg) return nullptr;
-  for (unsigned i = 0; i < numCliques; i++)
-    for (unsigned j = i + 1; j < numCliques; j++)
-      for (unsigned v = 0; v < g->size; v++)
-        if (cliques[i][v] && cliques[j][v]) {
-          add_undirected_edge(cg, i, j);
-          break;
-        }
-  return cg;
-}
-
-[[nodiscard]] Graph *create_gomory_hu_tree(const Graph *g) {
-  if (!g || (g->size > 0 && !g->edges)) return nullptr;
-  Graph *tree = create_graph(g->size);
-  if (g->size == 0 || !tree) return tree;
-  unsigned p[g->size] = {};
-  double fl[g->size] = {};
-  for (unsigned s = 1; s < g->size; s++) {
-    unsigned t = p[s];
-    fl[s] = calculate_edmonds_karp_maximum_flow(g, s, t);
-    for (unsigned v = s + 1; v < g->size; v++)
-      if (p[v] == t) {
-        Graph *copy = copy_graph(g);
-        if (!copy) continue;
-        add_weighted_directed_edge(copy, s, v, INFINITY);
-        bool reachable = calculate_edmonds_karp_maximum_flow(copy, s, t) <= fl[s] + 1e-9;
-        delete_graph(copy);
-        if (reachable) p[v] = s;
-      }
-  }
-  for (unsigned u = 1; u < g->size; u++) add_weighted_undirected_edge(tree, u, p[u], fl[u]);
-  return tree;
-}
-
-[[nodiscard]] Graph *create_tree_decomposition(const Graph *g) {
-  if (!g || g->size == 0 || !g->edges) return nullptr;
-  bool eliminated[g->size] = {};
-  unsigned parent[g->size];
-  bool adjacent[g->size][g->size] = {};
-  for (unsigned u = 0; u < g->size; u++) parent[u] = g->size;
-  for (unsigned u = 0; u < g->size; u++)
-    for (Edge *e = g->edges[u]; e; e = e->next)
-      if (e->destination < g->size)
-        adjacent[u][e->destination] = true;
-  for (unsigned step = 0; step < g->size; step++) {
-    unsigned minimum_degree = g->size + 1;
-    unsigned u = g->size;
-    for (unsigned v = 0; v < g->size; v++) {
-      if (eliminated[v]) continue;
-      unsigned degree = 0;
-      for (unsigned w = 0; w < g->size; w++)
-        if (!eliminated[w] && adjacent[v][w])
-          degree++;
-      if (degree < minimum_degree) {
-        minimum_degree = degree;
-        u = v;
-      }
-    }
-    if (u == g->size) break;
-    unsigned neighbor_count = 0;
-    unsigned neighbors[g->size];
-    for (unsigned v = 0; v < g->size; v++)
-      if (!eliminated[v] && adjacent[u][v])
-        neighbors[neighbor_count++] = v;
-    for (unsigned i = 0; i < neighbor_count; i++)
-      for (unsigned j = i + 1; j < neighbor_count; j++) {
-        adjacent[neighbors[i]][neighbors[j]] = true;
-        adjacent[neighbors[j]][neighbors[i]] = true;
-      }
-    if (neighbor_count > 0) parent[u] = neighbors[0];
-    eliminated[u] = true;
-  }
-  Graph *decomposition = create_graph(g->size);
-  if (!decomposition) return nullptr;
-  for (unsigned u = 0; u < g->size; u++)
-    if (parent[u] != g->size)
-      add_undirected_edge(decomposition, u, parent[u]);
-  return decomposition;
-}
-
-[[nodiscard]] Graph *create_block_cut_tree(const Graph *g) {
-  if (!is_valid(g)) return nullptr;
-  if (g->size == 0) return create_graph(0);
-
-  Graph *u = createUnderlying(g);
-  if (!u) return nullptr;
-
-  unsigned n = u->size;
-  bool is_cut[n] = {};
-  for (unsigned v = 0; v < n; v++)
-    is_cut[v] = isArticulationVertex(u, v);
-
-  // Build G - A (the graph with all cut vertices removed)
-  bool non_cut[n];
-  for (unsigned v = 0; v < n; v++) non_cut[v] = !is_cut[v];
-  Graph *without_cuts = createVertexSubgraph(u, non_cut);
-  if (!without_cuts) {
-    delete_graph(u);
-    return nullptr;
-  }
-
-  // Group edges into biconnected components (blocks):
-  // 1. Each connected component of G - A with at least one edge (or isolated non-cut vertex) forms a block.
-  // 2. Each edge between two cut vertices forms its own 2-vertex block.
-  unsigned max_blocks = n + count_undirected_edges(u);
-  bool block_has_vertex[max_blocks ? max_blocks : 1][n] = {};
-  bool visited_non_cut[n] = {};
-  unsigned block_count = 0;
-
-  for (unsigned v = 0; v < n; v++) {
-    if (is_cut[v] || visited_non_cut[v]) continue;
-    bool *comp = getVerticesReachableFrom(without_cuts, v);
-    if (!comp) {
-      delete_graph(without_cuts);
-      delete_graph(u);
-      return nullptr;
-    }
-    for (unsigned w = 0; w < n; w++)
-      if (!is_cut[w] && comp[w]) {
-        visited_non_cut[w] = true;
-        block_has_vertex[block_count][w] = true;
-        // Include all adjacent cut vertices in this block
-        for (Edge *e = u->edges[w]; e; e = e->next)
-          if (e->destination < n && is_cut[e->destination])
-            block_has_vertex[block_count][e->destination] = true;
-      }
-    free(comp);
-    block_count++;
-  }
-
-  // Add a 2-vertex block for every edge between two cut vertices
-  for (unsigned v = 0; v < n; v++)
-    if (is_cut[v])
-      for (Edge *e = u->edges[v]; e; e = e->next)
-        if (e->destination < n && is_cut[e->destination] && v < e->destination) {
-          block_has_vertex[block_count][v] = true;
-          block_has_vertex[block_count][e->destination] = true;
-          block_count++;
-        }
-
-  delete_graph(without_cuts);
-  delete_graph(u);
-
-  // Assign indices: [0 .. block_count - 1] for blocks, followed by cut vertices
-  unsigned cut_index[n];
-  unsigned total_vertices = block_count;
-  for (unsigned v = 0; v < n; v++)
-    if (is_cut[v])
-      cut_index[v] = total_vertices++;
-
-  Graph *bct = create_graph(total_vertices);
-  if (!bct) return nullptr;
-
-  // Connect each cut vertex to every block containing it
-  for (unsigned b = 0; b < block_count; b++)
-    for (unsigned v = 0; v < n; v++)
-      if (is_cut[v] && block_has_vertex[b][v])
-        add_undirected_edge(bct, b, cut_index[v]);
-
-  return bct;
-}
-
-[[nodiscard]] Graph *find_directed_bridges(const Graph *g) {
-  if (!is_valid(g)) return nullptr;
-  Graph *bridges = create_graph(g->size);
-  if (!bridges) return nullptr;
-
-  bool added[g->size ? g->size : 1][g->size ? g->size : 1] = {};
-
-  for (unsigned u = 0; u < g->size; u++)
-    for (Edge *e = g->edges[u]; e; e = e->next) {
-      unsigned v = e->destination;
-      if (e->destination >= g->size || u == v || added[u][v]) continue;
-      if (isDirectedBridge(g, u, v)) {
-        add_weighted_directed_edge(bridges, u, v, e->weight);
-        added[u][v] = true;
-      }
-    }
-
-  return bridges;
-}
-
-[[nodiscard]] Graph *find_undirected_bridges(const Graph *g) {
-  if (!is_valid(g)) return nullptr;
-  Graph *bridges = create_graph(g->size);
-  if (!bridges) return nullptr;
-
-  bool added[g->size ? g->size : 1][g->size ? g->size : 1] = {};
-
-  for (unsigned u = 0; u < g->size; u++)
-    for (Edge *e = g->edges[u]; e; e = e->next) {
-      unsigned v = e->destination;
-      if (e->destination >= g->size || u == v || added[u][v]) continue;
-      if (is_undirected_bridge(g, u, v)) {
-        add_weighted_undirected_edge(bridges, u, v, e->weight);
-        added[u][v] = added[v][u] = true;
-      }
-    }
-
-  return bridges;
-}
-
-[[nodiscard]] Graph *create_transitive_reduction(const Graph *g) {
-  if (!is_valid(g)) return nullptr;
-  unsigned n = g->size;
-  Graph *tr = create_graph(n);
-  if (!tr) return nullptr;
-
-  // Reachability matrix: reach[u][v] is true iff there is a directed path of length >= 1 from u to v
-  bool reach[n ? n : 1][n ? n : 1] = {};
-  for (unsigned u = 0; u < n; u++)
-    for (Edge *e = g->edges[u]; e; e = e->next)
-      if (e->destination < n)
-        reach[u][e->destination] = true;
-
-  for (unsigned k = 0; k < n; k++)
-    for (unsigned i = 0; i < n; i++)
-      for (unsigned j = 0; j < n; j++)
-        if (reach[i][k] && reach[k][j])
-          reach[i][j] = true;
-
-  // An edge u -> v belongs to the transitive reduction iff u -> v is in G (with u != v)
-  // and there is no intermediate vertex w != u, v such that u ->+ w and w ->+ v.
-  bool added[n ? n : 1][n ? n : 1] = {};
-  for (unsigned u = 0; u < n; u++)
-    for (Edge *e = g->edges[u]; e; e = e->next) {
-      unsigned v = e->destination;
-      if (e->destination >= n || u == v || added[u][v]) continue;
-
-      bool redundant = false;
-      for (unsigned w = 0; w < n; w++)
-        if (w != u && w != v && reach[u][w] && reach[w][v]) {
-          redundant = true;
-          break;
-        }
-
-      if (!redundant) {
-        add_weighted_directed_edge(tr, u, v, e->weight);
-        added[u][v] = true;
-      }
-    }
-
-  return tr;
-}
-
-[[nodiscard]] Graph *create_mycielskian(const Graph *g) {
-  if (!is_valid(g) || !is_undirected(g)) return nullptr;
-  unsigned n = g->size;
-  if (n == 0) return create_graph(0);
-
-  // Mycielskian M(G) has 2n + 1 vertices:
-  // 0 .. n - 1       : original vertices v_i
-  // n .. 2n - 1      : shadow vertices u_i
-  // 2n               : universal apex vertex w
-  Graph *m = create_graph(2 * n + 1);
-  if (!m) return nullptr;
-
-  unsigned w = 2 * n;
-  for (unsigned i = 0; i < n; i++) {
-    add_undirected_edge(m, n + i, w);
-    for (Edge *e = g->edges[i]; e; e = e->next) {
-      unsigned j = e->destination;
-      if (i < j) {
-        add_undirected_edge(m, i, j);
-        add_undirected_edge(m, i, n + j);
-        add_undirected_edge(m, n + i, j);
-      }
-    }
-  }
-
-  return m;
-}
-
-[[nodiscard]] Graph *createPower(const Graph *g, unsigned k) {
-  if (!g) return nullptr;
-  Graph *power = create_graph(g->size);
-  for (unsigned u = 0; u < g->size; u++)
-    for (unsigned v = 0; v < g->size; v++)
-      if (u != v && calculate_unweighted_distance(g, u, v) <= k)
-        add_directed_edge(power, u, v);
-  return power;
-}
-
-[[nodiscard]] Graph *create_graph_without_vertex(const Graph *g, unsigned v) {
-  if (!is_valid(g) || v >= g->size) return nullptr;
-  Graph *copy = copy_graph(g);
-  if (!copy) return nullptr;
-  deleteVertex(copy, v);
-  return copy;
-}
-
-[[nodiscard]] Graph *get_minimum_spanning_arborescence(const Graph *g, unsigned root) {
-  if (!is_valid(g) || root >= g->size) return nullptr;
-  unsigned n = g->size;
-  if (n == 1) return create_graph(1);
-
-  bool *reachable = getVerticesReachableFrom(g, root);
-  if (!reachable) return nullptr;
-  for (unsigned v = 0; v < n; v++)
-    if (!reachable[v]) {
-      free(reachable);
-      return nullptr;
-    }
-  free(reachable);
-
-  // Step 1: For every vertex v != root, pick a minimum-weight incoming edge (in_u[v], v)
-  unsigned in_u[n];
-  double in_w[n];
-  for (unsigned v = 0; v < n; v++) {
-    in_u[v] = n;
-    in_w[v] = INFINITY;
-  }
-  for (unsigned u = 0; u < n; u++)
-    for (Edge *e = g->edges[u]; e; e = e->next) {
-      unsigned v = e->destination;
-      if (v != root && u != v && e->weight < in_w[v]) {
-        in_w[v] = e->weight;
-        in_u[v] = u;
-      }
-    }
-
-  // Step 2: Detect if the chosen incoming edges contain a directed cycle
-  unsigned state[n] = {}; // 0 = unvisited, 1 = visiting, 2 = visited
-  unsigned cycle_id[n];
-  for (unsigned v = 0; v < n; v++) cycle_id[v] = n;
-  unsigned cycle_count = 0;
-
-  for (unsigned start = 0; start < n; start++) {
-    if (start == root || state[start] != 0) continue;
-    unsigned curr = start;
-    while (curr != root && state[curr] == 0) {
-      state[curr] = 1;
-      curr = in_u[curr];
-    }
-    if (curr != root && state[curr] == 1) {
-      unsigned node = curr;
-      do {
-        cycle_id[node] = cycle_count;
-        node = in_u[node];
-      } while (node != curr);
-      cycle_count++;
-    }
-    curr = start;
-    while (curr != root && state[curr] == 1) {
-      state[curr] = 2;
-      curr = in_u[curr];
-    }
-  }
-
-  // Base case: No cycles found
-  if (cycle_count == 0) {
-    Graph *msa = create_graph(n);
-    if (!msa) return nullptr;
-    for (unsigned v = 0; v < n; v++)
-      if (v != root)
-        add_weighted_directed_edge(msa, in_u[v], v, in_w[v]);
-    return msa;
-  }
-
-  // Step 3: Contract each cycle into a single super-vertex
-  unsigned comp[n];
-  unsigned comp_count = 0;
-  unsigned cycle_comp[cycle_count];
-  for (unsigned c = 0; c < cycle_count; c++) cycle_comp[c] = n;
-
-  for (unsigned v = 0; v < n; v++) {
-    if (cycle_id[v] == n) {
-      comp[v] = comp_count++;
-    } else {
-      unsigned c = cycle_id[v];
-      if (cycle_comp[c] == n) cycle_comp[c] = comp_count++;
-      comp[v] = cycle_comp[c];
-    }
-  }
-
-  // Build contracted graph with adjusted edge weights w'(u, v) = w(u, v) - in_w[v]
-  Graph *contracted = create_graph(comp_count);
-  if (!contracted) return nullptr;
-
-  double best_w[comp_count][comp_count];
-  unsigned orig_u[comp_count][comp_count];
-  unsigned orig_v[comp_count][comp_count];
-  for (unsigned i = 0; i < comp_count; i++)
-    for (unsigned j = 0; j < comp_count; j++)
-      best_w[i][j] = INFINITY;
-
-  for (unsigned u = 0; u < n; u++)
-    for (Edge *e = g->edges[u]; e; e = e->next) {
-      unsigned v = e->destination;
-      unsigned cu = comp[u], cv = comp[v];
-      if (cu == cv || cv == comp[root]) continue;
-      double adjusted = e->weight - (cycle_id[v] != n ? in_w[v] : 0.0);
-      if (adjusted < best_w[cu][cv]) {
-        best_w[cu][cv] = adjusted;
-        orig_u[cu][cv] = u;
-        orig_v[cu][cv] = v;
-      }
-    }
-
-  for (unsigned cu = 0; cu < comp_count; cu++)
-    for (unsigned cv = 0; cv < comp_count; cv++)
-      if (isfinite(best_w[cu][cv]))
-        add_weighted_directed_edge(contracted, cu, cv, best_w[cu][cv]);
-
-  // Step 4: Recursively solve on the contracted graph and expand cycles
-  Graph *sub_msa = get_minimum_spanning_arborescence(contracted, comp[root]);
-  delete_graph(contracted);
-  if (!sub_msa) return nullptr;
-
-  for (unsigned cu = 0; cu < comp_count; cu++)
-    for (Edge *e = sub_msa->edges[cu]; e; e = e->next) {
-      unsigned cv = e->destination;
-      unsigned u = orig_u[cu][cv];
-      unsigned v = orig_v[cu][cv];
-      in_u[v] = u;
-      in_w[v] = best_w[cu][cv] + (cycle_id[v] != n ? in_w[v] : 0.0);
-    }
-  delete_graph(sub_msa);
-
-  Graph *msa = create_graph(n);
-  if (!msa) return nullptr;
-  for (unsigned v = 0; v < n; v++)
-    if (v != root)
-      add_weighted_directed_edge(msa, in_u[v], v, in_w[v]);
-
-  return msa;
-}
-
-[[nodiscard]] Graph *createVertexSubgraph(const Graph *g, const bool *set) {
-  if (!is_valid(g) || !set) return nullptr;
-  Graph *g2 = create_graph(g->size);
-  for (unsigned v = 0; v < g->size; v++)
-    if (set[v])
-      for (Edge *e = g->edges[v]; e; e = e->next)
-        if (e->destination < g->size && set[e->destination])
-          add_weighted_directed_edge(g2, v, e->destination, e->weight);
-  return g2;
-}
-
-[[nodiscard]] Graph *createEdgeSubgraph(const Graph *g, const bool *set) {
-  if (!g || (g->size > 0 && !g->edges) || !set) return nullptr;
-  Graph *g2 = create_graph(g->size);
-  unsigned i = 0;
-  for (unsigned v = 0; v < g->size; v++)
-    for (Edge *e = g->edges[v]; e; e = e->next) {
-      if (set[i])
-        add_weighted_directed_edge(g2, v, e->destination, e->weight);
-      i++;
-    }
-  return g2;
-}
-
-[[nodiscard]] Graph *create_induced_subgraph(const Graph *g, const bool *set) {
-  if (!g || (g->size > 0 && (!g->edges || !set))) return nullptr;
-  unsigned vertices = 0, map[g->size];
-  for (unsigned u = 0; u < g->size; u++)
-    map[u] = set[u] ? vertices++ : UINT_MAX;
-  Graph *subgraph = create_graph(vertices);
-  if (!subgraph) return nullptr;
-  for (unsigned u = 0; u < g->size; u++)
-    if (set[u])
-      for (Edge *e = g->edges[u]; e; e = e->next)
-        if (e->destination < g->size && set[e->destination])
-          add_weighted_directed_edge(subgraph, map[u], map[e->destination], e->weight);
-  return subgraph;
-}
-
-[[nodiscard]] Graph *createUnion(const Graph *g1, const Graph *g2) {
-  if (!g1 || (g1->size > 0 && !g1->edges) || !g2 || (g2->size > 0 && !g2->edges)) return nullptr;
-  Graph *g3 = create_graph(unsignedMaximum(g1->size, g2->size));
-  for (unsigned v = 0; v < g1->size; v++)
-    for (Edge *e = g1->edges[v]; e; e = e->next)
-      if (!has_directed_edge(g3, v, e->destination))
-        add_weighted_directed_edge(g3, v, e->destination, e->weight);
-  for (unsigned v = 0; v < g2->size; v++)
-    for (Edge *e = g2->edges[v]; e; e = e->next)
-      if (!has_directed_edge(g3, v, e->destination))
-        add_weighted_directed_edge(g3, v, e->destination, e->weight);
-  return g3;
-}
-
-[[nodiscard]] Graph *createDisjointUnion(const Graph *g1, const Graph *g2) {
-  if (!g1 || (g1->size > 0 && !g1->edges) || !g2 || (g2->size > 0 && !g2->edges)) return nullptr;
-  Graph *g3 = create_graph(g1->size + g2->size);
-  for (unsigned v = 0; v < g1->size; v++)
-    for (Edge *e = g1->edges[v]; e; e = e->next)
-      add_weighted_directed_edge(g3, v, e->destination, e->weight);
-  for (unsigned v = 0; v < g2->size; v++)
-    for (Edge *e = g2->edges[v]; e; e = e->next)
-      add_weighted_directed_edge(g3, g1->size + v, g1->size + e->destination, e->weight);
-  return g3;
-}
-
-[[nodiscard]] Graph *create_cartesian_product(const Graph *g1, const Graph *g2) {
-  if (!g1 || (g1->size > 0 && !g1->edges) || !g2 || (g2->size > 0 && !g2->edges)) return nullptr;
-  Graph *g3 = create_graph(g1->size * g2->size);
-  for (unsigned u = 0; u < g1->size; u++)
-    for (unsigned v = 0; v < g2->size; v++) {
-      for (Edge *e = g2->edges[v]; e; e = e->next)
-        add_weighted_directed_edge(g3, u * g2->size + v, u * g2->size + e->destination, e->weight);
-      for (Edge *e = g1->edges[u]; e; e = e->next)
-        add_weighted_directed_edge(g3, u * g2->size + v, e->destination * g2->size + v, e->weight);
-    }
-  return g3;
-}
-
-[[nodiscard]] Graph *createTensorProduct(const Graph *g1, const Graph *g2) {
-  if (!g1 || (g1->size > 0 && !g1->edges) || !g2 || (g2->size > 0 && !g2->edges)) return nullptr;
-  Graph *g3 = create_graph(g1->size * g2->size);
-  for (unsigned u = 0; u < g1->size; u++)
-    for (unsigned v = 0; v < g2->size; v++)
-      for (Edge *e1 = g1->edges[u]; e1; e1 = e1->next)
-        for (Edge *e2 = g2->edges[v]; e2; e2 = e2->next)
-          add_weighted_directed_edge(g3, u * g2->size + v, e1->destination * g2->size + e2->destination, e1->weight * e2->weight);
-  return g3;
-}
-
-[[nodiscard]] Graph *createLexicographicalProduct(const Graph *g1, const Graph *g2) {
-  if (!g1 || (g1->size > 0 && !g1->edges) || !g2 || (g2->size > 0 && !g2->edges)) return nullptr;
-  Graph *g3 = create_graph(g1->size * g2->size);
-  for (unsigned u = 0; u < g1->size; u++)
-    for (unsigned v = 0; v < g2->size; v++)
-      for (Edge *e = g2->edges[v]; e; e = e->next)
-        add_weighted_directed_edge(g3, u * g2->size + v, u * g2->size + e->destination, e->weight);
-  for (unsigned u = 0; u < g1->size; u++)
-    for (Edge *e = g1->edges[u]; e; e = e->next)
-      for (unsigned v = 0; v < g2->size; v++)
-        for (unsigned w = 0; w < g2->size; w++)
-          add_weighted_directed_edge(g3, u * g2->size + v, e->destination * g2->size + w, e->weight);
-  return g3;
-}
-
-[[nodiscard]] Graph *createStrongProduct(const Graph *g1, const Graph *g2) {
-  if (!g1 || (g1->size > 0 && !g1->edges) || !g2 || (g2->size > 0 && !g2->edges)) return nullptr;
-  Graph *product = create_graph(g1->size * g2->size);
-  if (!product) return nullptr;
-  for (unsigned u = 0; u < g1->size; u++)
-    for (unsigned v = 0; v < g2->size; v++) {
-      for (Edge *e2 = g2->edges[v]; e2; e2 = e2->next)
-        add_weighted_directed_edge(product, u * g2->size + v, u * g2->size + e2->destination, e2->weight);
-      for (Edge *e1 = g1->edges[u]; e1; e1 = e1->next)
-        add_weighted_directed_edge(product, u * g2->size + v, e1->destination * g2->size + v, e1->weight);
-      for (Edge *e1 = g1->edges[u]; e1; e1 = e1->next)
-        for (Edge *e2 = g2->edges[v]; e2; e2 = e2->next)
-          add_weighted_directed_edge(product, u * g2->size + v, e1->destination * g2->size + e2->destination, e1->weight * e2->weight);
-    }
-  return product;
-}
-
-[[nodiscard]] Graph *createRootedProduct(const Graph *g1, const Graph *g2) {
-  if (!g1 || (g1->size > 0 && !g1->edges) || !g2 || (g2->size > 0 && !g2->edges)) return nullptr;
-  unsigned n = g1->size;
-  if (g2->size > 1) n += g1->size * (g2->size - 1);
-  Graph *result = create_graph(n);
-  if (!result) return nullptr;
-  for (unsigned u = 0; u < g1->size; u++)
-    for (Edge *e = g1->edges[u]; e; e = e->next)
-      add_weighted_directed_edge(result, u, e->destination, e->weight);
-  for (unsigned u = 0; u < g1->size; u++)
-    for (unsigned v = 0; v < g2->size; v++) {
-      unsigned mapped_source = (v == 0) ? u : g1->size + u * (g2->size - 1) + (v - 1);
-      for (Edge *e = g2->edges[v]; e; e = e->next) {
-        unsigned mapped_destination = (e->destination == 0) ? u : g1->size + u * (g2->size - 1) + (e->destination - 1);
-        add_weighted_directed_edge(result, mapped_source, mapped_destination, e->weight);
-      }
-    }
-  return result;
-}
-
-[[nodiscard]] Graph *create_modular_product(const Graph *g1, const Graph *g2) {
-  if (!g1 || !g2) return nullptr;
-  Graph *g = create_graph(g1->size * g2->size);
-  if (!g) return nullptr;
-  for (unsigned u = 0; u < g1->size; u++)
-    for (unsigned v = 0; v < g2->size; v++)
-      for (unsigned up = 0; up < g1->size; up++)
-        for (unsigned vp = 0; vp < g2->size; vp++)
-          if (u != up && v != vp && has_directed_edge(g1, u, up) == has_directed_edge(g2, v, vp))
-            add_directed_edge(g, u * g2->size + v, up * g2->size + vp);
-  return g;
-}
-
-[[nodiscard]] Graph *create_corona_product(const Graph *g1, const Graph *g2) {
-  if (!is_valid(g1) || !is_valid(g2)) return nullptr;
-  unsigned n1 = g1->size, n2 = g2->size;
-  Graph *corona = create_graph(n1 + n1 * n2);
-  if (!corona) return nullptr;
-
-  for (unsigned u = 0; u < n1; u++)
-    for (Edge *e = g1->edges[u]; e; e = e->next)
-      add_weighted_directed_edge(corona, u, e->destination, e->weight);
-
-  for (unsigned u = 0; u < n1; u++) {
-    unsigned offset = n1 + u * n2;
-    for (unsigned v = 0; v < n2; v++) {
-      add_undirected_edge(corona, u, offset + v);
-      for (Edge *e = g2->edges[v]; e; e = e->next)
-        add_weighted_directed_edge(corona, offset + v, offset + e->destination, e->weight);
-    }
-  }
-  return corona;
-}
-
-[[nodiscard]] Graph *create_join(const Graph *g1, const Graph *g2) {
-  if (!is_valid(g1) || !is_valid(g2)) return nullptr;
-  unsigned n1 = g1->size;
-  unsigned n2 = g2->size;
-
-  Graph *join = create_graph(n1 + n2);
-  if (!join) return nullptr;
-
-  for (unsigned u = 0; u < n1; u++)
-    for (Edge *e = g1->edges[u]; e; e = e->next)
-      add_weighted_directed_edge(join, u, e->destination, e->weight);
-
-  for (unsigned u = 0; u < n2; u++)
-    for (Edge *e = g2->edges[u]; e; e = e->next)
-      add_weighted_directed_edge(join, n1 + u, n1 + e->destination, e->weight);
-
-  for (unsigned u = 0; u < n1; u++)
-    for (unsigned v = 0; v < n2; v++)
-      add_undirected_edge(join, u, n1 + v);
-
-  return join;
 }
 
 
@@ -10631,6 +9123,1516 @@ static double binomial_coefficient(unsigned n, unsigned k) {
     return nullptr;
   }
   return poles;
+}
+
+
+
+[[nodiscard]] Graph *create_petersen_graph(void) {
+  Graph *g = create_graph(10);
+  if (!g) return nullptr;
+
+  for (unsigned i = 0; i < 5; i++) {
+    add_undirected_edge(g, i, (i + 1) % 5);           // Outer 5-cycle: 0-1-2-3-4-0
+    add_undirected_edge(g, i, i + 5);                 // Spokes: 0-5, 1-6, 2-7, 3-8, 4-9
+    add_undirected_edge(g, i + 5, ((i + 2) % 5) + 5); // Inner pentagram: 5-7-9-6-8-5
+  }
+
+  return g;
+}
+
+[[nodiscard]] Graph *create_icosahedral_graph(void) {
+  Graph *g = create_graph(12);
+  if (!g) return nullptr;
+
+  for (unsigned i = 0; i < 5; i++) {
+    unsigned top = 1 + i;
+    unsigned top_next = 1 + (i + 1) % 5;
+    unsigned bot = 6 + i;
+    unsigned bot_next = 6 + (i + 1) % 5;
+
+    add_undirected_edge(g, 0, top);            // Top pole (0) to upper pentagon
+    add_undirected_edge(g, top, top_next);     // Upper pentagon: 1-2-3-4-5-1
+    add_undirected_edge(g, top, bot);          // Antiprism zigzag (vertical)
+    add_undirected_edge(g, top, bot_next);     // Antiprism zigzag (diagonal)
+    add_undirected_edge(g, bot, bot_next);     // Lower pentagon: 6-7-8-9-10-6
+    add_undirected_edge(g, bot, 11);           // Lower pentagon to bottom pole (11)
+  }
+
+  return g;
+}
+
+[[nodiscard]] Graph *create_dodecahedral_graph(void) {
+  Graph *g = create_graph(20);
+  if (!g) return nullptr;
+
+  for (unsigned i = 0; i < 5; i++) {
+    add_undirected_edge(g, i, (i + 1) % 5);               // Outer 5-cycle: 0-1-2-3-4-0
+    add_undirected_edge(g, i, 5 + 2 * i);                 // Spokes from outer to middle ring
+    add_undirected_edge(g, 5 + i, 5 + (i + 1) % 5);       // Middle 10-cycle (first half)
+    add_undirected_edge(g, 10 + i, 10 + (i + 1) % 5);     // Middle 10-cycle (second half)
+    add_undirected_edge(g, 5 + 2 * i + 1, 15 + i);        // Spokes from middle to inner ring
+    add_undirected_edge(g, 15 + i, 15 + (i + 1) % 5);     // Inner 5-cycle: 15-16-17-18-19-15
+  }
+
+  return g;
+}
+
+[[nodiscard]] Graph *string_to_graph(const char *string) {
+  if (!string) return nullptr;
+  const char *cursor1 = string;
+  int consumed = 0;
+  if (sscanf(cursor1, "{%n", &consumed) != 0 || consumed == 0) return nullptr;
+  cursor1 += consumed;
+  if (sscanf(cursor1, "}%n", &consumed) == 0 && consumed > 0) {
+    cursor1 += consumed;
+    if (*cursor1 != '\0') return nullptr;
+    return create_graph(0);
+  }
+  unsigned max_vertex = 0;
+  unsigned total_edges = 0;
+  const char *cursor2 = cursor1;
+  while (true) {
+    unsigned u, v;
+    double w;
+    consumed = 0;
+    const char *format = total_edges == 0 ? "(%u, %u, %lf)%n" : ", (%u, %u, %lf)%n";
+    if (sscanf(cursor2, format, &u, &v, &w, &consumed) != 3) return nullptr;
+    if (u > max_vertex) max_vertex = u;
+    if (v > max_vertex) max_vertex = v;
+    total_edges++;
+    cursor2 += consumed;
+    consumed = 0;
+    if (sscanf(cursor2, "}%n", &consumed) == 0 && consumed > 0) {
+      cursor2 += consumed;
+      if (*cursor2 != '\0') return nullptr;
+      break;
+    }
+  }
+  Graph *g = create_graph(max_vertex + 1);
+  if (!g) return nullptr;
+  unsigned edge_index = 0;
+  while (edge_index < total_edges) {
+    unsigned u, v;
+    double w;
+    consumed = 0;
+    const char *format = edge_index == 0 ? "(%u, %u, %lf)%n" : ", (%u, %u, %lf)%n";
+    sscanf(cursor1, format, &u, &v, &w, &consumed);
+    add_weighted_directed_edge(g, u, v, w);
+    cursor1 += consumed;
+    edge_index++;
+  }
+  return g;
+}
+
+[[nodiscard]] Graph *create_graph(unsigned n) {
+  Graph *g = malloc(sizeof(Graph));
+  Edge **edges = calloc(n, sizeof(Edge *));
+  if (!g || (n > 0 && !edges)) {
+    free(g);
+    free(edges);
+    return nullptr;
+  }
+  g->size = n;
+  g->edges = edges;
+  return g;
+}
+
+[[nodiscard]] Graph *create_directed_path(unsigned n) {
+  Graph *g = create_graph(n);
+  for (unsigned v = 1; v < n; v++) add_directed_edge(g, v - 1, v);
+  return g;
+}
+
+[[nodiscard]] Graph *create_undirected_path(unsigned n) {
+  Graph *g = create_graph(n);
+  for (unsigned v = 1; v < n; v++) add_undirected_edge(g, v - 1, v);
+  return g;
+}
+
+[[nodiscard]] Graph *create_cycle_graph(unsigned n) {
+  Graph *g = create_graph(n);
+  for (unsigned v = 0; v < n; v++) add_undirected_edge(g, v, (v + 1) % n);
+  return g;
+}
+
+[[nodiscard]] Graph *createStar(unsigned n) {
+  Graph *g = create_graph(n);
+  for (unsigned v = 1; v < n; v++) add_undirected_edge(g, 0, v);
+  return g;
+}
+
+[[nodiscard]] Graph *createWheel(unsigned n) {
+  Graph *g = create_graph(n);
+  for (unsigned v = 1; v < n; v++) add_undirected_edge(g, 0, v);
+  for (unsigned v = 2; v < n; v++) add_undirected_edge(g, v - 1, v);
+  add_undirected_edge(g, n - 1, 1);
+  return g;
+}
+
+[[nodiscard]] Graph *createComplete(unsigned n) {
+  Graph *g = create_graph(n);
+  for (unsigned u = 0; u < n; u++)
+    for (unsigned v = 0; v < n; v++)
+      if (u != v)
+        add_directed_edge(g, u, v);
+  return g;
+}
+
+[[nodiscard]] Graph *create_hypercube(unsigned d) {
+  unsigned n = 1;
+  for (unsigned i = 0; i < d; i++) n *= 2;
+
+  Graph *g = create_graph(n);
+  if (!g) return nullptr;
+
+  unsigned step = 1;
+  for (unsigned dim = 0; dim < d; dim++) {
+    for (unsigned u = 0; u < n; u++)
+      if ((u / step) % 2 == 0)
+        add_undirected_edge(g, u, u + step);
+    step *= 2;
+  }
+
+  return g;
+}
+
+[[nodiscard]] Graph *create_prism_graph(unsigned n) {
+  if (n < 3) return nullptr;
+
+  Graph *g = create_graph(2 * n);
+  if (!g) return nullptr;
+
+  for (unsigned i = 0; i < n; i++) {
+    unsigned next = (i + 1) % n;
+    add_undirected_edge(g, i, next);
+    add_undirected_edge(g, n + i, n + next);
+    add_undirected_edge(g, i, n + i);
+  }
+
+  return g;
+}
+
+[[nodiscard]] Graph *create_moebius_ladder(unsigned n) {
+  if (n < 2) return nullptr;
+
+  unsigned num_vertices = 2 * n;
+  Graph *g = create_graph(num_vertices);
+  if (!g) return nullptr;
+
+  for (unsigned i = 0; i < num_vertices; i++) {
+    add_undirected_edge(g, i, (i + 1) % num_vertices);   // Outer 2n-cycle
+  }
+
+  for (unsigned i = 0; i < n; i++) {
+    add_undirected_edge(g, i, i + n);                    // Antipodal rungs
+  }
+
+  return g;
+}
+
+[[nodiscard]] Graph *create_grid_graph(unsigned rows, unsigned cols) {
+  Graph *g = create_graph(rows * cols);
+  if (!g) return nullptr;
+
+  for (unsigned r = 0; r < rows; r++)
+    for (unsigned c = 0; c < cols; c++) {
+      unsigned u = r * cols + c;
+      if (r + 1 < rows) add_undirected_edge(g, u, (r + 1) * cols + c);
+      if (c + 1 < cols) add_undirected_edge(g, u, r * cols + (c + 1));
+    }
+
+  return g;
+}
+
+[[nodiscard]] Graph *create_complete_bipartite(unsigned m, unsigned n) {
+  Graph *g = create_graph(m + n);
+  if (!g) return nullptr;
+
+  for (unsigned u = 0; u < m; u++)
+    for (unsigned v = 0; v < n; v++)
+      add_undirected_edge(g, u, m + v);
+
+  return g;
+}
+
+[[nodiscard]] Graph *create_barabasi_albert(unsigned n, unsigned m) {
+  if (m == 0 || m >= n) return nullptr;
+
+  Graph *g = create_graph(n);
+  if (!g) return nullptr;
+
+  // Step 1: Initialize a connected core of m + 1 vertices (complete graph K_{m+1})
+  unsigned init = m + 1;
+  unsigned deg[n] = {};
+  unsigned total_deg = 0;
+
+  for (unsigned u = 0; u < init; u++)
+    for (unsigned v = u + 1; v < init; v++) {
+      add_undirected_edge(g, u, v);
+      deg[u]++;
+      deg[v]++;
+      total_deg += 2;
+    }
+
+  // Step 2: Add remaining vertices one by one, attaching each to m distinct existing vertices
+  // with probability proportional to vertex degree: P(i) = deg[i] / total_deg
+  for (unsigned u = init; u < n; u++) {
+    bool chosen[n] = {};
+    unsigned added = 0;
+    unsigned step_deg = total_deg;
+
+    while (added < m) {
+      unsigned r = (unsigned)rand() % step_deg;
+      unsigned sum = 0;
+      for (unsigned v = 0; v < u; v++) {
+        if (chosen[v]) continue;
+        sum += deg[v];
+        if (r < sum) {
+          chosen[v] = true;
+          step_deg -= deg[v];
+          add_undirected_edge(g, u, v);
+          added++;
+          break;
+        }
+      }
+    }
+
+    for (unsigned v = 0; v < u; v++)
+      if (chosen[v]) {
+        deg[v]++;
+        deg[u]++;
+        total_deg += 2;
+      }
+  }
+
+  return g;
+}
+
+[[nodiscard]] Graph *create_kneser_graph(unsigned n, unsigned k) {
+  if (k > n) return nullptr;
+  if (k == 0) return create_graph(1);
+
+  unsigned count = 0;
+  bool subset[n] = {};
+  while (next_subset(n, subset))
+    if (count_subset_elements(n, subset) == k)
+      count++;
+
+  Graph *g = create_graph(count);
+  if (!g) return nullptr;
+
+  bool vertices[count][n] = {};
+  unsigned index = 0;
+  bool current[n] = {};
+  while (next_subset(n, current))
+    if (count_subset_elements(n, current) == k) {
+      for (unsigned i = 0; i < n; i++) vertices[index][i] = current[i];
+      index++;
+    }
+
+  for (unsigned u = 0; u < count; u++)
+    for (unsigned v = u + 1; v < count; v++) {
+      bool disjoint = true;
+      for (unsigned i = 0; i < n; i++)
+        if (vertices[u][i] && vertices[v][i]) {
+          disjoint = false;
+          break;
+        }
+      if (disjoint) add_undirected_edge(g, u, v);
+    }
+
+  return g;
+}
+
+[[nodiscard]] Graph *create_random(unsigned n, double p, bool directed, bool weighted) {
+  if (p < 0 || p > 1) return nullptr;
+  Graph *g = create_graph(n);
+  for (unsigned u = 0; u < n; u++)
+    for (unsigned v = directed ? 0 : u + 1; v < n; v++)
+      if (u != v)
+        if (rand() / ((double)RAND_MAX + 1) < p) {
+          double weight = weighted ? 1 + (rand() / ((double)RAND_MAX + 1)) * 9 : 1;
+          if (directed) add_weighted_directed_edge(g, u, v, weight); else add_weighted_undirected_edge(g, u, v, weight);
+        }
+  return g;
+}
+
+[[nodiscard]] Graph *copy_graph(const Graph *g) {
+  if (!g || (g->size > 0 && !g->edges)) return nullptr;
+  Graph *copy = create_graph(g->size);
+  for (unsigned v = 0; v < g->size; v++)
+    for (Edge *e = g->edges[v]; e; e = e->next)
+      add_weighted_directed_edge(copy, v, e->destination, e->weight);
+  return copy;
+}
+
+[[nodiscard]] Graph *createTranspose(const Graph *g) {
+  if (!g || (g->size > 0 && !g->edges)) return nullptr;
+  Graph *transpose = create_graph(g->size);
+  for (unsigned v = 0; v < g->size; v++)
+    for (Edge *e = g->edges[v]; e; e = e->next)
+      add_weighted_directed_edge(transpose, e->destination, v, e->weight);
+  return transpose;
+}
+
+[[nodiscard]] Graph *createUnweighted(const Graph *g) {
+  if (!g || (g->size > 0 && !g->edges)) return nullptr;
+  Graph *g2 = create_graph(g->size);
+  for (unsigned v = 0; v < g->size; v++)
+    for (Edge *e = g->edges[v]; e; e = e->next)
+      add_directed_edge(g2, v, e->destination);
+  return g2;
+}
+
+[[nodiscard]] Graph *createUndirected(const Graph *g) {
+  if (!g || (g->size > 0 && !g->edges)) return nullptr;
+  Graph *g2 = create_graph(g->size);
+  for (unsigned v = 0; v < g->size; v++)
+    for (Edge *e = g->edges[v]; e; e = e->next)
+      add_weighted_undirected_edge(g2, v, e->destination, e->weight);
+  return g2;
+}
+
+[[nodiscard]] Graph *create_complement(const Graph *g) {
+  if (!g) return nullptr;
+
+  Graph *c = create_graph(g->size);
+  if (!c) return nullptr;
+
+  for (unsigned u = 0; u < g->size; u++)
+    for (unsigned v = 0; v < g->size; v++)
+      if (u != v && !has_directed_edge(g, u, v))
+        add_directed_edge(c, u, v);
+
+  return c;
+}
+
+[[nodiscard]] Graph *create_complement_undirected(const Graph *g) {
+  if (!is_valid(g)) return nullptr;
+
+  Graph *c = create_graph(g->size);
+  if (!c) return nullptr;
+
+  for (unsigned u = 0; u < g->size; u++)
+    for (unsigned v = u + 1; v < g->size; v++)
+      if (!has_directed_edge(g, u, v) && !has_directed_edge(g, v, u))
+        add_undirected_edge(c, u, v);
+
+  return c;
+}
+
+[[nodiscard]] Graph *createDirectedLine(const Graph *g) {
+  if (!g || (g->size > 0 && !g->edges)) return nullptr;
+  Graph *g2 = create_graph(count_directed_edges(g));
+  unsigned i = 0;
+  for (unsigned u = 0; u < g->size; u++)
+    for (Edge *d = g->edges[u]; d; d = d->next) {
+      unsigned j = 0;
+      for (unsigned v = 0; v < g->size; v++)
+        for (Edge *e = g->edges[v]; e; e = e->next) {
+          if (d->destination == v)
+            add_directed_edge(g2, i, j);
+          j++;
+        }
+      i++;
+    }
+  return g2;
+}
+
+[[nodiscard]] Graph *createUndirectedLine(const Graph *g) {
+  if (!g || (g->size > 0 && !g->edges)) return nullptr;
+  Graph *g2 = create_graph(count_undirected_edges(g));
+  unsigned i = 0;
+  for (unsigned u = 0; u < g->size; u++) {
+    unsigned uSelf = 0;
+    for (Edge *d = g->edges[u]; d; d = d->next) {
+      if (u < d->destination || (u == d->destination && uSelf % 2 == 0)) {
+        unsigned j = 0;
+        for (unsigned v = 0; v < g->size; v++) {
+          unsigned vSelf = 0;
+          for (Edge *e = g->edges[v]; e; e = e->next) {
+            if (v < e->destination || (v == e->destination && vSelf % 2 == 0)) {
+              if (i < j && (u == v || u == e->destination || d->destination == v || d->destination == e->destination))
+                add_undirected_edge(g2, i, j);
+              if (i == j && (u == e->destination || d->destination == v))
+                add_undirected_edge(g2, i, j);
+              j++;
+            }
+            if (v == e->destination) vSelf++;
+          }
+        }
+        i++;
+      }
+      if (u == d->destination) uSelf++;
+    }
+  }
+  return g2;
+}
+
+[[nodiscard]] Graph *createUnderlying(const Graph *g) {
+  if (!g || (g->size > 0 && !g->edges)) return nullptr;
+  Graph *g2 = create_graph(g->size);
+  for (unsigned v = 0; v < g->size; v++)
+    for (Edge *e = g->edges[v]; e; e = e->next)
+      if (v != e->destination && !has_undirected_edge(g2, v, e->destination))
+        add_undirected_edge(g2, v, e->destination);
+  return g2;
+}
+
+[[nodiscard]] Graph *find_minimum_spanning_tree_by_kruskal(const Graph *g) {
+  if (!g || (g->size > 0 && !g->edges)) return nullptr;
+  Graph *tree = create_graph(g->size);
+  if (!tree || g->size == 0) return tree;
+  unsigned parents[g->size];
+  for (unsigned v = 0; v < g->size; v++) parents[v] = v;
+  while (true) {
+    unsigned source = 0, target = 0;
+    double minimum = INFINITY;
+    for (unsigned v = 0; v < g->size; v++)
+      for (Edge *e = g->edges[v]; e; e = e->next) {
+        if (e->destination >= g->size) continue;
+        unsigned root = v;
+        while (root != parents[root]) root = parents[root];
+        unsigned head = e->destination;
+        while (head != parents[head]) head = parents[head];
+        if (root != head && e->weight < minimum) {
+          source = v;
+          target = e->destination;
+          minimum = e->weight;
+        }
+      }
+    if (minimum == INFINITY) break;
+    unsigned root = source;
+    while (root != parents[root]) root = parents[root];
+    unsigned head = target;
+    while (head != parents[head]) head = parents[head];
+    parents[root] = head;
+    add_weighted_undirected_edge(tree, source, target, minimum);
+  }
+  return tree;
+}
+
+[[nodiscard]] Graph *find_minimum_spanning_tree_by_prim(const Graph *g) {
+  if (!g || (g->size > 0 && !g->edges)) return nullptr;
+  Graph *tree = create_graph(g->size);
+  if (!tree || g->size == 0) return tree;
+  bool visited[g->size] = {};
+  visited[0] = true;
+  while (true) {
+    unsigned source = 0, target = 0;
+    double minimum = INFINITY;
+    for (unsigned v = 0; v < g->size; v++)
+      if (visited[v])
+        for (Edge *e = g->edges[v]; e; e = e->next)
+          if (e->destination < g->size && !visited[e->destination] && e->weight < minimum) {
+            source = v;
+            target = e->destination;
+            minimum = e->weight;
+          }
+    if (minimum == INFINITY) break;
+    visited[target] = true;
+    add_weighted_undirected_edge(tree, source, target, minimum);
+  }
+  return tree;
+}
+
+[[nodiscard]] Graph *find_minimum_spanning_forest(const Graph *g) {
+  if (!is_valid(g) || !is_undirected(g)) return nullptr;
+  Graph *forest = create_graph(g->size);
+  if (!forest || g->size == 0) return forest;
+
+  unsigned parent[g->size];
+  for (unsigned v = 0; v < g->size; v++) parent[v] = v;
+
+  while (true) {
+    unsigned best_u = g->size, best_v = g->size;
+    double min_weight = INFINITY;
+
+    for (unsigned u = 0; u < g->size; u++)
+      for (Edge *e = g->edges[u]; e; e = e->next)
+        if (u < e->destination && uf_find(parent, u) != uf_find(parent, e->destination) && e->weight < min_weight) {
+          best_u = u;
+          best_v = e->destination;
+          min_weight = e->weight;
+        }
+
+    if (best_u == g->size) break;
+    uf_union(parent, best_u, best_v);
+    add_weighted_undirected_edge(forest, best_u, best_v, min_weight);
+  }
+
+  return forest;
+}
+
+[[nodiscard]] Graph *find_maximum_spanning_tree(const Graph *g) {
+  if (!is_valid(g) || !is_undirected(g)) return nullptr;
+  if (g->size == 0) return create_graph(0);
+  if (!is_weakly_connected(g)) return nullptr;
+
+  Graph *tree = create_graph(g->size);
+  if (!tree) return nullptr;
+
+  unsigned parent[g->size];
+  for (unsigned v = 0; v < g->size; v++) parent[v] = v;
+
+  while (true) {
+    unsigned best_u = g->size, best_v = g->size;
+    double max_weight = -INFINITY;
+
+    for (unsigned u = 0; u < g->size; u++)
+      for (Edge *e = g->edges[u]; e; e = e->next)
+        if (u < e->destination && uf_find(parent, u) != uf_find(parent, e->destination) && e->weight > max_weight) {
+          best_u = u;
+          best_v = e->destination;
+          max_weight = e->weight;
+        }
+
+    if (best_u == g->size) break;
+    uf_union(parent, best_u, best_v);
+    add_weighted_undirected_edge(tree, best_u, best_v, max_weight);
+  }
+
+  return tree;
+}
+
+[[nodiscard]] Graph *create_directed_barycentric_subdivision(const Graph *g) {
+  if (!g || (g->size > 0 && !g->edges)) return nullptr;
+  Graph *g2 = create_graph(g->size + count_directed_edges(g));
+  unsigned u = g->size;
+  for (unsigned v = 0; v < g->size; v++)
+    for (Edge *e = g->edges[v]; e; e = e->next) {
+      add_weighted_directed_edge(g2, v, u, e->weight);
+      add_weighted_directed_edge(g2, u, e->destination, e->weight);
+      u++;
+    }
+  return g2;
+}
+
+[[nodiscard]] Graph *create_undirected_barycentric_subdivision(const Graph *g) {
+  if (!is_valid(g) || !is_undirected(g)) return nullptr;
+  unsigned n = g->size, m = count_undirected_edges(g);
+  Graph *sub = create_graph(n + m);
+  if (!sub) return nullptr;
+
+  unsigned mid = n;
+  for (unsigned u = 0; u < n; u++) {
+    bool skip_loop = false;
+    for (Edge *e = g->edges[u]; e; e = e->next) {
+      unsigned v = e->destination;
+      if (u > v) continue;
+      if (u == v && (skip_loop = !skip_loop)) continue;
+      add_weighted_undirected_edge(sub, u, mid, e->weight / 2.0);
+      add_weighted_undirected_edge(sub, mid, v, e->weight / 2.0);
+      mid++;
+    }
+  }
+  return sub;
+}
+
+[[nodiscard]] Graph *createTransitiveClosure(const Graph *g) {
+  if (!g) return nullptr;
+  Graph *closure = create_graph(g->size);
+  for (unsigned u = 0; u < g->size; u++)
+    for (unsigned v = 0; v < g->size; v++)
+      if (u != v && has_path(g, u, v))
+        add_directed_edge(closure, u, v);
+  return closure;
+}
+
+[[nodiscard]] Graph *find_feedback_arc_set(const Graph *g) {
+  if (!g || (g->size > 0 && !g->edges)) return nullptr;
+  Graph *fas = create_graph(g->size);
+  if (g->size == 0 || !fas) return fas;
+  unsigned n = g->size, p[n], best_p[n], pos[n], min_arcs = UINT_MAX;
+  for (unsigned i = 0; i < n; i++) p[i] = i;
+  do {
+    unsigned arcs = 0;
+    for (unsigned i = 0; i < n; i++) pos[p[i]] = i;
+    for (unsigned u = 0; u < n; u++)
+      for (Edge *e = g->edges[u]; e; e = e->next)
+        if (e->destination < n && pos[u] >= pos[e->destination])
+          arcs++;
+    if (arcs < min_arcs) {
+      min_arcs = arcs;
+      for (unsigned i = 0; i < n; i++) best_p[i] = p[i];
+    }
+  } while (next_permutation(n, p));
+  for (unsigned i = 0; i < n; i++) pos[best_p[i]] = i;
+  for (unsigned u = 0; u < n; u++)
+    for (Edge *e = g->edges[u]; e; e = e->next)
+      if (e->destination < n && pos[u] >= pos[e->destination])
+        add_weighted_directed_edge(fas, u, e->destination, e->weight);
+  return fas;
+}
+
+[[nodiscard]] Graph *find_greedy_feedback_arc_set(const Graph *g) {
+  if (!g || (g->size > 0 && !g->edges)) return nullptr;
+  Graph *fas = create_graph(g->size);
+  if (g->size == 0 || !fas) return fas;
+  unsigned n = g->size, in_deg[n] = {}, out_deg[n] = {}, order[n], pos[n], head = 0, tail = n;
+  bool removed[n] = {};
+  for (unsigned u = 0; u < n; u++)
+    for (Edge *e = g->edges[u]; e; e = e->next)
+      if (e->destination < n && e->destination != u) {
+        out_deg[u]++;
+        in_deg[e->destination]++;
+      }
+  while (head < tail) {
+    unsigned sink = UINT_MAX, source = UINT_MAX, best = UINT_MAX;
+    int max_diff = INT_MIN;
+    for (unsigned u = 0; u < n; u++) {
+      if (removed[u]) continue;
+      if (out_deg[u] == 0) { sink = u; break; }
+      if (in_deg[u] == 0 && source == UINT_MAX) source = u;
+      int diff = (int)out_deg[u] - (int)in_deg[u];
+      if (diff > max_diff) {
+        max_diff = diff;
+        best = u;
+      }
+    }
+    unsigned chosen = sink != UINT_MAX ? sink : (source != UINT_MAX ? source : best);
+    removed[chosen] = true;
+    if (sink != UINT_MAX) order[--tail] = chosen;
+    else order[head++] = chosen;
+    for (Edge *e = g->edges[chosen]; e; e = e->next)
+      if (e->destination < n && !removed[e->destination] && e->destination != chosen)
+        in_deg[e->destination]--;
+    for (unsigned u = 0; u < n; u++)
+      if (!removed[u] && u != chosen)
+        for (Edge *e = g->edges[u]; e; e = e->next)
+          if (e->destination == chosen)
+            out_deg[u]--;
+  }
+  for (unsigned i = 0; i < n; i++) pos[order[i]] = i;
+  for (unsigned u = 0; u < n; u++)
+    for (Edge *e = g->edges[u]; e; e = e->next)
+      if (e->destination < n && pos[u] >= pos[e->destination])
+        add_weighted_directed_edge(fas, u, e->destination, e->weight);
+  return fas;
+}
+
+static void find_undirected_unweighted_feedback_edge_set_dfs(const Graph *g, unsigned v, unsigned parent, bool *visited, Graph *fes) {
+  visited[v] = true;
+  for (Edge *e = g->edges[v]; e; e = e->next)
+    if (e->destination != parent && e->destination < g->size) {
+      if (visited[e->destination]) {
+        if (v < e->destination) add_undirected_edge(fes, v, e->destination);
+        else if (v == e->destination) add_directed_edge(fes, v, e->destination);
+      } else {
+        find_undirected_unweighted_feedback_edge_set_dfs(g, e->destination, v, visited, fes);
+      }
+    }
+}
+
+[[nodiscard]] Graph *find_undirected_unweighted_feedback_edge_set(const Graph *g) {
+  if (!g || (g->size > 0 && !g->edges)) return nullptr;
+  Graph *fes = create_graph(g->size);
+  if (!fes || g->size == 0) return fes;
+  bool visited[g->size] = {};
+  for (unsigned v = 0; v < g->size; v++)
+    if (!visited[v])
+      find_undirected_unweighted_feedback_edge_set_dfs(g, v, g->size, visited, fes);
+  return fes;
+}
+
+static void create_cactus_graph_dfs(
+  const Graph *g, unsigned v, unsigned discovery[g->size], unsigned parent[g->size], bool taken[g->size][g->size], unsigned *timer)
+{
+  discovery[v] = ++(*timer);
+  for (Edge *e = g->edges[v]; e; e = e->next) {
+    if (e->destination >= g->size || e->destination == parent[v]) continue;
+    if (discovery[e->destination] && discovery[e->destination] < discovery[v]) {
+      bool free = true;
+      for (unsigned u = v; u != e->destination; u = parent[u])
+        if (taken[u][parent[u]]) {
+          free = false;
+          break;
+        }
+      if (free) {
+        taken[v][e->destination] = taken[e->destination][v] = true;
+        for (unsigned u = v; u != e->destination; u = parent[u]) taken[u][parent[u]] = taken[parent[u]][u] = true;
+      }
+    } else if (!discovery[e->destination]) {
+      parent[e->destination] = v;
+      create_cactus_graph_dfs(g, e->destination, discovery, parent, taken, timer);
+    }
+  }
+}
+
+[[nodiscard]] Graph *create_cactus_graph(const Graph *g) {
+  if (!is_valid(g) || !is_undirected(g) || !is_weakly_connected(g))
+    return nullptr;
+
+  Graph *cactus = create_graph(g->size);
+  if (g->size == 0 || !cactus) return cactus;
+
+  unsigned discovery[g->size] = {}, parent[g->size], timer = 0;
+  bool taken[g->size][g->size] = {};
+  for (unsigned v = 0; v < g->size; v++) parent[v] = g->size;
+
+  create_cactus_graph_dfs(g, 0, discovery, parent, taken, &timer);
+
+  for (unsigned u = 0; u < g->size; u++) {
+    if (parent[u] != g->size)
+      add_undirected_edge(cactus, u, parent[u]);
+    for (Edge *e = g->edges[u]; e; e = e->next)
+      if (
+        e->destination < g->size && u < e->destination &&
+        parent[u] != e->destination && parent[e->destination] != u &&
+        taken[u][e->destination]
+      ) {
+        add_undirected_edge(cactus, u, e->destination);
+        taken[u][e->destination] = false;
+      }
+  }
+  return cactus;
+}
+
+[[nodiscard]] Graph *createDualGraph(const Graph *g) {
+  if (!g) return nullptr;
+  if (g->size == 0) return create_graph(0);
+  if (!g->edges) return nullptr;
+  unsigned total = 0;
+  for (unsigned v = 0; v < g->size; v++)
+    for (Edge *e = g->edges[v]; e; e = e->next)
+      total++;
+  if (total == 0) return create_graph(1);
+  unsigned sources[total];
+  unsigned targets[total];
+  double weights[total];
+  unsigned occurrences[total];
+  unsigned faces[total];
+  for (unsigned i = 0; i < total; i++) faces[i] = UINT_MAX;
+  for (unsigned v = 0, i = 0; v < g->size; v++)
+    for (Edge *e = g->edges[v]; e; e = e->next) {
+      unsigned occurrence = 0;
+      for (unsigned j = 0; j < i; j++)
+        if (sources[j] == v && targets[j] == e->destination && weights[j] == e->weight)
+          occurrence++;
+      sources[i] = v;
+      targets[i] = e->destination;
+      weights[i] = e->weight;
+      occurrences[i] = occurrence;
+      i++;
+    }
+  unsigned face = 0;
+  for (unsigned i = 0; i < total; i++)
+    if (faces[i] == UINT_MAX) {
+      unsigned current = i;
+      while (current != UINT_MAX && faces[current] == UINT_MAX) {
+        faces[current] = face;
+        unsigned reverse_occurrence = sources[current] == targets[current] ? occurrences[current] ^ 1 : occurrences[current];
+        unsigned occurrence = 0;
+        unsigned next = UINT_MAX;
+        for (unsigned v = 0, j = 0; v < g->size && next == UINT_MAX; v++) {
+          unsigned first = j;
+          for (Edge *e = g->edges[v]; e && next == UINT_MAX; e = e->next, j++)
+            if (v == targets[current] && e->destination == sources[current] && e->weight == weights[current]) {
+              if (occurrence == reverse_occurrence) next = e->next ? j + 1 : first;
+              occurrence++;
+            }
+        }
+        current = next;
+      }
+      face++;
+    }
+  Graph *dual = create_graph(face);
+  for (unsigned i = 0; i < total; i++) {
+    unsigned reverse_occurrence = sources[i] == targets[i] ? occurrences[i] ^ 1 : occurrences[i];
+    unsigned r = UINT_MAX;
+    for (unsigned j = 0; j < total && r == UINT_MAX; j++)
+      if (sources[j] == targets[i] && targets[j] == sources[i] && weights[j] == weights[i] && occurrences[j] == reverse_occurrence)
+        r = j;
+    if (r != UINT_MAX && i < r) add_weighted_undirected_edge(dual, faces[i], faces[r], weights[i]);
+  }
+  return dual;
+}
+
+[[nodiscard]] Graph *createBipartiteDoubleCover(const Graph *g) {
+  if (!g || (g->size > 0 && !g->edges)) return nullptr;
+  Graph *g2 = create_graph(g->size * 2);
+  if (!g2) return nullptr;
+  for (unsigned v = 0; v < g->size; v++)
+    for (Edge *e = g->edges[v]; e; e = e->next) {
+      add_weighted_directed_edge(g2, v, e->destination + g->size, e->weight);
+      add_weighted_directed_edge(g2, v + g->size, e->destination, e->weight);
+    }
+  return g2;
+}
+
+[[nodiscard]] Graph *create_strongly_connected_components_quotient(const Graph *g) {
+  if (!g || (g->size > 0 && !g->edges)) return nullptr;
+  if (g->size == 0) return create_graph(0);
+  unsigned *scc = get_strongly_connected_components(g);
+  Graph *q = create_graph(count_strongly_connected_components(g));
+  if (!scc || !q) {
+    free(scc);
+    delete_graph(q);
+    return nullptr;
+  }
+  for (unsigned u = 0; u < g->size; u++)
+    for (Edge *e = g->edges[u]; e; e = e->next)
+      if (e->destination < g->size && scc[u] != scc[e->destination] && !has_directed_edge(q, scc[u], scc[e->destination]))
+        add_directed_edge(q, scc[u], scc[e->destination]);
+  free(scc);
+  return q;
+}
+
+[[nodiscard]] Graph *createDualHypergraphProjection(const Graph *g) {
+  if (!g || (g->size > 0 && !g->edges)) return nullptr;
+  Graph *projection = create_graph(g->size);
+  if (!projection) return nullptr;
+  for (unsigned u = 0; u < g->size; u++)
+    for (unsigned v = 0; v < g->size; v++)
+      for (unsigned w = 0; w < g->size; w++)
+        if (u != v && has_directed_edge(g, u, w) && has_directed_edge(g, w, v) && !has_directed_edge(projection, u, v))
+          add_directed_edge(projection, u, v);
+  return projection;
+}
+
+[[nodiscard]] Graph *create_clique_graph(const Graph *g) {
+  if (!is_valid(g)) return nullptr;
+  unsigned n = g->size ? g->size : 1;
+  bool subset[n] = {};
+  unsigned numCliques = 0;
+  do {
+    if (is_maximal_clique(g, subset)) numCliques++;
+  } while (g->size > 0 && next_subset(g->size, subset));
+  bool cliques[numCliques ? numCliques : 1][n] = {};
+  for (unsigned v = 0; v < n; v++) subset[v] = false;
+  unsigned idx = 0;
+  do {
+    if (is_maximal_clique(g, subset)) {
+      for (unsigned v = 0; v < g->size; v++)
+        cliques[idx][v] = subset[v];
+      idx++;
+    }
+  } while (g->size > 0 && next_subset(g->size, subset));
+  Graph *cg = create_graph(numCliques);
+  if (!cg) return nullptr;
+  for (unsigned i = 0; i < numCliques; i++)
+    for (unsigned j = i + 1; j < numCliques; j++)
+      for (unsigned v = 0; v < g->size; v++)
+        if (cliques[i][v] && cliques[j][v]) {
+          add_undirected_edge(cg, i, j);
+          break;
+        }
+  return cg;
+}
+
+[[nodiscard]] Graph *create_gomory_hu_tree(const Graph *g) {
+  if (!g || (g->size > 0 && !g->edges)) return nullptr;
+  Graph *tree = create_graph(g->size);
+  if (g->size == 0 || !tree) return tree;
+  unsigned p[g->size] = {};
+  double fl[g->size] = {};
+  for (unsigned s = 1; s < g->size; s++) {
+    unsigned t = p[s];
+    fl[s] = calculate_edmonds_karp_maximum_flow(g, s, t);
+    for (unsigned v = s + 1; v < g->size; v++)
+      if (p[v] == t) {
+        Graph *copy = copy_graph(g);
+        if (!copy) continue;
+        add_weighted_directed_edge(copy, s, v, INFINITY);
+        bool reachable = calculate_edmonds_karp_maximum_flow(copy, s, t) <= fl[s] + 1e-9;
+        delete_graph(copy);
+        if (reachable) p[v] = s;
+      }
+  }
+  for (unsigned u = 1; u < g->size; u++) add_weighted_undirected_edge(tree, u, p[u], fl[u]);
+  return tree;
+}
+
+[[nodiscard]] Graph *create_tree_decomposition(const Graph *g) {
+  if (!g || g->size == 0 || !g->edges) return nullptr;
+  bool eliminated[g->size] = {};
+  unsigned parent[g->size];
+  bool adjacent[g->size][g->size] = {};
+  for (unsigned u = 0; u < g->size; u++) parent[u] = g->size;
+  for (unsigned u = 0; u < g->size; u++)
+    for (Edge *e = g->edges[u]; e; e = e->next)
+      if (e->destination < g->size)
+        adjacent[u][e->destination] = true;
+  for (unsigned step = 0; step < g->size; step++) {
+    unsigned minimum_degree = g->size + 1;
+    unsigned u = g->size;
+    for (unsigned v = 0; v < g->size; v++) {
+      if (eliminated[v]) continue;
+      unsigned degree = 0;
+      for (unsigned w = 0; w < g->size; w++)
+        if (!eliminated[w] && adjacent[v][w])
+          degree++;
+      if (degree < minimum_degree) {
+        minimum_degree = degree;
+        u = v;
+      }
+    }
+    if (u == g->size) break;
+    unsigned neighbor_count = 0;
+    unsigned neighbors[g->size];
+    for (unsigned v = 0; v < g->size; v++)
+      if (!eliminated[v] && adjacent[u][v])
+        neighbors[neighbor_count++] = v;
+    for (unsigned i = 0; i < neighbor_count; i++)
+      for (unsigned j = i + 1; j < neighbor_count; j++) {
+        adjacent[neighbors[i]][neighbors[j]] = true;
+        adjacent[neighbors[j]][neighbors[i]] = true;
+      }
+    if (neighbor_count > 0) parent[u] = neighbors[0];
+    eliminated[u] = true;
+  }
+  Graph *decomposition = create_graph(g->size);
+  if (!decomposition) return nullptr;
+  for (unsigned u = 0; u < g->size; u++)
+    if (parent[u] != g->size)
+      add_undirected_edge(decomposition, u, parent[u]);
+  return decomposition;
+}
+
+[[nodiscard]] Graph *create_block_cut_tree(const Graph *g) {
+  if (!is_valid(g)) return nullptr;
+  if (g->size == 0) return create_graph(0);
+
+  Graph *u = createUnderlying(g);
+  if (!u) return nullptr;
+
+  unsigned n = u->size;
+  bool is_cut[n] = {};
+  for (unsigned v = 0; v < n; v++)
+    is_cut[v] = isArticulationVertex(u, v);
+
+  // Build G - A (the graph with all cut vertices removed)
+  bool non_cut[n];
+  for (unsigned v = 0; v < n; v++) non_cut[v] = !is_cut[v];
+  Graph *without_cuts = createVertexSubgraph(u, non_cut);
+  if (!without_cuts) {
+    delete_graph(u);
+    return nullptr;
+  }
+
+  // Group edges into biconnected components (blocks):
+  // 1. Each connected component of G - A with at least one edge (or isolated non-cut vertex) forms a block.
+  // 2. Each edge between two cut vertices forms its own 2-vertex block.
+  unsigned max_blocks = n + count_undirected_edges(u);
+  bool block_has_vertex[max_blocks ? max_blocks : 1][n] = {};
+  bool visited_non_cut[n] = {};
+  unsigned block_count = 0;
+
+  for (unsigned v = 0; v < n; v++) {
+    if (is_cut[v] || visited_non_cut[v]) continue;
+    bool *comp = getVerticesReachableFrom(without_cuts, v);
+    if (!comp) {
+      delete_graph(without_cuts);
+      delete_graph(u);
+      return nullptr;
+    }
+    for (unsigned w = 0; w < n; w++)
+      if (!is_cut[w] && comp[w]) {
+        visited_non_cut[w] = true;
+        block_has_vertex[block_count][w] = true;
+        // Include all adjacent cut vertices in this block
+        for (Edge *e = u->edges[w]; e; e = e->next)
+          if (e->destination < n && is_cut[e->destination])
+            block_has_vertex[block_count][e->destination] = true;
+      }
+    free(comp);
+    block_count++;
+  }
+
+  // Add a 2-vertex block for every edge between two cut vertices
+  for (unsigned v = 0; v < n; v++)
+    if (is_cut[v])
+      for (Edge *e = u->edges[v]; e; e = e->next)
+        if (e->destination < n && is_cut[e->destination] && v < e->destination) {
+          block_has_vertex[block_count][v] = true;
+          block_has_vertex[block_count][e->destination] = true;
+          block_count++;
+        }
+
+  delete_graph(without_cuts);
+  delete_graph(u);
+
+  // Assign indices: [0 .. block_count - 1] for blocks, followed by cut vertices
+  unsigned cut_index[n];
+  unsigned total_vertices = block_count;
+  for (unsigned v = 0; v < n; v++)
+    if (is_cut[v])
+      cut_index[v] = total_vertices++;
+
+  Graph *bct = create_graph(total_vertices);
+  if (!bct) return nullptr;
+
+  // Connect each cut vertex to every block containing it
+  for (unsigned b = 0; b < block_count; b++)
+    for (unsigned v = 0; v < n; v++)
+      if (is_cut[v] && block_has_vertex[b][v])
+        add_undirected_edge(bct, b, cut_index[v]);
+
+  return bct;
+}
+
+[[nodiscard]] Graph *find_directed_bridges(const Graph *g) {
+  if (!is_valid(g)) return nullptr;
+  Graph *bridges = create_graph(g->size);
+  if (!bridges) return nullptr;
+
+  bool added[g->size ? g->size : 1][g->size ? g->size : 1] = {};
+
+  for (unsigned u = 0; u < g->size; u++)
+    for (Edge *e = g->edges[u]; e; e = e->next) {
+      unsigned v = e->destination;
+      if (e->destination >= g->size || u == v || added[u][v]) continue;
+      if (isDirectedBridge(g, u, v)) {
+        add_weighted_directed_edge(bridges, u, v, e->weight);
+        added[u][v] = true;
+      }
+    }
+
+  return bridges;
+}
+
+[[nodiscard]] Graph *find_undirected_bridges(const Graph *g) {
+  if (!is_valid(g)) return nullptr;
+  Graph *bridges = create_graph(g->size);
+  if (!bridges) return nullptr;
+
+  bool added[g->size ? g->size : 1][g->size ? g->size : 1] = {};
+
+  for (unsigned u = 0; u < g->size; u++)
+    for (Edge *e = g->edges[u]; e; e = e->next) {
+      unsigned v = e->destination;
+      if (e->destination >= g->size || u == v || added[u][v]) continue;
+      if (is_undirected_bridge(g, u, v)) {
+        add_weighted_undirected_edge(bridges, u, v, e->weight);
+        added[u][v] = added[v][u] = true;
+      }
+    }
+
+  return bridges;
+}
+
+[[nodiscard]] Graph *create_transitive_reduction(const Graph *g) {
+  if (!is_valid(g)) return nullptr;
+  unsigned n = g->size;
+  Graph *tr = create_graph(n);
+  if (!tr) return nullptr;
+
+  // Reachability matrix: reach[u][v] is true iff there is a directed path of length >= 1 from u to v
+  bool reach[n ? n : 1][n ? n : 1] = {};
+  for (unsigned u = 0; u < n; u++)
+    for (Edge *e = g->edges[u]; e; e = e->next)
+      if (e->destination < n)
+        reach[u][e->destination] = true;
+
+  for (unsigned k = 0; k < n; k++)
+    for (unsigned i = 0; i < n; i++)
+      for (unsigned j = 0; j < n; j++)
+        if (reach[i][k] && reach[k][j])
+          reach[i][j] = true;
+
+  // An edge u -> v belongs to the transitive reduction iff u -> v is in G (with u != v)
+  // and there is no intermediate vertex w != u, v such that u ->+ w and w ->+ v.
+  bool added[n ? n : 1][n ? n : 1] = {};
+  for (unsigned u = 0; u < n; u++)
+    for (Edge *e = g->edges[u]; e; e = e->next) {
+      unsigned v = e->destination;
+      if (e->destination >= n || u == v || added[u][v]) continue;
+
+      bool redundant = false;
+      for (unsigned w = 0; w < n; w++)
+        if (w != u && w != v && reach[u][w] && reach[w][v]) {
+          redundant = true;
+          break;
+        }
+
+      if (!redundant) {
+        add_weighted_directed_edge(tr, u, v, e->weight);
+        added[u][v] = true;
+      }
+    }
+
+  return tr;
+}
+
+[[nodiscard]] Graph *create_mycielskian(const Graph *g) {
+  if (!is_valid(g) || !is_undirected(g)) return nullptr;
+  unsigned n = g->size;
+  if (n == 0) return create_graph(0);
+
+  // Mycielskian M(G) has 2n + 1 vertices:
+  // 0 .. n - 1       : original vertices v_i
+  // n .. 2n - 1      : shadow vertices u_i
+  // 2n               : universal apex vertex w
+  Graph *m = create_graph(2 * n + 1);
+  if (!m) return nullptr;
+
+  unsigned w = 2 * n;
+  for (unsigned i = 0; i < n; i++) {
+    add_undirected_edge(m, n + i, w);
+    for (Edge *e = g->edges[i]; e; e = e->next) {
+      unsigned j = e->destination;
+      if (i < j) {
+        add_undirected_edge(m, i, j);
+        add_undirected_edge(m, i, n + j);
+        add_undirected_edge(m, n + i, j);
+      }
+    }
+  }
+
+  return m;
+}
+
+[[nodiscard]] Graph *createPower(const Graph *g, unsigned k) {
+  if (!g) return nullptr;
+  Graph *power = create_graph(g->size);
+  for (unsigned u = 0; u < g->size; u++)
+    for (unsigned v = 0; v < g->size; v++)
+      if (u != v && calculate_unweighted_distance(g, u, v) <= k)
+        add_directed_edge(power, u, v);
+  return power;
+}
+
+[[nodiscard]] Graph *create_graph_without_vertex(const Graph *g, unsigned v) {
+  if (!is_valid(g) || v >= g->size) return nullptr;
+  Graph *copy = copy_graph(g);
+  if (!copy) return nullptr;
+  deleteVertex(copy, v);
+  return copy;
+}
+
+[[nodiscard]] Graph *get_minimum_spanning_arborescence(const Graph *g, unsigned root) {
+  if (!is_valid(g) || root >= g->size) return nullptr;
+  unsigned n = g->size;
+  if (n == 1) return create_graph(1);
+
+  bool *reachable = getVerticesReachableFrom(g, root);
+  if (!reachable) return nullptr;
+  for (unsigned v = 0; v < n; v++)
+    if (!reachable[v]) {
+      free(reachable);
+      return nullptr;
+    }
+  free(reachable);
+
+  // Step 1: For every vertex v != root, pick a minimum-weight incoming edge (in_u[v], v)
+  unsigned in_u[n];
+  double in_w[n];
+  for (unsigned v = 0; v < n; v++) {
+    in_u[v] = n;
+    in_w[v] = INFINITY;
+  }
+  for (unsigned u = 0; u < n; u++)
+    for (Edge *e = g->edges[u]; e; e = e->next) {
+      unsigned v = e->destination;
+      if (v != root && u != v && e->weight < in_w[v]) {
+        in_w[v] = e->weight;
+        in_u[v] = u;
+      }
+    }
+
+  // Step 2: Detect if the chosen incoming edges contain a directed cycle
+  unsigned state[n] = {}; // 0 = unvisited, 1 = visiting, 2 = visited
+  unsigned cycle_id[n];
+  for (unsigned v = 0; v < n; v++) cycle_id[v] = n;
+  unsigned cycle_count = 0;
+
+  for (unsigned start = 0; start < n; start++) {
+    if (start == root || state[start] != 0) continue;
+    unsigned curr = start;
+    while (curr != root && state[curr] == 0) {
+      state[curr] = 1;
+      curr = in_u[curr];
+    }
+    if (curr != root && state[curr] == 1) {
+      unsigned node = curr;
+      do {
+        cycle_id[node] = cycle_count;
+        node = in_u[node];
+      } while (node != curr);
+      cycle_count++;
+    }
+    curr = start;
+    while (curr != root && state[curr] == 1) {
+      state[curr] = 2;
+      curr = in_u[curr];
+    }
+  }
+
+  // Base case: No cycles found
+  if (cycle_count == 0) {
+    Graph *msa = create_graph(n);
+    if (!msa) return nullptr;
+    for (unsigned v = 0; v < n; v++)
+      if (v != root)
+        add_weighted_directed_edge(msa, in_u[v], v, in_w[v]);
+    return msa;
+  }
+
+  // Step 3: Contract each cycle into a single super-vertex
+  unsigned comp[n];
+  unsigned comp_count = 0;
+  unsigned cycle_comp[cycle_count];
+  for (unsigned c = 0; c < cycle_count; c++) cycle_comp[c] = n;
+
+  for (unsigned v = 0; v < n; v++) {
+    if (cycle_id[v] == n) {
+      comp[v] = comp_count++;
+    } else {
+      unsigned c = cycle_id[v];
+      if (cycle_comp[c] == n) cycle_comp[c] = comp_count++;
+      comp[v] = cycle_comp[c];
+    }
+  }
+
+  // Build contracted graph with adjusted edge weights w'(u, v) = w(u, v) - in_w[v]
+  Graph *contracted = create_graph(comp_count);
+  if (!contracted) return nullptr;
+
+  double best_w[comp_count][comp_count];
+  unsigned orig_u[comp_count][comp_count];
+  unsigned orig_v[comp_count][comp_count];
+  for (unsigned i = 0; i < comp_count; i++)
+    for (unsigned j = 0; j < comp_count; j++)
+      best_w[i][j] = INFINITY;
+
+  for (unsigned u = 0; u < n; u++)
+    for (Edge *e = g->edges[u]; e; e = e->next) {
+      unsigned v = e->destination;
+      unsigned cu = comp[u], cv = comp[v];
+      if (cu == cv || cv == comp[root]) continue;
+      double adjusted = e->weight - (cycle_id[v] != n ? in_w[v] : 0.0);
+      if (adjusted < best_w[cu][cv]) {
+        best_w[cu][cv] = adjusted;
+        orig_u[cu][cv] = u;
+        orig_v[cu][cv] = v;
+      }
+    }
+
+  for (unsigned cu = 0; cu < comp_count; cu++)
+    for (unsigned cv = 0; cv < comp_count; cv++)
+      if (isfinite(best_w[cu][cv]))
+        add_weighted_directed_edge(contracted, cu, cv, best_w[cu][cv]);
+
+  // Step 4: Recursively solve on the contracted graph and expand cycles
+  Graph *sub_msa = get_minimum_spanning_arborescence(contracted, comp[root]);
+  delete_graph(contracted);
+  if (!sub_msa) return nullptr;
+
+  for (unsigned cu = 0; cu < comp_count; cu++)
+    for (Edge *e = sub_msa->edges[cu]; e; e = e->next) {
+      unsigned cv = e->destination;
+      unsigned u = orig_u[cu][cv];
+      unsigned v = orig_v[cu][cv];
+      in_u[v] = u;
+      in_w[v] = best_w[cu][cv] + (cycle_id[v] != n ? in_w[v] : 0.0);
+    }
+  delete_graph(sub_msa);
+
+  Graph *msa = create_graph(n);
+  if (!msa) return nullptr;
+  for (unsigned v = 0; v < n; v++)
+    if (v != root)
+      add_weighted_directed_edge(msa, in_u[v], v, in_w[v]);
+
+  return msa;
+}
+
+[[nodiscard]] Graph *createVertexSubgraph(const Graph *g, const bool *set) {
+  if (!is_valid(g) || !set) return nullptr;
+  Graph *g2 = create_graph(g->size);
+  for (unsigned v = 0; v < g->size; v++)
+    if (set[v])
+      for (Edge *e = g->edges[v]; e; e = e->next)
+        if (e->destination < g->size && set[e->destination])
+          add_weighted_directed_edge(g2, v, e->destination, e->weight);
+  return g2;
+}
+
+[[nodiscard]] Graph *createEdgeSubgraph(const Graph *g, const bool *set) {
+  if (!g || (g->size > 0 && !g->edges) || !set) return nullptr;
+  Graph *g2 = create_graph(g->size);
+  unsigned i = 0;
+  for (unsigned v = 0; v < g->size; v++)
+    for (Edge *e = g->edges[v]; e; e = e->next) {
+      if (set[i])
+        add_weighted_directed_edge(g2, v, e->destination, e->weight);
+      i++;
+    }
+  return g2;
+}
+
+[[nodiscard]] Graph *create_induced_subgraph(const Graph *g, const bool *set) {
+  if (!g || (g->size > 0 && (!g->edges || !set))) return nullptr;
+  unsigned vertices = 0, map[g->size];
+  for (unsigned u = 0; u < g->size; u++)
+    map[u] = set[u] ? vertices++ : UINT_MAX;
+  Graph *subgraph = create_graph(vertices);
+  if (!subgraph) return nullptr;
+  for (unsigned u = 0; u < g->size; u++)
+    if (set[u])
+      for (Edge *e = g->edges[u]; e; e = e->next)
+        if (e->destination < g->size && set[e->destination])
+          add_weighted_directed_edge(subgraph, map[u], map[e->destination], e->weight);
+  return subgraph;
+}
+
+[[nodiscard]] Graph *createUnion(const Graph *g1, const Graph *g2) {
+  if (!g1 || (g1->size > 0 && !g1->edges) || !g2 || (g2->size > 0 && !g2->edges)) return nullptr;
+  Graph *g3 = create_graph(unsignedMaximum(g1->size, g2->size));
+  for (unsigned v = 0; v < g1->size; v++)
+    for (Edge *e = g1->edges[v]; e; e = e->next)
+      if (!has_directed_edge(g3, v, e->destination))
+        add_weighted_directed_edge(g3, v, e->destination, e->weight);
+  for (unsigned v = 0; v < g2->size; v++)
+    for (Edge *e = g2->edges[v]; e; e = e->next)
+      if (!has_directed_edge(g3, v, e->destination))
+        add_weighted_directed_edge(g3, v, e->destination, e->weight);
+  return g3;
+}
+
+[[nodiscard]] Graph *createDisjointUnion(const Graph *g1, const Graph *g2) {
+  if (!g1 || (g1->size > 0 && !g1->edges) || !g2 || (g2->size > 0 && !g2->edges)) return nullptr;
+  Graph *g3 = create_graph(g1->size + g2->size);
+  for (unsigned v = 0; v < g1->size; v++)
+    for (Edge *e = g1->edges[v]; e; e = e->next)
+      add_weighted_directed_edge(g3, v, e->destination, e->weight);
+  for (unsigned v = 0; v < g2->size; v++)
+    for (Edge *e = g2->edges[v]; e; e = e->next)
+      add_weighted_directed_edge(g3, g1->size + v, g1->size + e->destination, e->weight);
+  return g3;
+}
+
+[[nodiscard]] Graph *create_cartesian_product(const Graph *g1, const Graph *g2) {
+  if (!g1 || (g1->size > 0 && !g1->edges) || !g2 || (g2->size > 0 && !g2->edges)) return nullptr;
+  Graph *g3 = create_graph(g1->size * g2->size);
+  for (unsigned u = 0; u < g1->size; u++)
+    for (unsigned v = 0; v < g2->size; v++) {
+      for (Edge *e = g2->edges[v]; e; e = e->next)
+        add_weighted_directed_edge(g3, u * g2->size + v, u * g2->size + e->destination, e->weight);
+      for (Edge *e = g1->edges[u]; e; e = e->next)
+        add_weighted_directed_edge(g3, u * g2->size + v, e->destination * g2->size + v, e->weight);
+    }
+  return g3;
+}
+
+[[nodiscard]] Graph *createTensorProduct(const Graph *g1, const Graph *g2) {
+  if (!g1 || (g1->size > 0 && !g1->edges) || !g2 || (g2->size > 0 && !g2->edges)) return nullptr;
+  Graph *g3 = create_graph(g1->size * g2->size);
+  for (unsigned u = 0; u < g1->size; u++)
+    for (unsigned v = 0; v < g2->size; v++)
+      for (Edge *e1 = g1->edges[u]; e1; e1 = e1->next)
+        for (Edge *e2 = g2->edges[v]; e2; e2 = e2->next)
+          add_weighted_directed_edge(g3, u * g2->size + v, e1->destination * g2->size + e2->destination, e1->weight * e2->weight);
+  return g3;
+}
+
+[[nodiscard]] Graph *createLexicographicalProduct(const Graph *g1, const Graph *g2) {
+  if (!g1 || (g1->size > 0 && !g1->edges) || !g2 || (g2->size > 0 && !g2->edges)) return nullptr;
+  Graph *g3 = create_graph(g1->size * g2->size);
+  for (unsigned u = 0; u < g1->size; u++)
+    for (unsigned v = 0; v < g2->size; v++)
+      for (Edge *e = g2->edges[v]; e; e = e->next)
+        add_weighted_directed_edge(g3, u * g2->size + v, u * g2->size + e->destination, e->weight);
+  for (unsigned u = 0; u < g1->size; u++)
+    for (Edge *e = g1->edges[u]; e; e = e->next)
+      for (unsigned v = 0; v < g2->size; v++)
+        for (unsigned w = 0; w < g2->size; w++)
+          add_weighted_directed_edge(g3, u * g2->size + v, e->destination * g2->size + w, e->weight);
+  return g3;
+}
+
+[[nodiscard]] Graph *createStrongProduct(const Graph *g1, const Graph *g2) {
+  if (!g1 || (g1->size > 0 && !g1->edges) || !g2 || (g2->size > 0 && !g2->edges)) return nullptr;
+  Graph *product = create_graph(g1->size * g2->size);
+  if (!product) return nullptr;
+  for (unsigned u = 0; u < g1->size; u++)
+    for (unsigned v = 0; v < g2->size; v++) {
+      for (Edge *e2 = g2->edges[v]; e2; e2 = e2->next)
+        add_weighted_directed_edge(product, u * g2->size + v, u * g2->size + e2->destination, e2->weight);
+      for (Edge *e1 = g1->edges[u]; e1; e1 = e1->next)
+        add_weighted_directed_edge(product, u * g2->size + v, e1->destination * g2->size + v, e1->weight);
+      for (Edge *e1 = g1->edges[u]; e1; e1 = e1->next)
+        for (Edge *e2 = g2->edges[v]; e2; e2 = e2->next)
+          add_weighted_directed_edge(product, u * g2->size + v, e1->destination * g2->size + e2->destination, e1->weight * e2->weight);
+    }
+  return product;
+}
+
+[[nodiscard]] Graph *createRootedProduct(const Graph *g1, const Graph *g2) {
+  if (!g1 || (g1->size > 0 && !g1->edges) || !g2 || (g2->size > 0 && !g2->edges)) return nullptr;
+  unsigned n = g1->size;
+  if (g2->size > 1) n += g1->size * (g2->size - 1);
+  Graph *result = create_graph(n);
+  if (!result) return nullptr;
+  for (unsigned u = 0; u < g1->size; u++)
+    for (Edge *e = g1->edges[u]; e; e = e->next)
+      add_weighted_directed_edge(result, u, e->destination, e->weight);
+  for (unsigned u = 0; u < g1->size; u++)
+    for (unsigned v = 0; v < g2->size; v++) {
+      unsigned mapped_source = (v == 0) ? u : g1->size + u * (g2->size - 1) + (v - 1);
+      for (Edge *e = g2->edges[v]; e; e = e->next) {
+        unsigned mapped_destination = (e->destination == 0) ? u : g1->size + u * (g2->size - 1) + (e->destination - 1);
+        add_weighted_directed_edge(result, mapped_source, mapped_destination, e->weight);
+      }
+    }
+  return result;
+}
+
+[[nodiscard]] Graph *create_modular_product(const Graph *g1, const Graph *g2) {
+  if (!g1 || !g2) return nullptr;
+  Graph *g = create_graph(g1->size * g2->size);
+  if (!g) return nullptr;
+  for (unsigned u = 0; u < g1->size; u++)
+    for (unsigned v = 0; v < g2->size; v++)
+      for (unsigned up = 0; up < g1->size; up++)
+        for (unsigned vp = 0; vp < g2->size; vp++)
+          if (u != up && v != vp && has_directed_edge(g1, u, up) == has_directed_edge(g2, v, vp))
+            add_directed_edge(g, u * g2->size + v, up * g2->size + vp);
+  return g;
+}
+
+[[nodiscard]] Graph *create_corona_product(const Graph *g1, const Graph *g2) {
+  if (!is_valid(g1) || !is_valid(g2)) return nullptr;
+  unsigned n1 = g1->size, n2 = g2->size;
+  Graph *corona = create_graph(n1 + n1 * n2);
+  if (!corona) return nullptr;
+
+  for (unsigned u = 0; u < n1; u++)
+    for (Edge *e = g1->edges[u]; e; e = e->next)
+      add_weighted_directed_edge(corona, u, e->destination, e->weight);
+
+  for (unsigned u = 0; u < n1; u++) {
+    unsigned offset = n1 + u * n2;
+    for (unsigned v = 0; v < n2; v++) {
+      add_undirected_edge(corona, u, offset + v);
+      for (Edge *e = g2->edges[v]; e; e = e->next)
+        add_weighted_directed_edge(corona, offset + v, offset + e->destination, e->weight);
+    }
+  }
+  return corona;
+}
+
+[[nodiscard]] Graph *create_join(const Graph *g1, const Graph *g2) {
+  if (!is_valid(g1) || !is_valid(g2)) return nullptr;
+  unsigned n1 = g1->size;
+  unsigned n2 = g2->size;
+
+  Graph *join = create_graph(n1 + n2);
+  if (!join) return nullptr;
+
+  for (unsigned u = 0; u < n1; u++)
+    for (Edge *e = g1->edges[u]; e; e = e->next)
+      add_weighted_directed_edge(join, u, e->destination, e->weight);
+
+  for (unsigned u = 0; u < n2; u++)
+    for (Edge *e = g2->edges[u]; e; e = e->next)
+      add_weighted_directed_edge(join, n1 + u, n1 + e->destination, e->weight);
+
+  for (unsigned u = 0; u < n1; u++)
+    for (unsigned v = 0; v < n2; v++)
+      add_undirected_edge(join, u, n1 + v);
+
+  return join;
 }
 
 
