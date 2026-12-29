@@ -2774,34 +2774,141 @@ static bool ler_float_manual(const char **cursor, float *saída) {
     return true;
 }
 
-static bool ler_índice_face_obj(const char **cursor, int32_t *índice_v) {
+static bool ler_vértice_e_normal_face_obj(const char **cursor, int32_t *índice_v, int32_t *índice_vn) {
     const char *p = ignorar_espaços(*cursor);
     if (*p == '\0') return false;
 
-    int32_t sinal = 1;
-    if (*p == '-') {
-        sinal = -1;
-        ++p;
-    } else if (*p == '+') {
-        ++p;
-    }
+    *índice_vn = 0;
+
+    int32_t sinal_v = 1;
+    if (*p == '-') { sinal_v = -1; ++p; }
+    else if (*p == '+') { ++p; }
 
     if (*p < '0' || *p > '9') return false;
 
-    int32_t valor = 0;
+    int32_t valor_v = 0;
     while (*p >= '0' && *p <= '9') {
-        valor = valor * 10 + (*p - '0');
+        valor_v = valor_v * 10 + (*p - '0');
         ++p;
     }
+    *índice_v = valor_v * sinal_v;
 
-    /* Saltar componentes /vt/vn até ao próximo espaço */
+    if (*p == '/') {
+        ++p;
+        if (*p == '-' || *p == '+') ++p;
+        while (*p >= '0' && *p <= '9') ++p;
+
+        if (*p == '/') {
+            ++p;
+            int32_t sinal_vn = 1;
+            if (*p == '-') { sinal_vn = -1; ++p; }
+            else if (*p == '+') { ++p; }
+
+            if (*p >= '0' && *p <= '9') {
+                int32_t valor_vn = 0;
+                while (*p >= '0' && *p <= '9') {
+                    valor_vn = valor_vn * 10 + (*p - '0');
+                    ++p;
+                }
+                *índice_vn = valor_vn * sinal_vn;
+            }
+        }
+    }
+
     while (*p != '\0' && *p != ' ' && *p != '\t' && *p != '\r' && *p != '\n') {
         ++p;
     }
 
-    *índice_v = valor * sinal;
     *cursor = p;
     return true;
+}
+
+static bool ler_cor_material_obj(const char *p, Cor_RGBA *cor_saída) {
+    p = ignorar_espaços(p);
+    const char *prefixo = "cor_";
+    for (size_t i = 0; prefixo[i] != '\0'; ++i) {
+        if (p[i] != prefixo[i]) return false;
+    }
+    p += 4;
+
+    uint8_t nibbles[8] = { 0 };
+    size_t contagem = 0;
+    while (contagem < 8) {
+        char c = p[contagem];
+        if (c >= '0' && c <= '9') nibbles[contagem] = (uint8_t)(c - '0');
+        else if (c >= 'a' && c <= 'f') nibbles[contagem] = (uint8_t)(c - 'a' + 10);
+        else if (c >= 'A' && c <= 'F') nibbles[contagem] = (uint8_t)(c - 'A' + 10);
+        else break;
+        contagem++;
+    }
+
+    if (contagem != 6 && contagem != 8) return false;
+
+    *cor_saída = (Cor_RGBA){
+        .r = (uint8_t)((nibbles[0] << 4) | nibbles[1]),
+        .g = (uint8_t)((nibbles[2] << 4) | nibbles[3]),
+        .b = (uint8_t)((nibbles[4] << 4) | nibbles[5]),
+        .a = (contagem == 8) ? (uint8_t)((nibbles[6] << 4) | nibbles[7]) : 255
+    };
+    return true;
+}
+
+static bool processar_face_obj(
+    Malha *malha,
+    const char *cursor_face,
+    const Vetor3 *normais_lidas,
+    size_t contagem_normais,
+    Cor_RGBA cor_atual,
+    bool *tem_normais_importadas
+) {
+    const char *c = cursor_face;
+    uint32_t índices_v[64];
+    int32_t índices_vn[64];
+    size_t contagem = 0;
+
+    int32_t v_bruto = 0;
+    int32_t vn_bruto = 0;
+    while (contagem < 64 && ler_vértice_e_normal_face_obj(&c, &v_bruto, &vn_bruto)) {
+        int32_t v_final = (v_bruto > 0) ? (v_bruto - 1) : ((int32_t)malha->contagem_vértices + v_bruto);
+        if (v_final < 0 || (size_t)v_final >= malha->contagem_vértices) continue;
+
+        int32_t vn_final = -1;
+        if (vn_bruto != 0 && contagem_normais > 0) {
+            int32_t idx_n = (vn_bruto > 0) ? (vn_bruto - 1) : ((int32_t)contagem_normais + vn_bruto);
+            if (idx_n >= 0 && (size_t)idx_n < contagem_normais) {
+                vn_final = idx_n;
+                *tem_normais_importadas = true;
+            }
+        }
+
+        índices_v[contagem] = (uint32_t)v_final;
+        índices_vn[contagem] = vn_final;
+        contagem++;
+    }
+
+    for (size_t i = 0; i < contagem; ++i) {
+        if (índices_vn[i] >= 0) {
+            malha->vértices[índices_v[i]].normal = vetor3_somar(
+                malha->vértices[índices_v[i]].normal,
+                normais_lidas[índices_vn[i]]
+            );
+        }
+    }
+
+    for (size_t i = 1; i + 1 < contagem; ++i) {
+        uint32_t i0 = índices_v[0], i1 = índices_v[i], i2 = índices_v[i + 1];
+        Vetor3 aresta1 = vetor3_subtrair(malha->vértices[i1].posição, malha->vértices[i0].posição);
+        Vetor3 aresta2 = vetor3_subtrair(malha->vértices[i2].posição, malha->vértices[i0].posição);
+        Triângulo tri = {
+            .índices = { i0, i1, i2 },
+            .normal_face = vetor3_normalizar(vetor3_produto_vetorial(aresta1, aresta2)),
+            .cor = cor_atual,
+            .selecionado = false
+        };
+        malha_adicionar_triângulo(malha, tri);
+    }
+
+    return contagem >= 3;
 }
 
 bool malha_importar_obj(Malha *malha, const char *caminho) {
@@ -2813,53 +2920,50 @@ bool malha_importar_obj(Malha *malha, const char *caminho) {
     Malha nova_malha = { 0 };
     malha_inicializar(&nova_malha);
 
-    Cor_RGBA cor_padrão = { .r = 185, .g = 190, .b = 200, .a = 255 };
+    Vetor3 *normais_lidas = nullptr;
+    size_t contagem_normais = 0;
+    size_t capacidade_normais = 0;
+    bool tem_normais_importadas = false;
+
+    Cor_RGBA cor_atual = { .r = 185, .g = 190, .b = 200, .a = 255 };
     char linha[1024];
 
     while (fgets(linha, sizeof(linha), ficheiro)) {
         const char *p = ignorar_espaços(linha);
-
-        if (*p == '\0' || *p == '#') {
-            continue;
-        }
+        if (*p == '\0' || *p == '#') continue;
 
         if (p[0] == 'v' && (p[1] == ' ' || p[1] == '\t')) {
             const char *c = p + 2;
             float x = 0.0f, y = 0.0f, z = 0.0f;
             if (ler_float_manual(&c, &x) && ler_float_manual(&c, &y) && ler_float_manual(&c, &z)) {
-                Vértice v = { .posição = { x, y, z }, .selecionado = false };
-                uint32_t idx = 0;
-                malha_adicionar_vértice(&nova_malha, v, &idx);
+                malha_adicionar_vértice(&nova_malha, (Vértice){ .posição = { x, y, z } }, nullptr);
             }
-        } else if (p[0] == 'f' && (p[1] == ' ' || p[1] == '\t')) {
-            const char *c = p + 2;
-            uint32_t índices_polígono[64];
-            size_t contagem_polígono = 0;
-
-            int32_t idx_bruto = 0;
-            while (contagem_polígono < 64 && ler_índice_face_obj(&c, &idx_bruto)) {
-                int32_t idx_final = (idx_bruto > 0)
-                    ? (idx_bruto - 1)
-                    : ((int32_t)nova_malha.contagem_vértices + idx_bruto);
-
-                if (idx_final >= 0 && (size_t)idx_final < nova_malha.contagem_vértices) {
-                    índices_polígono[contagem_polígono++] = (uint32_t)idx_final;
+        } else if (p[0] == 'v' && p[1] == 'n' && (p[2] == ' ' || p[2] == '\t')) {
+            const char *c = p + 3;
+            float nx = 0.0f, ny = 0.0f, nz = 0.0f;
+            if (ler_float_manual(&c, &nx) && ler_float_manual(&c, &ny) && ler_float_manual(&c, &nz)) {
+                if (contagem_normais >= capacidade_normais) {
+                    size_t nova_cap = capacidade_normais == 0 ? 64 : capacidade_normais * 2;
+                    Vetor3 *bloco = realloc(normais_lidas, nova_cap * sizeof(Vetor3));
+                    if (bloco) {
+                        normais_lidas = bloco;
+                        capacidade_normais = nova_cap;
+                    }
+                }
+                if (contagem_normais < capacidade_normais) {
+                    normais_lidas[contagem_normais++] = vetor3_normalizar((Vetor3){ nx, ny, nz });
                 }
             }
-
-            /* Triangular em leque (triangle fan) para suportar triângulos, quads e n-gons */
-            for (size_t i = 1; i + 1 < contagem_polígono; ++i) {
-                Triângulo tri = {
-                    .índices = { índices_polígono[0], índices_polígono[i], índices_polígono[i + 1] },
-                    .cor = cor_padrão,
-                    .selecionado = false
-                };
-                malha_adicionar_triângulo(&nova_malha, tri);
-            }
+        } else if (p[0] == 'u' && p[1] == 's' && p[2] == 'e' && p[3] == 'm' &&
+                   p[4] == 't' && p[5] == 'l' && (p[6] == ' ' || p[6] == '\t')) {
+            ler_cor_material_obj(p + 7, &cor_atual);
+        } else if (p[0] == 'f' && (p[1] == ' ' || p[1] == '\t')) {
+            processar_face_obj(&nova_malha, p + 2, normais_lidas, contagem_normais, cor_atual, &tem_normais_importadas);
         }
     }
 
     fclose(ficheiro);
+    free(normais_lidas);
 
     if (nova_malha.contagem_vértices == 0 || nova_malha.contagem_triângulos == 0) {
         malha_libertar(&nova_malha);
@@ -2869,7 +2973,15 @@ bool malha_importar_obj(Malha *malha, const char *caminho) {
     malha_libertar(malha);
     *malha = nova_malha;
 
-    malha_recalcular_normais(malha);
+    if (tem_normais_importadas) {
+        for (size_t i = 0; i < malha->contagem_vértices; ++i) {
+            malha->vértices[i].normal = vetor3_normalizar(malha->vértices[i].normal);
+        }
+        malha->bvh_suja = true;
+    } else {
+        malha_recalcular_normais(malha);
+    }
+
     malha_reconstruir_arestas(malha);
     return true;
 }
@@ -2887,7 +2999,6 @@ bool malha_exportar_obj(const Malha *malha, const char *caminho_ficheiro) {
     fprintf(ficheiro, "# Exportado pelo Modelador\n");
     fprintf(ficheiro, "o Objeto_Modelado\n\n");
 
-    /* 1. Escrever posições dos vértices (v x y z) */
     for (size_t i = 0; i < malha->contagem_vértices; ++i) {
         Vetor3 p = malha->vértices[i].posição;
         fprintf(ficheiro, "v %.6f %.6f %.6f\n", (double)p.x, (double)p.y, (double)p.z);
@@ -2895,7 +3006,6 @@ bool malha_exportar_obj(const Malha *malha, const char *caminho_ficheiro) {
 
     fprintf(ficheiro, "\n");
 
-    /* 2. Escrever normais dos vértices (vn nx ny nz) */
     for (size_t i = 0; i < malha->contagem_vértices; ++i) {
         Vetor3 n = malha->vértices[i].normal;
         fprintf(ficheiro, "vn %.6f %.6f %.6f\n", (double)n.x, (double)n.y, (double)n.z);
@@ -2903,12 +3013,20 @@ bool malha_exportar_obj(const Malha *malha, const char *caminho_ficheiro) {
 
     fprintf(ficheiro, "\n");
 
-    /* 3. Escrever faces triangulares (f v1//vn1 v2//vn2 v3//vn3) - índices começam em 1 */
+    uint32_t última_cor = 0;
+    bool tem_cor_ativa = false;
+
     for (size_t i = 0; i < malha->contagem_triângulos; ++i) {
+        Cor_RGBA cor = malha->triângulos[i].cor;
+        if (!tem_cor_ativa || cor.valor != última_cor) {
+            fprintf(ficheiro, "usemtl cor_%02X%02X%02X%02X\n", cor.r, cor.g, cor.b, cor.a);
+            última_cor = cor.valor;
+            tem_cor_ativa = true;
+        }
+
         uint32_t i0 = malha->triângulos[i].índices[0] + 1;
         uint32_t i1 = malha->triângulos[i].índices[1] + 1;
         uint32_t i2 = malha->triângulos[i].índices[2] + 1;
-
         fprintf(ficheiro, "f %u//%u %u//%u %u//%u\n", i0, i0, i1, i1, i2, i2);
     }
 
