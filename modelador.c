@@ -4348,13 +4348,24 @@ void tela_desenhar_triângulo_transparente(
     size_t total_faixas = construir_faixas_scanline(v0, v1, v2, (int32_t)tela->altura, lista_faixas);
     if (total_faixas == 0) return;
 
+    static const uint8_t matriz_bayer[4][4] = {
+        {  0,  8,  2, 10 },
+        { 12,  4, 14,  6 },
+        {  3, 11,  1,  9 },
+        { 15,  7, 13,  5 }
+    };
+
+    uint8_t limiar = (uint8_t)(((uint32_t)opacidade * 16U) / 255U);
     float inv_área = 1.0f / área;
     int32_t larg_vp = (int32_t)viewport_largura_útil(tela);
     float luz = matemática_limitar(intensidade_luz, 0.15f, 1.0f);
-    uint32_t r_frente = (uint32_t)((float)cor_base.r * luz);
-    uint32_t g_frente = (uint32_t)((float)cor_base.g * luz);
-    uint32_t b_frente = (uint32_t)((float)cor_base.b * luz);
-    uint32_t alfa = (uint32_t)opacidade, inv_alfa = 255U - alfa;
+
+    Cor_RGBA cor_final = {
+        .r = (uint8_t)((float)cor_base.r * luz),
+        .g = (uint8_t)((float)cor_base.g * luz),
+        .b = (uint8_t)((float)cor_base.b * luz),
+        .a = 255
+    };
 
     float passo_x0 = v2.y - v1.y, passo_x1 = v0.y - v2.y, passo_x2 = v1.y - v0.y;
     float z0_norm = v0.z * inv_área, z1_norm = v1.z * inv_área, z2_norm = v2.z * inv_área;
@@ -4370,18 +4381,19 @@ void tela_desenhar_triângulo_transparente(
             float w1 = função_aresta(v2.x, v2.y, v0.x, v0.y, px, py);
             float w2 = função_aresta(v0.x, v0.y, v1.x, v1.y, px, py);
             float z  = w0 * z0_norm + w1 * z1_norm + w2 * z2_norm;
+
             size_t linha = (size_t)y * (size_t)tela->largura;
+            const uint8_t *linha_bayer = matriz_bayer[(uint32_t)y & 3U];
 
             for (int32_t x = x0; x <= x1; ++x) {
                 if (w0 >= 0.0f && w1 >= 0.0f && w2 >= 0.0f && z >= 0.0f && z <= 1.0f) {
-                    Cor_RGBA fundo = { .valor = tela->píxeis[linha + (size_t)x] };
-                    Cor_RGBA mistura = {
-                        .r = (uint8_t)((r_frente * alfa + (uint32_t)fundo.r * inv_alfa) / 255U),
-                        .g = (uint8_t)((g_frente * alfa + (uint32_t)fundo.g * inv_alfa) / 255U),
-                        .b = (uint8_t)((b_frente * alfa + (uint32_t)fundo.b * inv_alfa) / 255U),
-                        .a = 255
-                    };
-                    tela->píxeis[linha + (size_t)x] = mistura.valor;
+                    if (linha_bayer[(uint32_t)x & 3U] < limiar) {
+                        size_t idx = linha + (size_t)x;
+                        if (z < tela->profundidade[idx]) {
+                            tela->profundidade[idx] = z;
+                            tela->píxeis[idx] = cor_final.valor;
+                        }
+                    }
                 }
                 w0 += passo_x0; w1 += passo_x1; w2 += passo_x2; z += passo_zx;
             }
