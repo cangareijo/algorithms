@@ -312,6 +312,10 @@ typedef struct {
     float parâmetro_anterior;
 } Estado_Gizmo;
 
+constexpr int32_t ALTURA_BARRA_SUPERIOR = 32;
+constexpr int32_t ALTURA_BARRA_ESTADO = 22;
+constexpr int32_t LARGURA_PAINEL_LATERAL = 250;
+
 typedef struct {
     Objeto_3D *objetos;
     size_t contagem_objetos;
@@ -332,6 +336,16 @@ typedef struct {
     Ferramenta ferramenta;
     bool em_execução;
     bool sombreamento_suave;
+
+    bool extrusão_interativa;
+    Vetor3 extrusão_direção_mundo;
+    Vetor3 extrusão_ponto_início;
+    Vetor3 extrusão_plano_normal;
+    Vetor3 extrusão_desloc_aplicado;
+    Eixo_Gizmo extrusão_eixo_bloqueado;
+
+    char mensagem_estado[96];
+    uint64_t tempo_mensagem_ms;
 } Modelador;
 
 typedef struct {
@@ -377,9 +391,6 @@ typedef struct {
     Ação_Barra ação;
     bool ativo;
 } Botão_Barra;
-
-constexpr int32_t ALTURA_BARRA_SUPERIOR = 32;
-constexpr int32_t LARGURA_PAINEL_LATERAL = 250;
 
 typedef enum Tipo_Campo_Painel : uint8_t {
     CAMPO_NENHUM = 0,
@@ -5572,15 +5583,100 @@ static void renderizar_lista_outliner(Tela *tela, const Aplicação *app, int32_
     }
 }
 
+static void modelador_notificar_estado(Modelador *mod, const char *texto) {
+    if (!mod) return;
+    texto_anexar(mod->mensagem_estado, 0, sizeof(mod->mensagem_estado), texto ? texto : "");
+    mod->tempo_mensagem_ms = SDL_GetTicks();
+}
+
+static void barra_estado_contar_seleção(const Modelador *mod, size_t *selecionados, size_t *total) {
+    *selecionados = 0;
+    *total = 0;
+    if (mod->modo == MODO_OBJETO) {
+        *total = mod->contagem_objetos;
+        for (size_t i = 0; i < mod->contagem_objetos; ++i) {
+            if (mod->objetos[i].selecionado) (*selecionados)++;
+        }
+        return;
+    }
+    const Objeto_3D *ativo = modelador_objeto_ativo_const(mod);
+    if (!ativo) return;
+    const Malha *m = &ativo->malha;
+    if (mod->modo == MODO_VÉRTICE) {
+        *total = m->contagem_vértices;
+        for (size_t i = 0; i < *total; ++i) if (m->vértices[i].selecionado) (*selecionados)++;
+    } else if (mod->modo == MODO_ARESTA) {
+        *total = m->contagem_arestas;
+        for (size_t i = 0; i < *total; ++i) if (m->arestas[i].selecionada) (*selecionados)++;
+    } else {
+        *total = m->contagem_triângulos;
+        for (size_t i = 0; i < *total; ++i) if (m->triângulos[i].selecionado) (*selecionados)++;
+    }
+}
+
+static const char *barra_estado_obter_dica(const Aplicação *app) {
+    const Modelador *mod = &app->modelador;
+    if (mod->extrusão_interativa) {
+        return "[RATO] MOVER  [X/Y/Z] EIXO  [0-9] VALOR  [LMB/ENTER] APLICAR  [RMB/ESC] CANCELAR";
+    }
+    if (app->entrada_numérica.ativo) {
+        return "[0-9/./-] VALOR  [X/Y/Z] EIXO  [ENTER] CONFIRMAR  [ESC] CANCELAR";
+    }
+    if (mod->modo == MODO_OBJETO) {
+        return "[G/T/X] TRANSF  [TAB] EDITAR  [F1-F4] ADICIONAR  [CTRL+D] DUPLICAR  [DEL] APAGAR";
+    }
+    if (mod->modo == MODO_ESCULTURA) {
+        return "[LMB] ESCULPIR  [CTRL] INVERTER  [SHIFT] SUAVIZAR  [Q/W/H] PINCÉIS  [[/]] RAIO";
+    }
+    if (mod->modo == MODO_FACE) {
+        return "[E] EXTRUDIR  [I] INSERIR  [F] PREENCHER  [D] SUBDIVIDIR  [M] FUNDIR  [1-5] MODOS";
+    }
+    return "[G/T/X] TRANSF  [F] PREENCHER  [M] FUNDIR  [C] COLAPSAR  [BACKSPACE] DISSOLVER";
+}
+
+static void renderizar_barra_estado(Tela *tela, const Aplicação *app) {
+    const Modelador *mod = &app->modelador;
+    if (tela->altura <= (uint32_t)(ALTURA_BARRA_SUPERIOR + ALTURA_BARRA_ESTADO)) return;
+
+    int32_t y0 = (int32_t)tela->altura - ALTURA_BARRA_ESTADO;
+    tela_desenhar_retângulo_preenchido(tela, 0, y0, (int32_t)tela->largura, ALTURA_BARRA_ESTADO, (Cor_RGBA){ .r = 22, .g = 24, .b = 28, .a = 255 });
+    tela_desenhar_linha(tela, 0, y0, (int32_t)tela->largura - 1, y0, (Cor_RGBA){ .r = 65, .g = 70, .b = 78, .a = 255 });
+
+    const char *nomes_modo[] = { "OBJETO", "VÉRTICE", "FACE", "ARESTA", "ESCULTURA" };
+    char esq[48];
+    size_t pos = texto_anexar(esq, 0, sizeof(esq), "MODO: ");
+    texto_anexar(esq, pos, sizeof(esq), nomes_modo[mod->modo]);
+    tela_desenhar_texto(tela, 8, y0 + 7, esq, (Cor_RGBA){ .r = 255, .g = 175, .b = 65, .a = 255 }, 1);
+
+    const char *dica = barra_estado_obter_dica(app);
+    if (mod->mensagem_estado[0] != '\0' && (SDL_GetTicks() - mod->tempo_mensagem_ms) < 3500) {
+        dica = mod->mensagem_estado;
+    }
+    tela_desenhar_texto(tela, 130, y0 + 7, dica, (Cor_RGBA){ .r = 210, .g = 215, .b = 222, .a = 255 }, 1);
+
+    size_t sel = 0, tot = 0;
+    barra_estado_contar_seleção(mod, &sel, &tot);
+    const char *nomes_elem[] = { "OBJETOS", "VÉRTICES", "FACES", "ARESTAS", "VÉRTICES" };
+    char dir[64];
+    pos = texto_anexar(dir, 0, sizeof(dir), nomes_elem[mod->modo]);
+    pos = texto_anexar(dir, pos, sizeof(dir), ": ");
+    pos = texto_anexar_inteiro(dir, pos, sizeof(dir), sel);
+    pos = texto_anexar(dir, pos, sizeof(dir), "/");
+    texto_anexar_inteiro(dir, pos, sizeof(dir), tot);
+
+    int32_t larg_dir = texto_largura_píxeis(dir, 1);
+    tela_desenhar_texto(tela, (int32_t)tela->largura - larg_dir - 10, y0 + 7, dir, (Cor_RGBA){ .r = 165, .g = 172, .b = 185, .a = 255 }, 1);
+}
+
 static void renderizar_painel_lateral(Tela *tela, const Aplicação *app) {
     const Modelador *mod = &app->modelador;
     int32_t x0 = (int32_t)viewport_largura_útil(tela);
     int32_t y0 = ALTURA_BARRA_SUPERIOR;
-    int32_t alt = (int32_t)tela->altura - y0;
+    int32_t alt = (int32_t)tela->altura - y0 - ALTURA_BARRA_ESTADO;
     if (x0 >= (int32_t)tela->largura || alt <= 0) return;
 
     tela_desenhar_retângulo_preenchido(tela, x0, y0, LARGURA_PAINEL_LATERAL, alt, (Cor_RGBA){ .r = 27, .g = 30, .b = 35, .a = 255 });
-    tela_desenhar_linha(tela, x0, y0, x0, (int32_t)tela->altura - 1, (Cor_RGBA){ .r = 65, .g = 70, .b = 78, .a = 255 });
+    tela_desenhar_linha(tela, x0, y0, x0, y0 + alt - 1, (Cor_RGBA){ .r = 65, .g = 70, .b = 78, .a = 255 });
 
     int32_t x_in = x0 + 8;
     int32_t y = y0 + 8;
@@ -6145,7 +6241,8 @@ static bool ponto_ecrã_visível_seleção(
     int32_t máx_y
 ) {
     uint32_t larg_vp = viewport_largura_útil(&modelador->tela);
-    if (sx < 0 || sy < ALTURA_BARRA_SUPERIOR || (uint32_t)sx >= larg_vp || (uint32_t)sy >= modelador->tela.altura) {
+    int32_t máx_y_vp = (int32_t)modelador->tela.altura - ALTURA_BARRA_ESTADO;
+    if (sx < 0 || sy < ALTURA_BARRA_SUPERIOR || (uint32_t)sx >= larg_vp || sy >= máx_y_vp) {
         return false;
     }
 
@@ -6162,6 +6259,103 @@ static bool ponto_ecrã_visível_seleção(
     size_t idx_z = (size_t)sy * (size_t)modelador->tela.largura + (size_t)sx;
     float z_buffer = modelador->tela.profundidade[idx_z];
     return sz <= (z_buffer + 0.0025f);
+}
+
+static bool raio_interseta_plano(Raio raio, Vetor3 ponto_plano, Vetor3 normal_plano, Vetor3 *ponto_saída);
+static void entrada_numérica_iniciar(Aplicação *app, Ferramenta ferramenta, Eixo_Gizmo eixo_inicial);
+static bool entrada_numérica_processar_tecla(Aplicação *app, SDL_KeyboardEvent tecla);
+
+static void modelador_iniciar_extrusão_interativa(Modelador *mod) {
+    Objeto_3D *ativo = modelador_objeto_ativo(mod);
+    if (!ativo || mod->modo != MODO_FACE) return;
+
+    Vetor3 soma_normal = { 0.0f, 0.0f, 0.0f };
+    size_t sel = 0;
+    for (size_t i = 0; i < ativo->malha.contagem_triângulos; ++i) {
+        if (ativo->malha.triângulos[i].selecionado) {
+            soma_normal = vetor3_somar(soma_normal, ativo->malha.triângulos[i].normal_face);
+            sel++;
+        }
+    }
+    if (sel == 0) {
+        modelador_notificar_estado(mod, "SELECIONE PELO MENOS UMA FACE PARA EXTRUDIR");
+        return;
+    }
+
+    malha_extrudir_faces_selecionadas(&ativo->malha, 0.0f);
+
+    Vetor3 centro_local = { 0.0f, 0.0f, 0.0f };
+    malha_calcular_centro_seleção(&ativo->malha, &centro_local);
+    Vetor3 centro_mundo = transformar_ponto(objeto_matriz_modelo(ativo), centro_local);
+
+    Vetor3 dir_normal = transformar_direção(objeto_matriz_rotação(ativo), soma_normal);
+    if (vetor3_comprimento(dir_normal) <= ÉPSILON) {
+        dir_normal = (Vetor3){ 0.0f, 1.0f, 0.0f };
+    }
+
+    mod->extrusão_interativa = true;
+    mod->extrusão_direção_mundo = dir_normal;
+    mod->extrusão_eixo_bloqueado = EIXO_NENHUM;
+    mod->extrusão_desloc_aplicado = (Vetor3){ 0.0f, 0.0f, 0.0f };
+    mod->extrusão_plano_normal = vetor3_normalizar(vetor3_subtrair(mod->câmara.posição, centro_mundo));
+
+    uint32_t larg_vp = viewport_largura_útil(&mod->tela);
+    Raio raio = câmara_gerar_raio(&mod->câmara, (float)mod->rato.x, (float)mod->rato.y, larg_vp, mod->tela.altura);
+    if (!raio_interseta_plano(raio, centro_mundo, mod->extrusão_plano_normal, &mod->extrusão_ponto_início)) {
+        mod->extrusão_ponto_início = centro_mundo;
+    }
+    modelador_notificar_estado(mod, "EXTRUSÃO INTERATIVA: ARRASTE O RATO OU DIGITE DISTÂNCIA");
+}
+
+static void modelador_atualizar_extrusão_interativa(Modelador *mod) {
+    if (!mod->extrusão_interativa) return;
+    Objeto_3D *ativo = modelador_objeto_ativo(mod);
+    if (!ativo) return;
+
+    Vetor3 centro_local = { 0.0f, 0.0f, 0.0f };
+    malha_calcular_centro_seleção(&ativo->malha, &centro_local);
+    Vetor3 centro_mundo = transformar_ponto(objeto_matriz_modelo(ativo), centro_local);
+
+    uint32_t larg_vp = viewport_largura_útil(&mod->tela);
+    Raio raio = câmara_gerar_raio(&mod->câmara, (float)mod->rato.x, (float)mod->rato.y, larg_vp, mod->tela.altura);
+    Vetor3 ponto_atual = { 0.0f, 0.0f, 0.0f };
+    if (!raio_interseta_plano(raio, centro_mundo, mod->extrusão_plano_normal, &ponto_atual)) return;
+
+    Vetor3 delta_rato = vetor3_subtrair(ponto_atual, mod->extrusão_ponto_início);
+    Vetor3 eixo = (mod->extrusão_eixo_bloqueado == EIXO_NENHUM)
+        ? mod->extrusão_direção_mundo
+        : gizmo_direção_eixo(mod->extrusão_eixo_bloqueado);
+
+    float dist = vetor3_produto_escalar(delta_rato, eixo);
+    bool ctrl_ativo = (SDL_GetModState() & SDL_KMOD_CTRL) != 0;
+    if (mod->atração.ativo ^ ctrl_ativo) {
+        dist = atração_arredondar_passo(dist, mod->atração.passo_grelha);
+    }
+
+    Vetor3 novo_desloc_mundo = vetor3_escalar(eixo, dist);
+    Vetor3 passo_mundo = vetor3_subtrair(novo_desloc_mundo, mod->extrusão_desloc_aplicado);
+    mod->extrusão_desloc_aplicado = novo_desloc_mundo;
+
+    Vetor3 orig_local = transformar_ponto_inverso_objeto(ativo, (Vetor3){ 0.0f, 0.0f, 0.0f });
+    Vetor3 dest_local = transformar_ponto_inverso_objeto(ativo, passo_mundo);
+    Vetor3 passo_local = vetor3_subtrair(dest_local, orig_local);
+
+    malha_mover_seleção(&ativo->malha, passo_local, mod->espelho);
+}
+
+static void modelador_finalizar_extrusão_interativa(Modelador *mod, bool confirmar) {
+    if (!mod->extrusão_interativa) return;
+    mod->extrusão_interativa = false;
+    mod->extrusão_eixo_bloqueado = EIXO_NENHUM;
+
+    if (confirmar) {
+        histórico_registar(mod);
+        modelador_notificar_estado(mod, "EXTRUSÃO APLICADA");
+    } else {
+        size_t índice = (mod->histórico.início + mod->histórico.atual) % MÁXIMO_HISTÓRICO;
+        estado_cena_aplicar(&mod->histórico.estados[índice], mod);
+        modelador_notificar_estado(mod, "EXTRUSÃO CANCELADA");
+    }
 }
 
 static void selecionar_elementos_malha_caixa(
@@ -6777,6 +6971,12 @@ void modelador_processar_interação(Modelador *modelador) {
 
     câmara_atualizar_órbita(&modelador->câmara, modelador->rato);
     Estado_Gizmo *gizmo = &modelador->gizmo;
+
+    if (modelador->extrusão_interativa) {
+        gizmo->visível = false;
+        modelador_atualizar_extrusão_interativa(modelador);
+        return;
+    }
 
     if (modelador->modo == MODO_ESCULTURA) {
         gizmo->visível = false;
@@ -7943,6 +8143,7 @@ static void entrada_numérica_confirmar(Aplicação *app) {
             if (ativo && mod->modo == MODO_FACE) {
                 malha_extrudir_faces_selecionadas(&ativo->malha, valor);
                 histórico_registar(mod);
+                modelador_notificar_estado(mod, "EXTRUSÃO NUMÉRICA APLICADA");
             }
         } else if (mod->modo == MODO_OBJETO) {
             entrada_numérica_aplicar_objetos(mod, en->ferramenta, en->eixo, valor);
@@ -7967,6 +8168,36 @@ static void entrada_numérica_confirmar(Aplicação *app) {
     en->ativo = false;
     en->comprimento = 0;
     en->texto[0] = '\0';
+}
+
+static bool aplicação_processar_tecla_extrusão(Aplicação *app, SDL_KeyboardEvent tecla) {
+    Modelador *mod = &app->modelador;
+    if (!mod->extrusão_interativa) return false;
+
+    if (tecla.key == SDLK_RETURN || tecla.key == SDLK_KP_ENTER) {
+        modelador_finalizar_extrusão_interativa(mod, true);
+        return true;
+    }
+    if (tecla.key == SDLK_ESCAPE) {
+        modelador_finalizar_extrusão_interativa(mod, false);
+        return true;
+    }
+    if (tecla.key == SDLK_X || tecla.key == SDLK_Y || tecla.key == SDLK_Z) {
+        Eixo_Gizmo novo = (tecla.key == SDLK_X) ? EIXO_X : (tecla.key == SDLK_Y ? EIXO_Y : EIXO_Z);
+        mod->extrusão_eixo_bloqueado = (mod->extrusão_eixo_bloqueado == novo) ? EIXO_NENHUM : novo;
+        modelador_atualizar_extrusão_interativa(mod);
+        return true;
+    }
+    bool é_dígito = (tecla.key >= SDLK_0 && tecla.key <= SDLK_9) ||
+                    (tecla.key >= SDLK_KP_0 && tecla.key <= SDLK_KP_9) ||
+                    tecla.key == SDLK_MINUS || tecla.key == SDLK_KP_MINUS;
+    if (é_dígito) {
+        modelador_finalizar_extrusão_interativa(mod, false);
+        entrada_numérica_iniciar(app, FERRAMENTA_EXTRUDIR, EIXO_NENHUM);
+        entrada_numérica_processar_tecla(app, tecla);
+        return true;
+    }
+    return true;
 }
 
 static bool entrada_numérica_processar_tecla(Aplicação *app, SDL_KeyboardEvent tecla) {
@@ -8403,6 +8634,7 @@ static void aplicação_abrir_diálogo_obj(Aplicação *app, bool guardar) {
 static void aplicação_processar_teclado(Aplicação *app, SDL_KeyboardEvent tecla) {
     if (outliner_processar_tecla(app, tecla) ||
         painel_lateral_processar_tecla(app, tecla) ||
+        aplicação_processar_tecla_extrusão(app, tecla) ||
         entrada_numérica_processar_tecla(app, tecla)) {
         return;
     }
@@ -8445,9 +8677,11 @@ static void aplicação_processar_teclado(Aplicação *app, SDL_KeyboardEvent te
             if (ativo && shift) {
                 malha_recalcular_normais_exterior(&ativo->malha);
                 histórico_registar(mod);
+                modelador_notificar_estado(mod, "NORMAIS RECALCULADAS PARA O EXTERIOR");
             } else if (ativo && alt) {
                 malha_inverter_normais_seleção(&ativo->malha, malha_contar_triângulos_selecionados(&ativo->malha) > 0);
                 histórico_registar(mod);
+                modelador_notificar_estado(mod, "NORMAIS INVERTIDAS");
             } else {
                 mod->sombreamento_suave = !mod->sombreamento_suave;
             }
@@ -8462,6 +8696,7 @@ static void aplicação_processar_teclado(Aplicação *app, SDL_KeyboardEvent te
             if (ativo && mod->espelho.ativo && malha_aplicar_espelho(&ativo->malha, mod->espelho)) {
                 mod->espelho.ativo = false;
                 histórico_registar(mod);
+                modelador_notificar_estado(mod, "ESPELHO APLICADO À MALHA");
             }
             break;
         case SDLK_F8:
@@ -8471,6 +8706,7 @@ static void aplicação_processar_teclado(Aplicação *app, SDL_KeyboardEvent te
         case SDLK_C:
             if (ativo && mod->modo == MODO_ARESTA && malha_colapsar_arestas_selecionadas(&ativo->malha)) {
                 histórico_registar(mod);
+                modelador_notificar_estado(mod, "ARESTAS COLAPSADAS");
             }
             break;
         case SDLK_LEFT: case SDLK_RIGHT: case SDLK_UP: case SDLK_DOWN: case SDLK_PAGEUP: case SDLK_PAGEDOWN:
@@ -8495,10 +8731,7 @@ static void aplicação_processar_teclado(Aplicação *app, SDL_KeyboardEvent te
         case SDLK_E:
             if (ativo && mod->modo == MODO_FACE) {
                 if (shift) entrada_numérica_iniciar(app, FERRAMENTA_EXTRUDIR, EIXO_NENHUM);
-                else {
-                    malha_extrudir_faces_selecionadas(&ativo->malha, 0.5f);
-                    histórico_registar(mod);
-                }
+                else modelador_iniciar_extrusão_interativa(mod);
             }
             break;
         case SDLK_I:
@@ -8559,9 +8792,17 @@ static void aplicação_processar_eventos(Aplicação *app) {
                 break;
 
             case SDL_EVENT_MOUSE_BUTTON_DOWN:
+                if (mod->extrusão_interativa) {
+                    if (evento.button.button == SDL_BUTTON_LEFT) modelador_finalizar_extrusão_interativa(mod, true);
+                    else if (evento.button.button == SDL_BUTTON_RIGHT) modelador_finalizar_extrusão_interativa(mod, false);
+                    break;
+                }
                 if (evento.button.button == SDL_BUTTON_LEFT) {
                     mod->rato.x = (int32_t)evento.button.x;
                     mod->rato.y = (int32_t)evento.button.y;
+                    if (mod->rato.y >= (int32_t)mod->tela.altura - ALTURA_BARRA_ESTADO) {
+                        break;
+                    }
                     if (mod->rato.y < ALTURA_BARRA_SUPERIOR) {
                         outliner_terminar_renomear(app, true);
                         Ação_Barra ação = barra_superior_verificar_clique(mod);
@@ -8626,6 +8867,7 @@ static void aplicação_atualizar_e_renderizar(Aplicação *app) {
     janela_atualizar_título(app);
     modelador_renderizar_cena(mod);
     renderizar_painel_lateral(&mod->tela, app);
+    renderizar_barra_estado(&mod->tela, app);
     if (app->textura_ecrã && mod->tela.píxeis) {
         int pitch = (int)(mod->tela.largura * sizeof(uint32_t));
         SDL_UpdateTexture(app->textura_ecrã, nullptr, mod->tela.píxeis, pitch);
