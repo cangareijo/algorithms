@@ -32,7 +32,11 @@ typedef enum {
     PLATAFORMA_GELO,
     PLATAFORMA_CÍCLICA,
     PLATAFORMA_INTERRUPTOR,
-    PLATAFORMA_FECHADURA,   // Bloqueia o caminho até ser aberta com a chave correspondente
+    PLATAFORMA_FECHADURA,
+    PLATAFORMA_ESTEIRA,
+    PLATAFORMA_IMPULSO,
+    PLATAFORMA_PORTAL,
+    TOTAL_TIPOS_PLATAFORMA,
 } TipoPlataforma;
 
 typedef struct {
@@ -126,6 +130,10 @@ typedef struct {
     float guinada_visual;
     Vetor3 escala_visual;
     float fase_corrida;
+
+    Vetor3 velocidade_esteira;
+    int canal_portal;
+    float tempo_recarga_portal;
 } Entidade;
 
 typedef enum {
@@ -233,7 +241,9 @@ typedef enum {
     TEXTURA_ALVO,
     TEXTURA_FISSURAS,
     TEXTURA_GELO,
-    TEXTURA_CÍCLICA
+    TEXTURA_CÍCLICA,
+    TEXTURA_ESTEIRA,
+    TEXTURA_PORTAL,
 } TipoTextura;
 
 typedef struct {
@@ -997,6 +1007,16 @@ static uint32_t aplicar_textura_procedimental(
     } else if (tipo == TEXTURA_CÍCLICA) {
         float risca = módulo_positivo(u - v + tempo * 0.8f, 0.6f);
         fator = (risca < 0.22f) ? 1.28f : 0.82f;
+    } else if (tipo == TEXTURA_ESTEIRA) {
+        float centro_u = valor_absoluto(parte_fracionária(u * 0.5f) - 0.5f);
+        float onda = módulo_positivo(v - centro_u * 1.6f - tempo * 2.4f, 0.55f);
+        fator = (onda < 0.18f) ? 1.35f : 0.78f;
+    } else if (tipo == TEXTURA_PORTAL) {
+        float dx = parte_fracionária(u * 0.5f) - 0.5f;
+        float dy = parte_fracionária(v * 0.5f) - 0.5f;
+        float dist = raiz_quadrada(dx * dx + dy * dy);
+        float espiral = parte_fracionária(dist * 5.0f + tempo * 2.2f);
+        fator = (espiral < 0.45f) ? 1.40f : 0.70f;
     }
 
     uint32_t r = (uint32_t)limitar((float)((cor_base >> 24) & 0xFFu) * fator, 0.0f, 255.0f);
@@ -2229,6 +2249,10 @@ void atualizar_plataformas(Entidade* plataformas, size_t total_plataformas, floa
         plat->velocidade.x = plat->posição.x - posição_anterior.x;
         plat->velocidade.y = plat->posição.y - posição_anterior.y;
         plat->velocidade.z = plat->posição.z - posição_anterior.z;
+
+        if (plat->tempo_recarga_portal > 0.0f) {
+            plat->tempo_recarga_portal = máximo(0.0f, plat->tempo_recarga_portal - delta_tempo);
+        }
     }
 }
 
@@ -2741,7 +2765,6 @@ static void aplicar_dinâmica_superfície(
     constexpr float ATRITO_ESTÁTICO_NORMAL = 6.5f;
     constexpr float ATRITO_ESTÁTICO_GELO   = 1.2f;
 
-    // 1. Arrasto translacional e angular da plataforma
     Vetor3 raio_contacto   = vetor3_subtrair(jogador->posição, plat->posição);
     Vetor3 vel_tangencial  = vetor3_produto_externo(plat->velocidade_angular, raio_contacto);
     Vetor3 arrasto_rotação = vetor3_escalar(vel_tangencial, delta_tempo);
@@ -2749,13 +2772,18 @@ static void aplicar_dinâmica_superfície(
     jogador->posição = vetor3_somar(jogador->posição, plat->velocidade);
     jogador->posição = vetor3_somar(jogador->posição, arrasto_rotação);
 
+    if (plat->tipo == PLATAFORMA_ESTEIRA) {
+        Matriz4 rot = obter_matriz_rotação(plat->rotação);
+        Vetor3 dir_esteira_mundo = rodar_local_para_mundo(plat->velocidade_esteira, rot);
+        jogador->posição = vetor3_somar(jogador->posição, vetor3_escalar(dir_esteira_mundo, delta_tempo));
+    }
+
     if (valor_absoluto(plat->velocidade_angular.y) > 1e-5f) {
         float delta_guinada = plat->velocidade_angular.y * delta_tempo;
         jogador->velocidade     = rodar_vetor_y(jogador->velocidade, delta_guinada);
         jogador->guinada_visual = matemática_normalizar_ângulo(jogador->guinada_visual + delta_guinada);
     }
 
-    // 2. Deslizamento gravitacional ao longo de rampas inclinadas
     if (normal_superfície.y < LIMIAR_INCLINAÇÃO) {
         Vetor3 gravidade_mundo = { 0.0f, -GRAVIDADE_RAMPA, 0.0f };
         Vetor3 acel_rampa      = projetar_no_plano(gravidade_mundo, normal_superfície);
@@ -2768,7 +2796,6 @@ static void aplicar_dinâmica_superfície(
             jogador->velocidade = vetor3_somar(jogador->velocidade, impulso);
         }
 
-        // Mantém a velocidade aderente ao plano da rampa para evitar saltos indesejados na descida
         if (jogador->velocidade.y <= 0.5f) {
             jogador->velocidade = projetar_no_plano(jogador->velocidade, normal_superfície);
             jogador->velocidade.y -= 1.2f;
@@ -2825,14 +2852,49 @@ static bool tentar_agarrar_borda(
     return true;
 }
 
+static bool tentar_teletransportar_portal(
+    Entidade* jogador,
+    Entidade* plataformas,
+    size_t total_plataformas,
+    size_t índice_origem,
+    SistemaÁudio* áudio
+) {
+    Entidade* origem = &plataformas[índice_origem];
+    if (origem->tempo_recarga_portal > 0.0f || origem->canal_portal <= 0) {
+        return false;
+    }
+
+    for (size_t i = 0; i < total_plataformas; i++) {
+        if (i == índice_origem) continue;
+        Entidade* destino = &plataformas[i];
+        if (destino->tipo != PLATAFORMA_PORTAL || destino->destruída) continue;
+        if (destino->canal_portal != origem->canal_portal) continue;
+
+        Matriz4 rot_dest = obter_matriz_rotação(destino->rotação);
+        Vetor3 saída_local = { 0.0f, destino->tamanho.y + jogador->tamanho.y + 0.15f, 0.0f };
+        jogador->posição = vetor3_somar(destino->posição, rodar_local_para_mundo(saída_local, rot_dest));
+
+        origem->tempo_recarga_portal  = 0.85f;
+        destino->tempo_recarga_portal = 0.85f;
+        jogador->velocidade.y = máximo(jogador->velocidade.y, 4.5f);
+        tocar_som(áudio, SOM_FECHADURA);
+        return true;
+    }
+    return false;
+}
+
 static void aplicar_resposta_plataforma(
     Entidade* jogador,
-    Entidade* plat,
+    Entidade* plataformas,
+    size_t total_plataformas,
+    size_t índice_plat,
     ResultadoColisão res,
     TipoPowerUp powerup_ativo,
     SistemaÁudio* áudio,
     float delta_tempo
 ) {
+    Entidade* plat = &plataformas[índice_plat];
+
     jogador->posição = vetor3_somar(
         jogador->posição,
         vetor3_escalar(res.normal_mundo, res.penetração)
@@ -2858,6 +2920,23 @@ static void aplicar_resposta_plataforma(
             jogador->a_saltar   = true;
             tocar_som(áudio, SOM_TRAMPOLIM);
             return;
+        }
+
+        if (plat->tipo == PLATAFORMA_IMPULSO) {
+            Matriz4 rot = obter_matriz_rotação(plat->rotação);
+            Vetor3 frente = rodar_local_para_mundo((Vetor3){ 0.0f, 0.0f, 1.0f }, rot);
+            jogador->velocidade = (Vetor3){ frente.x * 16.5f, 12.5f, frente.z * 16.5f };
+            jogador->no_chão    = false;
+            jogador->a_saltar   = true;
+            tocar_som(áudio, SOM_TRAMPOLIM);
+            return;
+        }
+
+        if (plat->tipo == PLATAFORMA_PORTAL) {
+            if (tentar_teletransportar_portal(jogador, plataformas, total_plataformas, índice_plat, áudio)) {
+                jogador->no_chão = false;
+                return;
+            }
         }
 
         jogador->no_chão     = true;
@@ -2907,7 +2986,9 @@ void resolver_colisões_jogador(
 
         ResultadoColisão res = testar_colisão_obb_jogador(*jogador, plataformas[i]);
         if (res.colidiu) {
-            aplicar_resposta_plataforma(jogador, &plataformas[i], res, powerup_ativo, áudio, delta_tempo);
+            aplicar_resposta_plataforma(
+                jogador, plataformas, total_plataformas, i, res, powerup_ativo, áudio, delta_tempo
+            );
             if (valor_absoluto(res.normal_mundo.y) < 0.35f) {
                 tocou_parede = true;
             }
@@ -5380,6 +5461,9 @@ static uint32_t obter_cor_plataforma_editor(TipoPlataforma tipo) {
         case PLATAFORMA_CÍCLICA:     return 0x9B5DE5FF;
         case PLATAFORMA_INTERRUPTOR: return 0x00F5D4FF;
         case PLATAFORMA_FECHADURA:   return 0xFFD166FF;
+        case PLATAFORMA_ESTEIRA:     return 0x4CC9F0FF;
+        case PLATAFORMA_IMPULSO:     return 0xFF006EFF;
+        case PLATAFORMA_PORTAL:      return 0x7209B7FF;
         default:                     return 0x5A189AFF;
     }
 }
@@ -5389,17 +5473,19 @@ static void editor_inserir_elemento(EstadoJogo* jogo, SistemaÁudio* áudio) {
     Vetor3 pos = ed->cursor;
 
     if (ed->categoria == ELEMENTO_PLATAFORMA && jogo->total_plataformas < MÁX_PLATAFORMAS) {
-        TipoPlataforma tipo = (TipoPlataforma)(ed->subtipo % 7);
+        TipoPlataforma tipo = (TipoPlataforma)(ed->subtipo % TOTAL_TIPOS_PLATAFORMA);
         Entidade nova = {
-            .tipo            = tipo,
-            .posição         = pos,
-            .posição_base    = pos,
-            .tamanho         = { 2.0f, 0.45f, 2.0f },
-            .cor             = obter_cor_plataforma_editor(tipo),
-            .duração_visível = 2.0f,
-            .duração_oculta  = 1.4f,
-            .canal_fechadura = 1,
-            .canal_interruptor = 1
+            .tipo               = tipo,
+            .posição            = pos,
+            .posição_base       = pos,
+            .tamanho            = { 2.0f, 0.45f, 2.0f },
+            .cor                = obter_cor_plataforma_editor(tipo),
+            .duração_visível    = 2.0f,
+            .duração_oculta     = 1.4f,
+            .canal_fechadura    = 1,
+            .canal_interruptor  = 1,
+            .canal_portal       = 1,
+            .velocidade_esteira = { 0.0f, 0.0f, 4.5f }
         };
         jogo->plataformas[jogo->total_plataformas] = nova;
         ed->índice_selecionado = (int)jogo->total_plataformas;
@@ -5763,9 +5849,12 @@ void atualizar_jogo(
 static TipoTextura obter_textura_plataforma(TipoPlataforma tipo) {
     switch (tipo) {
         case PLATAFORMA_ELÁSTICA: return TEXTURA_ALVO;
+        case PLATAFORMA_IMPULSO:  return TEXTURA_ALVO;
         case PLATAFORMA_FRÁGIL:   return TEXTURA_FISSURAS;
         case PLATAFORMA_GELO:     return TEXTURA_GELO;
         case PLATAFORMA_CÍCLICA:  return TEXTURA_CÍCLICA;
+        case PLATAFORMA_ESTEIRA:  return TEXTURA_ESTEIRA;
+        case PLATAFORMA_PORTAL:   return TEXTURA_PORTAL;
         default:                  return TEXTURA_XADREZ;
     }
 }
