@@ -80,6 +80,7 @@ void delete_first_weighted_directed_edge(Graph *g, unsigned u, unsigned v, doubl
 void delete_first_weighted_undirected_edge(Graph *g, unsigned u, unsigned v, double weight);
 void delete_matching_weighted_directed_edges(Graph *g, unsigned u, unsigned v, double weight);
 void delete_matching_weighted_undirected_edges(Graph *g, unsigned u, unsigned v, double weight);
+void fill_weighted_adjacency_matrix(const Graph *g, unsigned n, double A[n][n]);
 void fill_laplacian_matrix(const Graph *g, unsigned n, double L[n][n]);
 
 bool is_valid(const Graph *g);
@@ -92,6 +93,7 @@ bool has_self_loops(const Graph *g);
 bool is_balanced(const Graph *g);
 bool is_eulerian_directed(const Graph *g);
 bool is_eulerian_undirected(const Graph *g);
+bool is_eulerian_trail_graph(const Graph *g);
 bool is_weakly_connected(const Graph *g);
 bool is_strongly_connected(const Graph *g);
 bool is_bipartite(const Graph *g);
@@ -167,6 +169,7 @@ bool is_total_dominating_set(const Graph *g, const bool *set);
 bool is_connected_dominating_set(const Graph *g, const bool *set);
 bool is_feedback_vertex_set(const Graph *g, const bool *set);
 bool is_vertex_cut(const Graph *g, const bool *set);
+bool is_resolving_set(const Graph *g, const bool *set);
 bool is_dominated_vertex(const Graph *g, const bool *set, unsigned v);
 bool is_totally_dominated_vertex(const Graph *g, const bool *set, unsigned v);
 bool is_clique_extension(const Graph *g, const bool *set, unsigned v);
@@ -191,7 +194,7 @@ bool has_directed_edge(const Graph *g, unsigned u, unsigned v);
 bool has_undirected_edge(const Graph *g, unsigned u, unsigned v);
 bool has_path(const Graph *g, unsigned u, unsigned v);
 bool have_common_neighbors(const Graph *g, unsigned u, unsigned v);
-bool isDirectedBridge(const Graph *g, unsigned u, unsigned v);
+bool is_directed_bridge(const Graph *g, unsigned u, unsigned v);
 bool is_undirected_bridge(const Graph *g, unsigned u, unsigned v);
 bool is_triangle(const Graph *g, unsigned u, unsigned v, unsigned w);
 bool has_weighted_directed_edge(const Graph *g, unsigned u, unsigned v, double weight);
@@ -203,6 +206,7 @@ bool is_proper_edge_coloring(const Graph *g, const unsigned *coloring);
 bool is_star_coloring(const Graph *g, const unsigned *coloring);
 bool is_acyclic_coloring(const Graph *g, const unsigned *coloring);
 bool is_hadwiger_partition(const Graph *g, const unsigned *partition);
+bool is_k33_partition(const Graph *g, const unsigned *partition);
 bool is_topological_sort(const Graph *g, const unsigned *ordering);
 bool is_valid_matching(const Graph *g, const unsigned *matching);
 bool is_maximal_matching(const Graph *g, const unsigned *matching);
@@ -251,6 +255,7 @@ bool *findVertexCut(const Graph *g);
 bool *find_minimum_dominating_set(const Graph *g);
 bool *find_total_dominating_set(const Graph *g);
 bool *find_connected_dominating_set(const Graph *g);
+bool *find_resolving_set(const Graph *g);
 bool *findCriticalNodesAttack(const Graph *g, unsigned k);
 bool *getInNeighbors(const Graph *g, unsigned v);
 bool *getOutNeighbors(const Graph *g, unsigned v);
@@ -335,6 +340,7 @@ unsigned calculate_edge_cover_number(const Graph *g);
 unsigned calculate_graph_bandwidth(const Graph *g);
 unsigned calculate_circumference(const Graph *g);
 unsigned calculate_hadwiger_number(const Graph *g);
+unsigned calculate_twin_width(const Graph *g);
 
 unsigned countSelfLoopsAtVertex(const Graph *g, unsigned v);
 unsigned get_out_degree(const Graph *g, unsigned v);
@@ -425,6 +431,8 @@ double calculate_stoer_wagner_min_cut(const Graph *g);
 double calculate_brute_force_min_cut(const Graph *g);
 double calculate_min_cut(const Graph *g);
 double calculate_graph_energy(const Graph *g);
+double calculate_estrada_index(const Graph *g);
+double calculate_natural_connectivity(const Graph *g);
 double calculateAssortativityCoefficient(const Graph *g);
 double calculate_algebraic_connectivity(const Graph *g);
 double calculate_global_efficiency(const Graph *g);
@@ -432,14 +440,12 @@ double calculate_effective_graph_resistance(const Graph *g);
 double calculateRandicIndex(const Graph *g);
 double calculateZagrebIndex(const Graph *g);
 double calculateSecondZagrebIndex(const Graph *g);
-double calculate_natural_connectivity(const Graph *g);
 double calculate_percolation_threshold(const Graph *g);
 double calculateCorePeripheralScore(const Graph *g);
 double calculate_symmetry_ratio(const Graph *g);
 double calculate_vulnerability_index(const Graph *g);
 double calculate_graph_tenacity(const Graph *g);
 double calculate_scattering_number(const Graph *g);
-double calculate_estrada_index(const Graph *g);
 double calculate_balaban_j_index(const Graph *g);
 double calculate_harary_index(const Graph *g);
 double calculate_von_neumann_entropy(const Graph *g);
@@ -447,6 +453,7 @@ double calculate_tsp_tour_weight(const Graph *g);
 double calculate_fractional_chromatic_number(const Graph *g);
 double calculate_fractional_chromatic_index(const Graph *g);
 double calculate_fractional_clique_number(const Graph *g);
+double calculate_spectral_radius(const Graph *g);
 
 double calculateWeightedEccentricity(const Graph *g, unsigned v);
 double getNormalizedInDegree(const Graph *g, unsigned v);
@@ -514,7 +521,6 @@ double **create_undirected_normalized_laplacian_matrix(const Graph *g);
 double **create_seidel_adjacency_matrix(const Graph *g);
 double **calculate_cosine_similarity_matrix(const Graph *g);
 double **calculate_lewis_weights(const Graph *g);
-double **create_weighted_adjacency_matrix(const Graph *g);
 double **calculate_tutte_polynomial(const Graph *g);
 
 double complex *calculate_adjacency_spectrum(const Graph *g);
@@ -538,6 +544,7 @@ Graph *create_grid_graph(unsigned rows, unsigned cols);
 Graph *create_complete_bipartite(unsigned m, unsigned n);
 Graph *create_barabasi_albert(unsigned n, unsigned m);
 Graph *create_kneser_graph(unsigned n, unsigned k);
+Graph *create_generalized_petersen(unsigned n, unsigned k);
 Graph *create_random(unsigned n, double p, bool directed, bool weighted);
 
 Graph *copy_graph(const Graph *g);
@@ -1257,6 +1264,19 @@ void delete_matching_weighted_undirected_edges(Graph *g, unsigned u, unsigned v,
   delete_matching_weighted_directed_edges(g, v, u, weight);
 }
 
+void fill_weighted_adjacency_matrix(const Graph *g, unsigned n, double A[n][n]) {
+  if (!is_valid(g) || !A) return;
+
+  for (unsigned u = 0; u < n; u++)
+    for (unsigned v = 0; v < n; v++)
+      A[u][v] = 0.0;
+
+  for (unsigned u = 0; u < n && u < g->size; u++)
+    for (Edge *e = g->edges[u]; e; e = e->next)
+      if (e->destination < n)
+        A[u][e->destination] += e->weight;
+}
+
 void fill_laplacian_matrix(const Graph *g, unsigned n, double L[n][n]) {
   if (!is_valid(g) || !L) return;
 
@@ -1388,6 +1408,16 @@ bool is_eulerian_undirected(const Graph *g) {
 
   free(reachable);
   return ok;
+}
+
+bool is_eulerian_trail_graph(const Graph *g) {
+  if (!is_valid(g) || g->size == 0) return false;
+  if (count_directed_edges(g) == 0) return g->size == 1;
+
+  unsigned length = 0;
+  unsigned *trail = find_eulerian_path_or_circuit(g, &length);
+  free(trail);
+  return trail != nullptr;
 }
 
 bool is_weakly_connected(const Graph *g) {
@@ -1741,6 +1771,26 @@ bool is_perfect(const Graph *g) {
   return true;
 }
 
+static bool has_k33_minor_rec(const Graph *g, unsigned v, unsigned part[g->size]) {
+  if (v == g->size) return is_k33_partition(g, part);
+  for (unsigned c = 0; c <= 6; c++) {
+    part[v] = c;
+    if (has_k33_minor_rec(g, v + 1, part)) return true;
+  }
+  return false;
+}
+
+static bool has_clique_minor_rec(const Graph *g, unsigned k, unsigned v, unsigned max_used, unsigned part[g->size]) {
+  if (v == g->size)
+    return max_used + 1 == k && is_hadwiger_partition(g, part);
+  unsigned limit = max_used + 1 < k ? max_used + 1 : k - 1;
+  for (unsigned c = 0; c <= limit; c++) {
+    part[v] = c;
+    if (has_clique_minor_rec(g, k, v + 1, c > max_used ? c : max_used, part)) return true;
+  }
+  return false;
+}
+
 bool is_planar(const Graph *g) {
   if (!is_valid(g)) return false;
   if (g->size < 5) return true;
@@ -1748,68 +1798,13 @@ bool is_planar(const Graph *g) {
   Graph *u = createUnderlying(g);
   if (!u) return false;
 
-  // Euler's formula bound: any simple planar graph with n >= 3 vertices has at most 3n - 6 edges.
-  if (count_undirected_edges(u) > 3 * u->size - 6) {
-    delete_graph(u);
-    return false;
-  }
-
-  Graph *k5 = createComplete(5);
-  Graph *k33 = create_complete_bipartite(3, 3);
-  if (!k5 || !k33) {
-    delete_graph(k5);
-    delete_graph(k33);
-    delete_graph(u);
-    return false;
-  }
-
-  // Check for K_5 or K_{3,3} as a (not necessarily induced) subgraph.
-  bool forbidden = count_subgraph_isomorphisms(k5, u) > 0 ||
-                   count_subgraph_isomorphisms(k33, u) > 0;
-  delete_graph(k5);
-  delete_graph(k33);
-  if (forbidden) {
-    delete_graph(u);
-    return false;
-  }
-
-  // Planarity is minor-closed: G is planar iff every single-edge deletion G - e
-  // and single-edge contraction G / e is planar.
-  for (unsigned v = 0; v < u->size; v++) {
-    if (u->edges[v]) {
-      unsigned w = u->edges[v]->destination;
-
-      Graph *del = copy_graph(u);
-      if (!del) {
-        delete_graph(u);
-        return false;
-      }
-      delete_first_undirected_edge(del, v, w);
-      bool ok = is_planar(del);
-      delete_graph(del);
-      if (!ok) {
-        delete_graph(u);
-        return false;
-      }
-
-      Graph *con = copy_graph(u);
-      if (!con) {
-        delete_graph(u);
-        return false;
-      }
-      contract_vertices(con, v, w);
-      ok = is_planar(con);
-      delete_graph(con);
-      if (!ok) {
-        delete_graph(u);
-        return false;
-      }
-      break;
-    }
-  }
+  unsigned part[u->size];
+  part[0] = 0;
+  bool has_k5 = has_clique_minor_rec(u, 5, 1, 0, part);
+  bool has_k33 = !has_k5 && u->size >= 6 && has_k33_minor_rec(u, 0, part);
 
   delete_graph(u);
-  return true;
+  return !has_k5 && !has_k33;
 }
 
 bool is_outerplanar(const Graph *g) {
@@ -2934,6 +2929,29 @@ bool is_vertex_cut(const Graph *g, const bool *set) {
   return cut;
 }
 
+bool is_resolving_set(const Graph *g, const bool *set) {
+  if (!is_valid(g) || (g->size > 0 && !set)) return false;
+  if (g->size <= 1) return true;
+
+  unsigned **dist = calculate_all_pairs_unweighted_distances(g);
+  if (!dist) return false;
+
+  bool resolving = true;
+  for (unsigned u = 0; u < g->size && resolving; u++)
+    for (unsigned v = u + 1; v < g->size && resolving; v++) {
+      bool distinguished = false;
+      for (unsigned w = 0; w < g->size; w++)
+        if (set[w] && dist[u][w] != dist[v][w]) {
+          distinguished = true;
+          break;
+        }
+      if (!distinguished) resolving = false;
+    }
+
+  free_unsigned_matrix(g->size, dist);
+  return resolving;
+}
+
 bool is_clique_extension(const Graph *g, const bool *set, unsigned v) {
   if (!g || !g->edges || !set || v >= g->size) return false;
   for (unsigned u = 0; u < g->size; u++)
@@ -3077,7 +3095,7 @@ bool have_common_neighbors(const Graph *g, unsigned u, unsigned v) {
   return false;
 }
 
-bool isDirectedBridge(const Graph *g, unsigned u, unsigned v) {
+bool is_directed_bridge(const Graph *g, unsigned u, unsigned v) {
   Graph *g2 = copy_graph(g);
   delete_first_directed_edge(g2, u, v);
   unsigned n = count_components(g2);
@@ -3291,6 +3309,38 @@ bool is_hadwiger_partition(const Graph *g, const unsigned *partition) {
             if (partition[v] == c2 && has_undirected_edge(g, u, v)) adjacent = true;
       if (!adjacent) return false;
     }
+  return true;
+}
+
+bool is_k33_partition(const Graph *g, const unsigned *partition) {
+  if (!is_valid(g) || !partition || g->size < 6 || !is_simple_undirected(g))
+    return false;
+
+  for (unsigned c = 0; c < 6; c++) {
+    bool in_partition[g->size];
+    bool non_empty = false;
+    for (unsigned v = 0; v < g->size; v++) {
+      in_partition[v] = (partition[v] == c);
+      if (in_partition[v]) non_empty = true;
+    }
+    if (!non_empty) return false;
+    Graph *subgraph = create_induced_subgraph(g, in_partition);
+    bool connected = subgraph && is_connected(subgraph);
+    delete_graph(subgraph);
+    if (!connected) return false;
+  }
+
+  for (unsigned a = 0; a < 3; a++)
+    for (unsigned b = 3; b < 6; b++) {
+      bool adjacent = false;
+      for (unsigned u = 0; u < g->size && !adjacent; u++)
+        if (partition[u] == a)
+          for (unsigned v = 0; v < g->size && !adjacent; v++)
+            if (partition[v] == b && has_undirected_edge(g, u, v))
+              adjacent = true;
+      if (!adjacent) return false;
+    }
+
   return true;
 }
 
@@ -3772,6 +3822,10 @@ bool is_isomorphism(const Graph *g1, const Graph *g2, const unsigned *mapping) {
 
 [[nodiscard]] bool *find_connected_dominating_set(const Graph *g) {
   return find_smallest_vertex_subset(g, is_connected_dominating_set);
+}
+
+[[nodiscard]] bool *find_resolving_set(const Graph *g) {
+  return find_smallest_vertex_subset(g, is_resolving_set);
 }
 
 [[nodiscard]] bool *findCriticalNodesAttack(const Graph *g, unsigned k) {
@@ -5266,17 +5320,6 @@ unsigned calculate_circumference(const Graph *g) {
   return 0;
 }
 
-static bool has_clique_minor_rec(const Graph *g, unsigned k, unsigned v, unsigned max_used, unsigned part[g->size]) {
-  if (v == g->size)
-    return max_used + 1 == k && is_hadwiger_partition(g, part);
-  unsigned limit = max_used + 1 < k ? max_used + 1 : k - 1;
-  for (unsigned c = 0; c <= limit; c++) {
-    part[v] = c;
-    if (has_clique_minor_rec(g, k, v + 1, c > max_used ? c : max_used, part)) return true;
-  }
-  return false;
-}
-
 unsigned calculate_hadwiger_number(const Graph *g) {
   if (!is_valid(g)) return 0;
   if (g->size == 0) return 0;
@@ -5294,6 +5337,84 @@ unsigned calculate_hadwiger_number(const Graph *g) {
   delete_graph(u);
   return result;
 }
+
+static unsigned twin_width_rec(unsigned k, const bool black[k][k], const bool red[k][k]) {
+  if (k <= 1) return 0;
+
+  unsigned best = k;
+  for (unsigned a = 0; a < k; a++) {
+    for (unsigned b = a + 1; b < k; b++) {
+      bool next_black[k - 1][k - 1];
+      bool next_red[k - 1][k - 1];
+
+      unsigned map[k];
+      unsigned idx = 1;
+      for (unsigned v = 0; v < k; v++) {
+        if (v == a || v == b) map[v] = 0;
+        else map[v] = idx++;
+      }
+
+      for (unsigned i = 0; i < k - 1; i++)
+        for (unsigned j = 0; j < k - 1; j++) {
+          next_black[i][j] = false;
+          next_red[i][j] = false;
+        }
+
+      for (unsigned u = 0; u < k; u++) {
+        if (u == a || u == b) continue;
+        unsigned mu = map[u];
+        bool same_black = (black[a][u] == black[b][u]) && !red[a][u] && !red[b][u];
+        if (same_black) {
+          next_black[0][mu] = next_black[mu][0] = black[a][u];
+        } else {
+          next_red[0][mu] = next_red[mu][0] = true;
+        }
+      }
+
+      for (unsigned u = 0; u < k; u++) {
+        if (u == a || u == b) continue;
+        for (unsigned v = u + 1; v < k; v++) {
+          if (v == a || v == b) continue;
+          unsigned mu = map[u], mv = map[v];
+          next_black[mu][mv] = next_black[mv][mu] = black[u][v];
+          next_red[mu][mv] = next_red[mv][mu] = red[u][v];
+        }
+      }
+
+      unsigned max_red_deg = 0;
+      for (unsigned i = 0; i < k - 1; i++) {
+        unsigned deg = 0;
+        for (unsigned j = 0; j < k - 1; j++)
+          if (next_red[i][j]) deg++;
+        if (deg > max_red_deg) max_red_deg = deg;
+      }
+
+      if (max_red_deg < best) {
+        unsigned sub = twin_width_rec(k - 1, next_black, next_red);
+        unsigned width = max_red_deg > sub ? max_red_deg : sub;
+        if (width < best) best = width;
+      }
+    }
+  }
+  return best;
+}
+
+unsigned calculate_twin_width(const Graph *g) {
+  if (!is_valid(g) || g->size <= 1) return 0;
+  unsigned n = g->size;
+  bool black[n][n];
+  bool red[n][n];
+
+  for (unsigned u = 0; u < n; u++)
+    for (unsigned v = 0; v < n; v++) {
+      black[u][v] = (u != v) && has_undirected_edge(g, u, v);
+      red[u][v] = false;
+    }
+
+  return twin_width_rec(n, black, red);
+}
+
+
 
 unsigned countSelfLoopsAtVertex(const Graph *g, unsigned v) {
   return count_matching_edges(g, v, v);
@@ -7022,16 +7143,34 @@ double calculate_min_cut(const Graph *g) {
 }
 
 double calculate_graph_energy(const Graph *g) {
-  if (!g || g->size == 0 || !g->edges) return 0;
-  double A[g->size][g->size] = {}, evals[g->size];
-  for (unsigned u = 0; u < g->size; u++)
-    for (Edge *e = g->edges[u]; e; e = e->next)
-      if (e->destination < g->size)
-        A[u][e->destination] = A[e->destination][u] = e->weight;
+  if (!is_valid(g) || g->size == 0) return 0.0;
+  double A[g->size][g->size], evals[g->size];
+  fill_weighted_adjacency_matrix(g, g->size, A);
   jacobi_eigenvalues(g->size, A, evals);
-  double energy = 0;
+  double energy = 0.0;
   for (unsigned i = 0; i < g->size; i++) energy += fabs(evals[i]);
   return energy;
+}
+
+double calculate_estrada_index(const Graph *g) {
+  if (!is_valid(g) || g->size == 0) return 0.0;
+  unsigned n = g->size;
+  double A[n][n], evals[n];
+  fill_weighted_adjacency_matrix(g, n, A);
+  jacobi_eigenvalues(n, A, evals);
+  double index = 0.0;
+  for (unsigned i = 0; i < n; i++) index += exp(evals[i]);
+  return index;
+}
+
+double calculate_natural_connectivity(const Graph *g) {
+  if (!is_valid(g) || g->size == 0) return 0.0;
+  double A[g->size][g->size], evals[g->size];
+  fill_weighted_adjacency_matrix(g, g->size, A);
+  jacobi_eigenvalues(g->size, A, evals);
+  double sum = 0.0;
+  for (unsigned i = 0; i < g->size; i++) sum += exp(evals[i]);
+  return log(sum / (double)g->size);
 }
 
 double calculateAssortativityCoefficient(const Graph *g) {
@@ -7132,20 +7271,6 @@ double calculateSecondZagrebIndex(const Graph *g) {
   return sum / 2;
 }
 
-double calculate_natural_connectivity(const Graph *g) {
-  if (!g || g->size == 0 || !g->edges) return 0;
-  unsigned n = g->size;
-  double A[n][n] = {}, evals[n];
-  for (unsigned v = 0; v < n; v++)
-    for (Edge *e = g->edges[v]; e; e = e->next)
-      if (e->destination < n)
-        A[v][e->destination] += e->weight;
-  jacobi_eigenvalues(n, A, evals);
-  double sum_exp = 0;
-  for (unsigned v = 0; v < n; v++) sum_exp += exp(evals[v]);
-  return log(sum_exp / n);
-}
-
 double calculate_percolation_threshold(const Graph *g) {
   if (!is_valid(g) || g->size <= 1) return NAN;
   unsigned total_edges = 0;
@@ -7235,17 +7360,14 @@ double calculateCorePeripheralScore(const Graph *g) {
 }
 
 double calculate_symmetry_ratio(const Graph *g) {
-  if (!g || g->size == 0 || !g->edges) return 0;
+  if (!is_valid(g) || g->size == 0) return 0.0;
   unsigned n = g->size;
-  double matrix[n][n] = {}, eigenvalues[n];
-  for (unsigned v = 0; v < n; v++)
-    for (Edge *e = g->edges[v]; e; e = e->next)
-      if (e->destination < n)
-        matrix[v][e->destination] = e->weight;
-  qr_real_eigenvalues(n, matrix, eigenvalues);
+  double A[n][n], evals[n];
+  fill_weighted_adjacency_matrix(g, n, A);
+  qr_real_eigenvalues(n, A, evals);
   unsigned unique_count = 0;
   for (unsigned v = 0; v < n; v++)
-    if (v == 0 || fabs(eigenvalues[v] - eigenvalues[v - 1]) >= 1e-4)
+    if (v == 0 || fabs(evals[v] - evals[v - 1]) >= 1e-4)
       unique_count++;
   return (double)unique_count / n;
 }
@@ -7301,20 +7423,6 @@ double calculate_scattering_number(const Graph *g) {
     }
   }
   return scattering;
-}
-
-double calculate_estrada_index(const Graph *g) {
-  if (!g || g->size == 0 || !g->edges) return 0;
-  unsigned n = g->size;
-  double complex A[n][n] = {}, evals[n];
-  for (unsigned u = 0; u < n; u++)
-    for (Edge *e = g->edges[u]; e; e = e->next)
-      if (e->destination < n)
-        A[u][e->destination] += 1;
-  qr_eigenvalues(n, A, evals);
-  double sum = 0;
-  for (unsigned i = 0; i < n; i++) sum += creal(cexp(evals[i]));
-  return sum;
 }
 
 double calculate_balaban_j_index(const Graph *g) {
@@ -7500,6 +7608,23 @@ double calculate_fractional_clique_number(const Graph *g) {
   }
   return best;
 }
+
+double calculate_spectral_radius(const Graph *g) {
+  if (!is_valid(g) || g->size == 0) return 0.0;
+  double complex *spectrum = calculate_adjacency_spectrum(g);
+  if (!spectrum) return 0.0;
+
+  double radius = 0.0;
+  for (unsigned v = 0; v < g->size; v++) {
+    double mag = cabs(spectrum[v]);
+    if (mag > radius) radius = mag;
+  }
+
+  free(spectrum);
+  return radius;
+}
+
+
 
 double calculateWeightedEccentricity(const Graph *g, unsigned v) {
   if (!g || v >= g->size) return -INFINITY;
@@ -8368,14 +8493,11 @@ double calculatePathWeight(const Graph *g, const unsigned *path, unsigned length
 
   double *coeffs = calloc(n + 1, sizeof(double));
   if (!coeffs) return nullptr;
-  coeffs[n] = 1;
+  coeffs[n] = 1.0;
   if (n == 0) return coeffs;
 
-  double a[n][n] = {};
-  for (unsigned u = 0; u < n; u++)
-    for (Edge *e = g->edges[u]; e; e = e->next)
-      if (e->destination < n)
-        a[u][e->destination] += 1;
+  double a[n][n];
+  fill_weighted_adjacency_matrix(g, n, a);
 
   double b[n][n] = {};
   double ab[n][n] = {};
@@ -8383,7 +8505,7 @@ double calculatePathWeight(const Graph *g, const unsigned *path, unsigned length
   for (unsigned k = 1; k <= n; k++) {
     for (unsigned i = 0; i < n; i++)
       for (unsigned j = 0; j < n; j++)
-        b[i][j] = ab[i][j] + (i == j ? coeffs[n - k + 1] : 0);
+        b[i][j] = ab[i][j] + (i == j ? coeffs[n - k + 1] : 0.0);
 
     multiply_matrices(n, a, b, ab);
     coeffs[n - k] = -compute_matrix_trace(n, ab) / (double)k;
@@ -8953,17 +9075,6 @@ static double binomial_coefficient(unsigned n, unsigned k) {
   return w;
 }
 
-[[nodiscard]] double **create_weighted_adjacency_matrix(const Graph *g) {
-  if (!g || !g->edges) return nullptr;
-  double **matrix = allocate_zero_matrix(g->size, g->size);
-  if (!matrix) return nullptr;
-  for (unsigned v = 0; v < g->size; v++)
-    for (Edge *e = g->edges[v]; e; e = e->next)
-      if (e->destination < g->size)
-        matrix[v][e->destination] += e->weight;
-  return matrix;
-}
-
 [[nodiscard]] double **calculate_tutte_polynomial(const Graph *g) {
   if (!is_valid(g) || !is_undirected(g)) return nullptr;
   unsigned n = g->size;
@@ -9077,17 +9188,21 @@ static double binomial_coefficient(unsigned n, unsigned k) {
 
 
 [[nodiscard]] double complex *calculate_adjacency_spectrum(const Graph *g) {
-  if (!g || g->size == 0 || !g->edges) return nullptr;
+  if (!is_valid(g) || g->size == 0) return nullptr;
   unsigned n = g->size;
-  double complex *eigenvalues = calloc(n, sizeof(double complex));
-  if (!eigenvalues) return nullptr;
-  double complex A[n][n] = {};
-  for (unsigned v = 0; v < n; v++)
-    for (Edge *e = g->edges[v]; e; e = e->next)
-      if (e->destination < n)
-        A[v][e->destination] += e->weight;
-  qr_eigenvalues(n, A, eigenvalues);
-  return eigenvalues;
+  double complex *spectrum = malloc(n * sizeof(double complex));
+  if (!spectrum) return nullptr;
+
+  double A[n][n];
+  fill_weighted_adjacency_matrix(g, n, A);
+
+  double complex A_c[n][n];
+  for (unsigned i = 0; i < n; i++)
+    for (unsigned j = 0; j < n; j++)
+      A_c[i][j] = A[i][j];
+
+  qr_eigenvalues(n, A_c, spectrum);
+  return spectrum;
 }
 
 [[nodiscard]] double complex *calculate_ihara_zeta_function_poles(const Graph *g, unsigned *num_poles) {
@@ -9441,6 +9556,23 @@ static double binomial_coefficient(unsigned n, unsigned k) {
         }
       if (disjoint) add_undirected_edge(g, u, v);
     }
+
+  return g;
+}
+
+[[nodiscard]] Graph *create_generalized_petersen(unsigned n, unsigned k) {
+  if (n < 3 || k == 0 || k >= n) return nullptr;
+
+  Graph *g = create_graph(2 * n);
+  if (!g) return nullptr;
+
+  for (unsigned i = 0; i < n; i++) {
+    add_undirected_edge(g, i, (i + 1) % n);
+    add_undirected_edge(g, i, n + i);
+    unsigned inner_next = n + ((i + k) % n);
+    if (!has_undirected_edge(g, n + i, inner_next))
+      add_undirected_edge(g, n + i, inner_next);
+  }
 
   return g;
 }
@@ -10183,7 +10315,7 @@ static void create_cactus_graph_dfs(
     for (Edge *e = g->edges[u]; e; e = e->next) {
       unsigned v = e->destination;
       if (e->destination >= g->size || u == v || added[u][v]) continue;
-      if (isDirectedBridge(g, u, v)) {
+      if (is_directed_bridge(g, u, v)) {
         add_weighted_directed_edge(bridges, u, v, e->weight);
         added[u][v] = true;
       }
