@@ -2571,7 +2571,11 @@ static void construir_paredes_fronteira_seleção(
             continue;
         }
 
-        const uint32_t *v = malha->triângulos[i].índices;
+        const uint32_t v[3] = {
+            malha->triângulos[i].índices[0],
+            malha->triângulos[i].índices[1],
+            malha->triângulos[i].índices[2]
+        };
         Cor_RGBA cor_parede = malha->triângulos[i].cor;
 
         for (int aresta = 0; aresta < 3; ++aresta) {
