@@ -5073,16 +5073,21 @@ static void atualizar_parâmetros_música(const EstadoJogo* jogo, SistemaÁudio*
 }
 
 static size_t escrever_texto_buffer(char* destino, size_t capacidade, size_t pos, const char* texto) {
-    if (!texto) return pos;
-    for (size_t i = 0; texto[i] != '\0'; i++) {
-        if (pos + 1 < capacidade) {
-            destino[pos] = texto[i];
-        }
-        pos++;
+    if (!destino || capacidade == 0 || !texto) {
+        return pos;
     }
-    if (capacidade > 0) {
-        destino[pos < capacidade ? pos : capacidade - 1] = '\0';
+
+    size_t limite = capacidade - 1;
+    if (pos >= limite) {
+        destino[limite] = '\0';
+        return limite;
     }
+
+    for (size_t i = 0; texto[i] != '\0' && pos < limite; i++) {
+        destino[pos++] = texto[i];
+    }
+
+    destino[pos] = '\0';
     return pos;
 }
 
@@ -5137,8 +5142,209 @@ static size_t escrever_vetor3_buffer(char* destino, size_t capacidade, size_t po
     return escrever_texto_buffer(destino, capacidade, pos, " }");
 }
 
+static size_t escrever_cor_hex_buffer(char* destino, size_t capacidade, size_t pos, uint32_t cor) {
+    static constexpr char HEX[] = "0123456789ABCDEF";
+    char texto[11] = { '0', 'x', 0, 0, 0, 0, 0, 0, 0, 0, '\0' };
+
+    for (int i = 0; i < 8; i++) {
+        uint32_t nibble = (cor >> ((7 - i) * 4)) & 0xFu;
+        texto[2 + i] = HEX[nibble];
+    }
+    return escrever_texto_buffer(destino, capacidade, pos, texto);
+}
+
+static size_t exportar_plataformas_buffer(char* buf, size_t cap, size_t pos, const EstadoJogo* jogo) {
+    pos = escrever_texto_buffer(buf, cap, pos, "    .total_plataformas = ");
+    pos = escrever_inteiro_buffer(buf, cap, pos, (int)jogo->total_plataformas);
+    pos = escrever_texto_buffer(buf, cap, pos, ",\n    .plataformas = {\n");
+
+    for (size_t i = 0; i < jogo->total_plataformas; i++) {
+        const Entidade* p = &jogo->plataformas[i];
+        Vetor3 pos_exportar = (p->posição_base.x != 0.0f || p->posição_base.y != 0.0f || p->posição_base.z != 0.0f)
+            ? p->posição_base : p->posição;
+
+        pos = escrever_texto_buffer(buf, cap, pos, "        { .tipo = ");
+        pos = escrever_inteiro_buffer(buf, cap, pos, (int)p->tipo);
+        pos = escrever_texto_buffer(buf, cap, pos, ", .posição = ");
+        pos = escrever_vetor3_buffer(buf, cap, pos, pos_exportar);
+        pos = escrever_texto_buffer(buf, cap, pos, ", .posição_base = ");
+        pos = escrever_vetor3_buffer(buf, cap, pos, pos_exportar);
+        pos = escrever_texto_buffer(buf, cap, pos, ", .tamanho = ");
+        pos = escrever_vetor3_buffer(buf, cap, pos, p->tamanho);
+        pos = escrever_texto_buffer(buf, cap, pos, ", .rotação = ");
+        pos = escrever_vetor3_buffer(buf, cap, pos, p->rotação);
+        pos = escrever_texto_buffer(buf, cap, pos, ", .cor = ");
+        pos = escrever_cor_hex_buffer(buf, cap, pos, p->cor);
+        pos = escrever_texto_buffer(buf, cap, pos, ", .duração_visível = ");
+        pos = escrever_float_buffer(buf, cap, pos, p->duração_visível);
+        pos = escrever_texto_buffer(buf, cap, pos, ", .duração_oculta = ");
+        pos = escrever_float_buffer(buf, cap, pos, p->duração_oculta);
+        pos = escrever_texto_buffer(buf, cap, pos, ", .canal_interruptor = ");
+        pos = escrever_inteiro_buffer(buf, cap, pos, p->canal_interruptor);
+        pos = escrever_texto_buffer(buf, cap, pos, ", .canal_fechadura = ");
+        pos = escrever_inteiro_buffer(buf, cap, pos, p->canal_fechadura);
+        if (p->tipo == PLATAFORMA_INTERRUPTOR) {
+            pos = escrever_texto_buffer(buf, cap, pos, ", .destruída = true");
+        }
+        pos = escrever_texto_buffer(buf, cap, pos, " },\n");
+    }
+    return escrever_texto_buffer(buf, cap, pos, "    },\n");
+}
+
+static size_t exportar_itens_buffer(char* buf, size_t cap, size_t pos, const EstadoJogo* jogo) {
+    pos = escrever_texto_buffer(buf, cap, pos, "    .total_colecionáveis = ");
+    pos = escrever_inteiro_buffer(buf, cap, pos, (int)jogo->total_colecionáveis);
+    pos = escrever_texto_buffer(buf, cap, pos, ",\n    .colecionáveis = {\n");
+    for (size_t i = 0; i < jogo->total_colecionáveis; i++) {
+        pos = escrever_texto_buffer(buf, cap, pos, "        { .posição_base = ");
+        pos = escrever_vetor3_buffer(buf, cap, pos, jogo->colecionáveis[i].posição_base);
+        pos = escrever_texto_buffer(buf, cap, pos, ", .valor_pontos = ");
+        pos = escrever_inteiro_buffer(buf, cap, pos, jogo->colecionáveis[i].valor_pontos);
+        pos = escrever_texto_buffer(buf, cap, pos, " },\n");
+    }
+    pos = escrever_texto_buffer(buf, cap, pos, "    },\n");
+
+    pos = escrever_texto_buffer(buf, cap, pos, "    .total_chaves = ");
+    pos = escrever_inteiro_buffer(buf, cap, pos, (int)jogo->total_chaves);
+    pos = escrever_texto_buffer(buf, cap, pos, ",\n    .chaves = {\n");
+    for (size_t i = 0; i < jogo->total_chaves; i++) {
+        pos = escrever_texto_buffer(buf, cap, pos, "        { .posição_base = ");
+        pos = escrever_vetor3_buffer(buf, cap, pos, jogo->chaves[i].posição_base);
+        pos = escrever_texto_buffer(buf, cap, pos, ", .canal_fechadura = ");
+        pos = escrever_inteiro_buffer(buf, cap, pos, jogo->chaves[i].canal_fechadura);
+        pos = escrever_texto_buffer(buf, cap, pos, ", .cor = ");
+        pos = escrever_cor_hex_buffer(buf, cap, pos, jogo->chaves[i].cor);
+        pos = escrever_texto_buffer(buf, cap, pos, " },\n");
+    }
+    pos = escrever_texto_buffer(buf, cap, pos, "    },\n");
+
+    pos = escrever_texto_buffer(buf, cap, pos, "    .total_powerups = ");
+    pos = escrever_inteiro_buffer(buf, cap, pos, (int)jogo->total_powerups);
+    pos = escrever_texto_buffer(buf, cap, pos, ",\n    .powerups = {\n");
+    for (size_t i = 0; i < jogo->total_powerups; i++) {
+        pos = escrever_texto_buffer(buf, cap, pos, "        { .tipo = ");
+        pos = escrever_inteiro_buffer(buf, cap, pos, (int)jogo->powerups[i].tipo);
+        pos = escrever_texto_buffer(buf, cap, pos, ", .posição_base = ");
+        pos = escrever_vetor3_buffer(buf, cap, pos, jogo->powerups[i].posição_base);
+        pos = escrever_texto_buffer(buf, cap, pos, ", .duração_efeito = ");
+        pos = escrever_float_buffer(buf, cap, pos, jogo->powerups[i].duração_efeito);
+        pos = escrever_texto_buffer(buf, cap, pos, " },\n");
+    }
+    return escrever_texto_buffer(buf, cap, pos, "    },\n");
+}
+
+static size_t exportar_ameaças_buffer(char* buf, size_t cap, size_t pos, const EstadoJogo* jogo) {
+    pos = escrever_texto_buffer(buf, cap, pos, "    .total_inimigos = ");
+    pos = escrever_inteiro_buffer(buf, cap, pos, (int)jogo->total_inimigos);
+    pos = escrever_texto_buffer(buf, cap, pos, ",\n    .inimigos = {\n");
+    for (size_t i = 0; i < jogo->total_inimigos; i++) {
+        const Inimigo* in = &jogo->inimigos[i];
+        pos = escrever_texto_buffer(buf, cap, pos, "        { .tipo = ");
+        pos = escrever_inteiro_buffer(buf, cap, pos, (int)in->tipo);
+        pos = escrever_texto_buffer(buf, cap, pos, ", .ponto_inicial = ");
+        pos = escrever_vetor3_buffer(buf, cap, pos, in->ponto_inicial);
+        pos = escrever_texto_buffer(buf, cap, pos, ", .ponto_final = ");
+        pos = escrever_vetor3_buffer(buf, cap, pos, in->ponto_final);
+        pos = escrever_texto_buffer(buf, cap, pos, ", .tamanho = ");
+        pos = escrever_vetor3_buffer(buf, cap, pos, in->tamanho);
+        pos = escrever_texto_buffer(buf, cap, pos, ", .velocidade = ");
+        pos = escrever_float_buffer(buf, cap, pos, in->velocidade);
+        pos = escrever_texto_buffer(buf, cap, pos, ", .raio_deteção = ");
+        pos = escrever_float_buffer(buf, cap, pos, in->raio_deteção);
+        pos = escrever_texto_buffer(buf, cap, pos, ", .intervalo_disparo = ");
+        pos = escrever_float_buffer(buf, cap, pos, in->intervalo_disparo);
+        pos = escrever_texto_buffer(buf, cap, pos, ", .direção = 1 },\n");
+    }
+    pos = escrever_texto_buffer(buf, cap, pos, "    },\n");
+
+    pos = escrever_texto_buffer(buf, cap, pos, "    .total_canhões = ");
+    pos = escrever_inteiro_buffer(buf, cap, pos, (int)jogo->total_canhões);
+    pos = escrever_texto_buffer(buf, cap, pos, ",\n    .canhões = {\n");
+    for (size_t i = 0; i < jogo->total_canhões; i++) {
+        const Canhão* c = &jogo->canhões[i];
+        pos = escrever_texto_buffer(buf, cap, pos, "        { .posição = ");
+        pos = escrever_vetor3_buffer(buf, cap, pos, c->posição);
+        pos = escrever_texto_buffer(buf, cap, pos, ", .direção_disparo = ");
+        pos = escrever_vetor3_buffer(buf, cap, pos, c->direção_disparo);
+        pos = escrever_texto_buffer(buf, cap, pos, ", .intervalo_disparo = ");
+        pos = escrever_float_buffer(buf, cap, pos, c->intervalo_disparo);
+        pos = escrever_texto_buffer(buf, cap, pos, ", .velocidade_projétil = ");
+        pos = escrever_float_buffer(buf, cap, pos, c->velocidade_projétil);
+        pos = escrever_texto_buffer(buf, cap, pos, ", .duração_projétil = ");
+        pos = escrever_float_buffer(buf, cap, pos, c->duração_projétil);
+        pos = escrever_texto_buffer(buf, cap, pos, " },\n");
+    }
+    return escrever_texto_buffer(buf, cap, pos, "    },\n");
+}
+
+static size_t exportar_mecanismos_buffer(char* buf, size_t cap, size_t pos, const EstadoJogo* jogo) {
+    pos = escrever_texto_buffer(buf, cap, pos, "    .total_ventoinhas = ");
+    pos = escrever_inteiro_buffer(buf, cap, pos, (int)jogo->total_ventoinhas);
+    pos = escrever_texto_buffer(buf, cap, pos, ",\n    .ventoinhas = {\n");
+    for (size_t i = 0; i < jogo->total_ventoinhas; i++) {
+        const Ventoinha* v = &jogo->ventoinhas[i];
+        pos = escrever_texto_buffer(buf, cap, pos, "        { .posição = ");
+        pos = escrever_vetor3_buffer(buf, cap, pos, v->posição);
+        pos = escrever_texto_buffer(buf, cap, pos, ", .tamanho_base = ");
+        pos = escrever_vetor3_buffer(buf, cap, pos, v->tamanho_base);
+        pos = escrever_texto_buffer(buf, cap, pos, ", .altura_corrente = ");
+        pos = escrever_float_buffer(buf, cap, pos, v->altura_corrente);
+        pos = escrever_texto_buffer(buf, cap, pos, ", .força_ascendente = ");
+        pos = escrever_float_buffer(buf, cap, pos, v->força_ascendente);
+        pos = escrever_texto_buffer(buf, cap, pos, " },\n");
+    }
+    pos = escrever_texto_buffer(buf, cap, pos, "    },\n");
+
+    pos = escrever_texto_buffer(buf, cap, pos, "    .total_interruptores = ");
+    pos = escrever_inteiro_buffer(buf, cap, pos, (int)jogo->total_interruptores);
+    pos = escrever_texto_buffer(buf, cap, pos, ",\n    .interruptores = {\n");
+    for (size_t i = 0; i < jogo->total_interruptores; i++) {
+        const Interruptor* sw = &jogo->interruptores[i];
+        pos = escrever_texto_buffer(buf, cap, pos, "        { .posição = ");
+        pos = escrever_vetor3_buffer(buf, cap, pos, sw->posição);
+        pos = escrever_texto_buffer(buf, cap, pos, ", .tamanho_base = ");
+        pos = escrever_vetor3_buffer(buf, cap, pos, sw->tamanho_base);
+        pos = escrever_texto_buffer(buf, cap, pos, ", .canal_alvo = ");
+        pos = escrever_inteiro_buffer(buf, cap, pos, sw->canal_alvo);
+        pos = escrever_texto_buffer(buf, cap, pos, ", .duração_ativa = ");
+        pos = escrever_float_buffer(buf, cap, pos, sw->duração_ativa);
+        pos = escrever_texto_buffer(buf, cap, pos, " },\n");
+    }
+    pos = escrever_texto_buffer(buf, cap, pos, "    },\n");
+
+    pos = escrever_texto_buffer(buf, cap, pos, "    .total_pontos_controlo = ");
+    pos = escrever_inteiro_buffer(buf, cap, pos, (int)jogo->total_pontos_controlo);
+    pos = escrever_texto_buffer(buf, cap, pos, ",\n    .pontos_controlo = {\n");
+    for (size_t i = 0; i < jogo->total_pontos_controlo; i++) {
+        const PontoControlo* pc = &jogo->pontos_controlo[i];
+        pos = escrever_texto_buffer(buf, cap, pos, "        { .posição = ");
+        pos = escrever_vetor3_buffer(buf, cap, pos, pc->posição);
+        pos = escrever_texto_buffer(buf, cap, pos, ", .posição_renascimento = ");
+        pos = escrever_vetor3_buffer(buf, cap, pos, pc->posição_renascimento);
+        pos = escrever_texto_buffer(buf, cap, pos, " },\n");
+    }
+    pos = escrever_texto_buffer(buf, cap, pos, "    },\n");
+
+    pos = escrever_texto_buffer(buf, cap, pos, "    .total_tirolesas = ");
+    pos = escrever_inteiro_buffer(buf, cap, pos, (int)jogo->total_tirolesas);
+    pos = escrever_texto_buffer(buf, cap, pos, ",\n    .tirolesas = {\n");
+    for (size_t i = 0; i < jogo->total_tirolesas; i++) {
+        const Tirolesa* tir = &jogo->tirolesas[i];
+        pos = escrever_texto_buffer(buf, cap, pos, "        { .ponto_inicial = ");
+        pos = escrever_vetor3_buffer(buf, cap, pos, tir->ponto_inicial);
+        pos = escrever_texto_buffer(buf, cap, pos, ", .ponto_final = ");
+        pos = escrever_vetor3_buffer(buf, cap, pos, tir->ponto_final);
+        pos = escrever_texto_buffer(buf, cap, pos, ", .velocidade = ");
+        pos = escrever_float_buffer(buf, cap, pos, tir->velocidade);
+        pos = escrever_texto_buffer(buf, cap, pos, ", .cor = ");
+        pos = escrever_cor_hex_buffer(buf, cap, pos, tir->cor);
+        pos = escrever_texto_buffer(buf, cap, pos, " },\n");
+    }
+    return escrever_texto_buffer(buf, cap, pos, "    },\n");
+}
+
 static void exportar_nível_para_ficheiro(const EstadoJogo* jogo) {
-    char buffer[16384];
+    char buffer[32768];
     size_t pos = 0;
     size_t cap = sizeof(buffer);
 
@@ -5147,39 +5353,16 @@ static void exportar_nível_para_ficheiro(const EstadoJogo* jogo) {
     pos = escrever_vetor3_buffer(buffer, cap, pos, jogo->posição_inicial_jogador);
     pos = escrever_texto_buffer(buffer, cap, pos, ",\n    .posição_objetivo = ");
     pos = escrever_vetor3_buffer(buffer, cap, pos, jogo->objetivo.posição);
-    pos = escrever_texto_buffer(buffer, cap, pos, ",\n    .cor_céu          = 0x240046FF,\n");
+    pos = escrever_texto_buffer(buffer, cap, pos, ",\n    .cor_céu          = ");
+    pos = escrever_cor_hex_buffer(buffer, cap, pos, jogo->cor_céu);
+    pos = escrever_texto_buffer(buffer, cap, pos, ",\n");
 
-    pos = escrever_texto_buffer(buffer, cap, pos, "    .total_plataformas = ");
-    pos = escrever_inteiro_buffer(buffer, cap, pos, (int)jogo->total_plataformas);
-    pos = escrever_texto_buffer(buffer, cap, pos, ",\n    .plataformas = {\n");
+    pos = exportar_plataformas_buffer(buffer, cap, pos, jogo);
+    pos = exportar_itens_buffer(buffer, cap, pos, jogo);
+    pos = exportar_ameaças_buffer(buffer, cap, pos, jogo);
+    pos = exportar_mecanismos_buffer(buffer, cap, pos, jogo);
 
-    for (size_t i = 0; i < jogo->total_plataformas; i++) {
-        const Entidade* p = &jogo->plataformas[i];
-        pos = escrever_texto_buffer(buffer, cap, pos, "        { .tipo = ");
-        pos = escrever_inteiro_buffer(buffer, cap, pos, (int)p->tipo);
-        pos = escrever_texto_buffer(buffer, cap, pos, ", .posição = ");
-        pos = escrever_vetor3_buffer(buffer, cap, pos, p->posição_base);
-        pos = escrever_texto_buffer(buffer, cap, pos, ", .posição_base = ");
-        pos = escrever_vetor3_buffer(buffer, cap, pos, p->posição_base);
-        pos = escrever_texto_buffer(buffer, cap, pos, ", .tamanho = ");
-        pos = escrever_vetor3_buffer(buffer, cap, pos, p->tamanho);
-        pos = escrever_texto_buffer(buffer, cap, pos, ", .rotação = ");
-        pos = escrever_vetor3_buffer(buffer, cap, pos, p->rotação);
-        pos = escrever_texto_buffer(buffer, cap, pos, ", .cor = 0x3C096CFF },\n");
-    }
-    pos = escrever_texto_buffer(buffer, cap, pos, "    },\n");
-
-    pos = escrever_texto_buffer(buffer, cap, pos, "    .total_colecionáveis = ");
-    pos = escrever_inteiro_buffer(buffer, cap, pos, (int)jogo->total_colecionáveis);
-    pos = escrever_texto_buffer(buffer, cap, pos, ",\n    .colecionáveis = {\n");
-    for (size_t i = 0; i < jogo->total_colecionáveis; i++) {
-        pos = escrever_texto_buffer(buffer, cap, pos, "        { .posição_base = ");
-        pos = escrever_vetor3_buffer(buffer, cap, pos, jogo->colecionáveis[i].posição_base);
-        pos = escrever_texto_buffer(buffer, cap, pos, ", .valor_pontos = ");
-        pos = escrever_inteiro_buffer(buffer, cap, pos, jogo->colecionáveis[i].valor_pontos);
-        pos = escrever_texto_buffer(buffer, cap, pos, " },\n");
-    }
-    pos = escrever_texto_buffer(buffer, cap, pos, "    },\n};\n");
+    pos = escrever_texto_buffer(buffer, cap, pos, "};\n");
 
     SDL_IOStream* ficheiro = SDL_IOFromFile("nivel_exportado.c", "w");
     if (ficheiro) {
@@ -5961,13 +6144,6 @@ void renderizar_jogo(Tela* tela, const EstadoJogo* jogo) {
         renderizar_hud_editor(tela, jogo);
     }
     renderizar_sobreposição_estado(tela, jogo);
-
-    aplicar_pós_processamento_ecrã(tela, jogo);
-
-    if (jogo->fase_atual == FASE_A_JOGAR) {
-        renderizar_hud(tela, jogo);
-    }
-    renderizar_sobreposição_estado(tela, jogo);
 }
 
 static void alternar_nível_menu(EstadoJogo* jogo, SistemaÁudio* áudio, int delta) {
@@ -6174,7 +6350,7 @@ Atualização e Controlos do Modo Editor
 • Enter / E: Coloca o objeto na posição do cursor.
 • Backspace / X: Remove o último objeto dessa categoria.
 • Setas / PageUp / PageDown: Redimensiona a plataforma selecionada.
-• [ / ]: Seleciona a plataforma anterior/seguinte; T roda a plataforma.
+• [+] / [´]: Seleciona a plataforma anterior/seguinte; T roda a plataforma.
 • G: Ativa/desativa o alinhamento à grelha (0.5 unidades).
 • F5: Exporta o nível completo para nivel_exportado.c.
 
