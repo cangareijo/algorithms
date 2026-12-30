@@ -198,7 +198,7 @@ bool is_directed_bridge(const Graph *g, unsigned u, unsigned v);
 bool is_undirected_bridge(const Graph *g, unsigned u, unsigned v);
 bool is_triangle(const Graph *g, unsigned u, unsigned v, unsigned w);
 bool has_weighted_directed_edge(const Graph *g, unsigned u, unsigned v, double weight);
-bool hasWeightedUndirectedEdge(const Graph *g, unsigned u, unsigned v, double weight);
+bool has_weighted_undirected_edge(const Graph *g, unsigned u, unsigned v, double weight);
 bool dijkstra_shortest_paths(const Graph *g, unsigned v, double dist[], unsigned prev[], unsigned count[]);
 bool floyd_warshall_with_paths(const Graph *g, unsigned n, double dist[n][n], unsigned next[n][n]);
 bool is_proper_coloring(const Graph *g, const unsigned *coloring);
@@ -3124,7 +3124,7 @@ bool has_weighted_directed_edge(const Graph *g, unsigned u, unsigned v, double w
   return false;
 }
 
-bool hasWeightedUndirectedEdge(const Graph *g, unsigned u, unsigned v, double weight) {
+bool has_weighted_undirected_edge(const Graph *g, unsigned u, unsigned v, double weight) {
   return has_weighted_directed_edge(g, u, v, weight) && has_weighted_directed_edge(g, v, u, weight);
 }
 
