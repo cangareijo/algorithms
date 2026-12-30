@@ -4271,13 +4271,13 @@ static bool clip_segmento_homogéneo(Vetor4 *c0, Vetor4 *c1) {
 
     for (int plano = 0; plano < 6; ++plano) {
         float num = clip_avaliar_plano(*c0, plano);
-        float den = -clip_avaliar_plano(delta, plano);
+        float variação = clip_avaliar_plano(delta, plano);
 
-        if (matemática_absoluto(den) < ÉPSILON) {
+        if (matemática_absoluto(variação) < ÉPSILON) {
             if (num < 0.0f) return false;
         } else {
-            float t = num / den;
-            if (den > 0.0f) {
+            float t = -num / variação;
+            if (variação > 0.0f) {
                 if (t > t0) t0 = t;
             } else {
                 if (t < t1) t1 = t;
@@ -4894,8 +4894,10 @@ static void renderizar_anel_gizmo(
     float raio,
     Cor_RGBA cor
 ) {
+    (void)plano_próximo;
     constexpr uint32_t segmentos = 36;
     const float passo = (float)(DOIS_PI / (double)segmentos);
+    const uint32_t larg_vp = viewport_largura_útil(tela);
     Vetor3 u = { 0 }, v = { 0 };
     gizmo_obter_base_eixo(eixo, &u, &v);
 
@@ -4907,7 +4909,20 @@ static void renderizar_anel_gizmo(
             vetor3_escalar(v, matemática_seno(ang) * raio)
         );
         Vetor3 atual = vetor3_somar(centro, desl);
-        tela_desenhar_segmento_3d(tela, vp, plano_próximo, anterior, atual, cor);
+
+        Vetor4 c0 = matriz4_multiplicar_vetor4(vp, (Vetor4){ anterior.x, anterior.y, anterior.z, 1.0f });
+        Vetor4 c1 = matriz4_multiplicar_vetor4(vp, (Vetor4){ atual.x, atual.y, atual.z, 1.0f });
+
+        if (clip_segmento_homogéneo(&c0, &c1) && c0.w > ÉPSILON && c1.w > ÉPSILON) {
+            int32_t x0 = (int32_t)(((c0.x / c0.w) + 1.0f) * 0.5f * (float)larg_vp);
+            int32_t y0 = (int32_t)((1.0f - (c0.y / c0.w)) * 0.5f * (float)tela->altura);
+            int32_t x1 = (int32_t)(((c1.x / c1.w) + 1.0f) * 0.5f * (float)larg_vp);
+            int32_t y1 = (int32_t)((1.0f - (c1.y / c1.w)) * 0.5f * (float)tela->altura);
+
+            if (x0 < (int32_t)larg_vp || x1 < (int32_t)larg_vp) {
+                tela_desenhar_linha(tela, x0, y0, x1, y1, cor);
+            }
+        }
         anterior = atual;
     }
 }
@@ -6596,7 +6611,10 @@ static void modelador_processar_escultura(Modelador *modelador, bool clique_novo
 static void modelador_processar_arrasto_gizmo(Modelador *modelador, Raio raio) {
     Estado_Gizmo *gizmo = &modelador->gizmo;
     Vetor3 dir = gizmo_direção_eixo(gizmo->eixo_ativo);
-    float t_atual = reta_ponto_mais_próximo_do_raio(gizmo->origem, dir, raio, nullptr);
+    Vetor3 origem_ref = (modelador->ferramenta == FERRAMENTA_MOVER)
+        ? gizmo->origem_início_arrasto
+        : gizmo->origem;
+    float t_atual = reta_ponto_mais_próximo_do_raio(origem_ref, dir, raio, nullptr);
     float delta_t = t_atual - gizmo->parâmetro_anterior;
 
     if (modelador->ferramenta == FERRAMENTA_MOVER) {
