@@ -380,16 +380,7 @@ typedef enum {
     TOTAL_CATEGORIAS_EDITOR
 } CategoriaElementoEditor;
 
-typedef struct {
-    Vetor3 cursor;
-    CategoriaElementoEditor categoria;
-    int subtipo;
-    int índice_selecionado;
-    bool grelha_ativa;
-    float passo_grelha;
-    float temporizador_guardado;
-} EstadoEditor;
-
+constexpr size_t MÁX_HISTÓRICO_EDITOR = 16;
 constexpr size_t MÁX_PLATAFORMAS   = 16;
 constexpr size_t MÁX_PONTOS_CONTROLO = 4;
 constexpr size_t MÁX_COLECIONÁVEIS = 16;
@@ -400,6 +391,44 @@ constexpr size_t MÁX_CANHÕES = 8;
 constexpr size_t MÁX_CHAVES = 4;
 constexpr size_t MÁX_PARTÍCULAS = 32;
 constexpr size_t MÁX_PROJÉTEIS = 32;
+
+typedef struct {
+    Vetor3 posição_inicial;
+    Vetor3 posição_objetivo;
+    Entidade plataformas[MÁX_PLATAFORMAS];
+    size_t total_plataformas;
+    Colecionável colecionáveis[MÁX_COLECIONÁVEIS];
+    size_t total_colecionáveis;
+    Inimigo inimigos[MÁX_INIMIGOS];
+    size_t total_inimigos;
+    Ventoinha ventoinhas[MÁX_VENTOINHAS];
+    size_t total_ventoinhas;
+    Canhão canhões[MÁX_CANHÕES];
+    size_t total_canhões;
+    Chave chaves[MÁX_CHAVES];
+    size_t total_chaves;
+    PowerUp powerups[MÁX_POWERUPS];
+    size_t total_powerups;
+    PontoControlo pontos_controlo[MÁX_PONTOS_CONTROLO];
+    size_t total_pontos_controlo;
+} InstânciaNívelEditor;
+
+typedef struct {
+    Vetor3 cursor;
+    CategoriaElementoEditor categoria;
+    int subtipo;
+    int índice_selecionado;
+    CategoriaElementoEditor categoria_selecionada;
+    int índice_alvo_raio;
+    CategoriaElementoEditor categoria_alvo_raio;
+    bool grelha_ativa;
+    float passo_grelha;
+    float temporizador_guardado;
+    InstânciaNívelEditor histórico[MÁX_HISTÓRICO_EDITOR];
+    size_t total_histórico;
+    size_t índice_histórico;
+    bool histórico_inicializado;
+} EstadoEditor;
 
 typedef struct {
     Vetor3 posição_inicial;
@@ -5950,80 +5979,497 @@ static uint32_t obter_cor_plataforma_editor(TipoPlataforma tipo) {
     }
 }
 
+static void editor_capturar_instância(const EstadoJogo* jogo, InstânciaNívelEditor* dst) {
+    dst->posição_inicial  = jogo->posição_inicial_jogador;
+    dst->posição_objetivo = jogo->objetivo.posição;
+
+    dst->total_plataformas = jogo->total_plataformas;
+    for (size_t i = 0; i < jogo->total_plataformas; i++) dst->plataformas[i] = jogo->plataformas[i];
+
+    dst->total_colecionáveis = jogo->total_colecionáveis;
+    for (size_t i = 0; i < jogo->total_colecionáveis; i++) dst->colecionáveis[i] = jogo->colecionáveis[i];
+
+    dst->total_inimigos = jogo->total_inimigos;
+    for (size_t i = 0; i < jogo->total_inimigos; i++) dst->inimigos[i] = jogo->inimigos[i];
+
+    dst->total_ventoinhas = jogo->total_ventoinhas;
+    for (size_t i = 0; i < jogo->total_ventoinhas; i++) dst->ventoinhas[i] = jogo->ventoinhas[i];
+
+    dst->total_canhões = jogo->total_canhões;
+    for (size_t i = 0; i < jogo->total_canhões; i++) dst->canhões[i] = jogo->canhões[i];
+
+    dst->total_chaves = jogo->total_chaves;
+    for (size_t i = 0; i < jogo->total_chaves; i++) dst->chaves[i] = jogo->chaves[i];
+
+    dst->total_powerups = jogo->total_powerups;
+    for (size_t i = 0; i < jogo->total_powerups; i++) dst->powerups[i] = jogo->powerups[i];
+
+    dst->total_pontos_controlo = jogo->total_pontos_controlo;
+    for (size_t i = 0; i < jogo->total_pontos_controlo; i++) dst->pontos_controlo[i] = jogo->pontos_controlo[i];
+}
+
+static void editor_restaurar_instância(EstadoJogo* jogo, const InstânciaNívelEditor* src) {
+    jogo->posição_inicial_jogador = src->posição_inicial;
+    jogo->objetivo.posição        = src->posição_objetivo;
+
+    jogo->total_plataformas = src->total_plataformas;
+    for (size_t i = 0; i < src->total_plataformas; i++) jogo->plataformas[i] = src->plataformas[i];
+
+    jogo->total_colecionáveis = src->total_colecionáveis;
+    for (size_t i = 0; i < src->total_colecionáveis; i++) jogo->colecionáveis[i] = src->colecionáveis[i];
+
+    jogo->total_inimigos = src->total_inimigos;
+    for (size_t i = 0; i < src->total_inimigos; i++) jogo->inimigos[i] = src->inimigos[i];
+
+    jogo->total_ventoinhas = src->total_ventoinhas;
+    for (size_t i = 0; i < src->total_ventoinhas; i++) jogo->ventoinhas[i] = src->ventoinhas[i];
+
+    jogo->total_canhões = src->total_canhões;
+    for (size_t i = 0; i < src->total_canhões; i++) jogo->canhões[i] = src->canhões[i];
+
+    jogo->total_chaves = src->total_chaves;
+    for (size_t i = 0; i < src->total_chaves; i++) jogo->chaves[i] = src->chaves[i];
+
+    jogo->total_powerups = src->total_powerups;
+    for (size_t i = 0; i < src->total_powerups; i++) jogo->powerups[i] = src->powerups[i];
+
+    jogo->total_pontos_controlo = src->total_pontos_controlo;
+    for (size_t i = 0; i < src->total_pontos_controlo; i++) jogo->pontos_controlo[i] = src->pontos_controlo[i];
+
+    jogo->editor.índice_selecionado = -1;
+}
+
+static void editor_registar_histórico(EstadoJogo* jogo) {
+    EstadoEditor* ed = &jogo->editor;
+    if (!ed->histórico_inicializado) {
+        editor_capturar_instância(jogo, &ed->histórico[0]);
+        ed->total_histórico        = 1;
+        ed->índice_histórico       = 0;
+        ed->histórico_inicializado = true;
+        return;
+    }
+
+    size_t próximo = ed->índice_histórico + 1;
+    if (próximo >= MÁX_HISTÓRICO_EDITOR) {
+        for (size_t i = 1; i < MÁX_HISTÓRICO_EDITOR; i++) {
+            ed->histórico[i - 1] = ed->histórico[i];
+        }
+        próximo = MÁX_HISTÓRICO_EDITOR - 1;
+    }
+
+    editor_capturar_instância(jogo, &ed->histórico[próximo]);
+    ed->índice_histórico = próximo;
+    ed->total_histórico  = próximo + 1;
+}
+
+static void editor_desfazer_ou_refazer(EstadoJogo* jogo, SistemaÁudio* áudio, bool refazer) {
+    EstadoEditor* ed = &jogo->editor;
+    if (!ed->histórico_inicializado || ed->total_histórico == 0) return;
+
+    if (!refazer && ed->índice_histórico > 0) {
+        ed->índice_histórico--;
+        editor_restaurar_instância(jogo, &ed->histórico[ed->índice_histórico]);
+        tocar_som(áudio, SOM_PLATAFORMA_FRÁGIL);
+    } else if (refazer && ed->índice_histórico + 1 < ed->total_histórico) {
+        ed->índice_histórico++;
+        editor_restaurar_instância(jogo, &ed->histórico[ed->índice_histórico]);
+        tocar_som(áudio, SOM_COLECIONÁVEL);
+    }
+}
+
+static bool intersetar_raio_obb(
+    Vetor3 origem_raio,
+    Vetor3 direção_raio,
+    Vetor3 centro_caixa,
+    Vetor3 meia_dimensão,
+    Vetor3 rotação,
+    float* out_distância
+) {
+    Matriz4 rot = obter_matriz_rotação(rotação);
+    Vetor3 orig_local = rodar_mundo_para_local(vetor3_subtrair(origem_raio, centro_caixa), rot);
+    Vetor3 dir_local  = rodar_mundo_para_local(direção_raio, rot);
+
+    float o[3] = { orig_local.x, orig_local.y, orig_local.z };
+    float d[3] = { dir_local.x,  dir_local.y,  dir_local.z  };
+    float b[3] = { meia_dimensão.x, meia_dimensão.y, meia_dimensão.z };
+
+    float t_mín = 0.0f;
+    float t_máx = 120.0f;
+
+    for (int i = 0; i < 3; i++) {
+        if (valor_absoluto(d[i]) < 1e-6f) {
+            if (o[i] < -b[i] || o[i] > b[i]) return false;
+        } else {
+            float inv_d = 1.0f / d[i];
+            float t1 = (-b[i] - o[i]) * inv_d;
+            float t2 = ( b[i] - o[i]) * inv_d;
+            if (t1 > t2) { float tmp = t1; t1 = t2; t2 = tmp; }
+            if (t1 > t_mín) t_mín = t1;
+            if (t2 < t_máx) t_máx = t2;
+            if (t_mín > t_máx) return false;
+        }
+    }
+
+    *out_distância = t_mín;
+    return true;
+}
+
+static bool editor_obter_caixa_elemento(
+    const EstadoJogo* jogo,
+    CategoriaElementoEditor cat,
+    int índice,
+    Vetor3* out_pos,
+    Vetor3* out_tam,
+    Vetor3* out_rot
+) {
+    *out_rot = (Vetor3){ 0.0f, 0.0f, 0.0f };
+    if (cat == ELEMENTO_PLATAFORMA && índice >= 0 && (size_t)índice < jogo->total_plataformas) {
+        *out_pos = jogo->plataformas[índice].posição;
+        *out_tam = jogo->plataformas[índice].tamanho;
+        *out_rot = jogo->plataformas[índice].rotação;
+        return true;
+    }
+    if (cat == ELEMENTO_COLECIONÁVEL && índice >= 0 && (size_t)índice < jogo->total_colecionáveis) {
+        *out_pos = jogo->colecionáveis[índice].posição_base;
+        *out_tam = (Vetor3){ 0.35f, 0.42f, 0.35f };
+        return true;
+    }
+    if (cat == ELEMENTO_INIMIGO && índice >= 0 && (size_t)índice < jogo->total_inimigos) {
+        *out_pos = jogo->inimigos[índice].posição;
+        *out_tam = jogo->inimigos[índice].tamanho;
+        *out_rot = jogo->inimigos[índice].rotação;
+        return true;
+    }
+    if (cat == ELEMENTO_VENTOINHA && índice >= 0 && (size_t)índice < jogo->total_ventoinhas) {
+        *out_pos = jogo->ventoinhas[índice].posição;
+        *out_tam = jogo->ventoinhas[índice].tamanho_base;
+        return true;
+    }
+    if (cat == ELEMENTO_CANHÃO && índice >= 0 && (size_t)índice < jogo->total_canhões) {
+        *out_pos = jogo->canhões[índice].posição;
+        *out_tam = (Vetor3){ 0.65f, 0.65f, 0.65f };
+        return true;
+    }
+    if (cat == ELEMENTO_CHAVE && índice >= 0 && (size_t)índice < jogo->total_chaves) {
+        *out_pos = jogo->chaves[índice].posição_base;
+        *out_tam = (Vetor3){ 0.35f, 0.40f, 0.35f };
+        return true;
+    }
+    if (cat == ELEMENTO_POWERUP && índice >= 0 && (size_t)índice < jogo->total_powerups) {
+        *out_pos = jogo->powerups[índice].posição_base;
+        *out_tam = (Vetor3){ 0.42f, 0.42f, 0.42f };
+        return true;
+    }
+    if (cat == ELEMENTO_PONTO_CONTROLO && índice >= 0 && (size_t)índice < jogo->total_pontos_controlo) {
+        *out_pos = (Vetor3){ jogo->pontos_controlo[índice].posição.x, jogo->pontos_controlo[índice].posição.y + 0.7f, jogo->pontos_controlo[índice].posição.z };
+        *out_tam = (Vetor3){ 0.55f, 0.85f, 0.55f };
+        return true;
+    }
+    if (cat == ELEMENTO_OBJETIVO && índice == 0) {
+        *out_pos = jogo->objetivo.posição;
+        *out_tam = jogo->objetivo.tamanho;
+        return true;
+    }
+    return false;
+}
+
+static void editor_atualizar_alvo_raio(EstadoJogo* jogo) {
+    EstadoEditor* ed = &jogo->editor;
+    ed->índice_alvo_raio = -1;
+
+    float cos_arf = matemática_cosseno(jogo->câmara.arfagem);
+    Vetor3 dir = vetor3_normalizar((Vetor3){
+        matemática_seno(jogo->câmara.guinada) * cos_arf,
+        matemática_seno(jogo->câmara.arfagem),
+        matemática_cosseno(jogo->câmara.guinada) * cos_arf
+    });
+
+    size_t totais[TOTAL_CATEGORIAS_EDITOR] = {
+        jogo->total_plataformas, jogo->total_colecionáveis, jogo->total_inimigos,
+        jogo->total_ventoinhas, jogo->total_canhões, jogo->total_chaves,
+        jogo->total_powerups, jogo->total_pontos_controlo, 1
+    };
+
+    float melhor_dist = 120.0f;
+    for (int c = 0; c < (int)TOTAL_CATEGORIAS_EDITOR; c++) {
+        for (size_t i = 0; i < totais[c]; i++) {
+            Vetor3 pos, tam, rot;
+            if (!editor_obter_caixa_elemento(jogo, (CategoriaElementoEditor)c, (int)i, &pos, &tam, &rot)) continue;
+
+            float dist = 0.0f;
+            if (intersetar_raio_obb(jogo->câmara.posição, dir, pos, tam, rot, &dist) && dist < melhor_dist) {
+                melhor_dist             = dist;
+                ed->índice_alvo_raio    = (int)i;
+                ed->categoria_alvo_raio = (CategoriaElementoEditor)c;
+            }
+        }
+    }
+}
+
+static void editor_mover_selecionado_para_cursor(EstadoJogo* jogo, SistemaÁudio* áudio) {
+    EstadoEditor* ed = &jogo->editor;
+    int idx = ed->índice_selecionado;
+    if (idx < 0) return;
+
+    Vetor3 pos = ed->cursor;
+    CategoriaElementoEditor cat = ed->categoria_selecionada;
+
+    if (cat == ELEMENTO_PLATAFORMA && (size_t)idx < jogo->total_plataformas) {
+        jogo->plataformas[idx].posição      = pos;
+        jogo->plataformas[idx].posição_base = pos;
+    } else if (cat == ELEMENTO_COLECIONÁVEL && (size_t)idx < jogo->total_colecionáveis) {
+        jogo->colecionáveis[idx].posição      = pos;
+        jogo->colecionáveis[idx].posição_base = pos;
+    } else if (cat == ELEMENTO_INIMIGO && (size_t)idx < jogo->total_inimigos) {
+        Vetor3 delta = vetor3_subtrair(pos, jogo->inimigos[idx].posição);
+        jogo->inimigos[idx].posição       = pos;
+        jogo->inimigos[idx].ponto_inicial = vetor3_somar(jogo->inimigos[idx].ponto_inicial, delta);
+        jogo->inimigos[idx].ponto_final   = vetor3_somar(jogo->inimigos[idx].ponto_final, delta);
+    } else if (cat == ELEMENTO_VENTOINHA && (size_t)idx < jogo->total_ventoinhas) {
+        jogo->ventoinhas[idx].posição = pos;
+    } else if (cat == ELEMENTO_CANHÃO && (size_t)idx < jogo->total_canhões) {
+        jogo->canhões[idx].posição = pos;
+    } else if (cat == ELEMENTO_CHAVE && (size_t)idx < jogo->total_chaves) {
+        jogo->chaves[idx].posição      = pos;
+        jogo->chaves[idx].posição_base = pos;
+    } else if (cat == ELEMENTO_POWERUP && (size_t)idx < jogo->total_powerups) {
+        jogo->powerups[idx].posição      = pos;
+        jogo->powerups[idx].posição_base = pos;
+    } else if (cat == ELEMENTO_PONTO_CONTROLO && (size_t)idx < jogo->total_pontos_controlo) {
+        jogo->pontos_controlo[idx].posição              = pos;
+        jogo->pontos_controlo[idx].posição_renascimento = (Vetor3){ pos.x, pos.y + 1.4f, pos.z };
+    } else if (cat == ELEMENTO_OBJETIVO) {
+        jogo->objetivo.posição = pos;
+    } else {
+        return;
+    }
+
+    editor_registar_histórico(jogo);
+    tocar_som(áudio, SOM_ATERRAGEM);
+}
+
+static void editor_duplicar_selecionado(EstadoJogo* jogo, SistemaÁudio* áudio) {
+    EstadoEditor* ed = &jogo->editor;
+    int idx = ed->índice_selecionado;
+    if (idx < 0) return;
+
+    CategoriaElementoEditor cat = ed->categoria_selecionada;
+    Vetor3 pos = ed->cursor;
+
+    if (cat == ELEMENTO_PLATAFORMA && (size_t)idx < jogo->total_plataformas && jogo->total_plataformas < MÁX_PLATAFORMAS) {
+        Entidade cópia = jogo->plataformas[idx];
+        cópia.posição = pos;
+        cópia.posição_base = pos;
+        ed->índice_selecionado = (int)jogo->total_plataformas;
+        jogo->plataformas[jogo->total_plataformas++] = cópia;
+    } else if (cat == ELEMENTO_COLECIONÁVEL && (size_t)idx < jogo->total_colecionáveis && jogo->total_colecionáveis < MÁX_COLECIONÁVEIS) {
+        Colecionável cópia = jogo->colecionáveis[idx];
+        cópia.posição = pos;
+        cópia.posição_base = pos;
+        ed->índice_selecionado = (int)jogo->total_colecionáveis;
+        jogo->colecionáveis[jogo->total_colecionáveis++] = cópia;
+    } else if (cat == ELEMENTO_INIMIGO && (size_t)idx < jogo->total_inimigos && jogo->total_inimigos < MÁX_INIMIGOS) {
+        Inimigo cópia = jogo->inimigos[idx];
+        Vetor3 delta = vetor3_subtrair(pos, cópia.posição);
+        cópia.posição = pos;
+        cópia.ponto_inicial = vetor3_somar(cópia.ponto_inicial, delta);
+        cópia.ponto_final = vetor3_somar(cópia.ponto_final, delta);
+        ed->índice_selecionado = (int)jogo->total_inimigos;
+        jogo->inimigos[jogo->total_inimigos++] = cópia;
+    } else if (cat == ELEMENTO_VENTOINHA && (size_t)idx < jogo->total_ventoinhas && jogo->total_ventoinhas < MÁX_VENTOINHAS) {
+        Ventoinha cópia = jogo->ventoinhas[idx];
+        cópia.posição = pos;
+        ed->índice_selecionado = (int)jogo->total_ventoinhas;
+        jogo->ventoinhas[jogo->total_ventoinhas++] = cópia;
+    } else if (cat == ELEMENTO_CANHÃO && (size_t)idx < jogo->total_canhões && jogo->total_canhões < MÁX_CANHÕES) {
+        Canhão cópia = jogo->canhões[idx];
+        cópia.posição = pos;
+        ed->índice_selecionado = (int)jogo->total_canhões;
+        jogo->canhões[jogo->total_canhões++] = cópia;
+    } else if (cat == ELEMENTO_CHAVE && (size_t)idx < jogo->total_chaves && jogo->total_chaves < MÁX_CHAVES) {
+        Chave cópia = jogo->chaves[idx];
+        cópia.posição = pos;
+        cópia.posição_base = pos;
+        ed->índice_selecionado = (int)jogo->total_chaves;
+        jogo->chaves[jogo->total_chaves++] = cópia;
+    } else if (cat == ELEMENTO_POWERUP && (size_t)idx < jogo->total_powerups && jogo->total_powerups < MÁX_POWERUPS) {
+        PowerUp cópia = jogo->powerups[idx];
+        cópia.posição = pos;
+        cópia.posição_base = pos;
+        ed->índice_selecionado = (int)jogo->total_powerups;
+        jogo->powerups[jogo->total_powerups++] = cópia;
+    } else if (cat == ELEMENTO_PONTO_CONTROLO && (size_t)idx < jogo->total_pontos_controlo && jogo->total_pontos_controlo < MÁX_PONTOS_CONTROLO) {
+        PontoControlo cópia = jogo->pontos_controlo[idx];
+        cópia.posição = pos;
+        cópia.posição_renascimento = (Vetor3){ pos.x, pos.y + 1.4f, pos.z };
+        ed->índice_selecionado = (int)jogo->total_pontos_controlo;
+        jogo->pontos_controlo[jogo->total_pontos_controlo++] = cópia;
+    } else {
+        return;
+    }
+
+    editor_registar_histórico(jogo);
+    tocar_som(áudio, SOM_PONTO_CONTROLO);
+}
+
+static void editor_remover_selecionado(EstadoJogo* jogo, SistemaÁudio* áudio) {
+    EstadoEditor* ed = &jogo->editor;
+    int idx = ed->índice_selecionado;
+    if (idx < 0) return;
+
+    CategoriaElementoEditor cat = ed->categoria_selecionada;
+    if (cat == ELEMENTO_PLATAFORMA && jogo->total_plataformas > 1 && (size_t)idx < jogo->total_plataformas) {
+        for (size_t i = (size_t)idx + 1; i < jogo->total_plataformas; i++) jogo->plataformas[i - 1] = jogo->plataformas[i];
+        jogo->total_plataformas--;
+    } else if (cat == ELEMENTO_COLECIONÁVEL && (size_t)idx < jogo->total_colecionáveis) {
+        for (size_t i = (size_t)idx + 1; i < jogo->total_colecionáveis; i++) jogo->colecionáveis[i - 1] = jogo->colecionáveis[i];
+        jogo->total_colecionáveis--;
+    } else if (cat == ELEMENTO_INIMIGO && (size_t)idx < jogo->total_inimigos) {
+        for (size_t i = (size_t)idx + 1; i < jogo->total_inimigos; i++) jogo->inimigos[i - 1] = jogo->inimigos[i];
+        jogo->total_inimigos--;
+    } else if (cat == ELEMENTO_VENTOINHA && (size_t)idx < jogo->total_ventoinhas) {
+        for (size_t i = (size_t)idx + 1; i < jogo->total_ventoinhas; i++) jogo->ventoinhas[i - 1] = jogo->ventoinhas[i];
+        jogo->total_ventoinhas--;
+    } else if (cat == ELEMENTO_CANHÃO && (size_t)idx < jogo->total_canhões) {
+        for (size_t i = (size_t)idx + 1; i < jogo->total_canhões; i++) jogo->canhões[i - 1] = jogo->canhões[i];
+        jogo->total_canhões--;
+    } else if (cat == ELEMENTO_CHAVE && (size_t)idx < jogo->total_chaves) {
+        for (size_t i = (size_t)idx + 1; i < jogo->total_chaves; i++) jogo->chaves[i - 1] = jogo->chaves[i];
+        jogo->total_chaves--;
+    } else if (cat == ELEMENTO_POWERUP && (size_t)idx < jogo->total_powerups) {
+        for (size_t i = (size_t)idx + 1; i < jogo->total_powerups; i++) jogo->powerups[i - 1] = jogo->powerups[i];
+        jogo->total_powerups--;
+    } else if (cat == ELEMENTO_PONTO_CONTROLO && (size_t)idx < jogo->total_pontos_controlo) {
+        for (size_t i = (size_t)idx + 1; i < jogo->total_pontos_controlo; i++) jogo->pontos_controlo[i - 1] = jogo->pontos_controlo[i];
+        jogo->total_pontos_controlo--;
+    } else {
+        return;
+    }
+
+    ed->índice_selecionado = -1;
+    editor_registar_histórico(jogo);
+    tocar_som(áudio, SOM_PLATAFORMA_FRÁGIL);
+}
+
 static void editor_inserir_elemento(EstadoJogo* jogo, SistemaÁudio* áudio) {
     EstadoEditor* ed = &jogo->editor;
     Vetor3 pos = ed->cursor;
+    bool inseriu = false;
 
     if (ed->categoria == ELEMENTO_PLATAFORMA && jogo->total_plataformas < MÁX_PLATAFORMAS) {
         TipoPlataforma tipo = (TipoPlataforma)(ed->subtipo % TOTAL_TIPOS_PLATAFORMA);
-        jogo->plataformas[jogo->total_plataformas] = (Entidade){
+        ed->índice_selecionado    = (int)jogo->total_plataformas;
+        ed->categoria_selecionada = ELEMENTO_PLATAFORMA;
+        jogo->plataformas[jogo->total_plataformas++] = (Entidade){
             .tipo = tipo, .posição = pos, .posição_base = pos, .tamanho = { 2.0f, 0.45f, 2.0f },
             .cor = obter_cor_plataforma_editor(tipo), .duração_visível = 2.0f, .duração_oculta = 1.4f,
             .canal_fechadura = 1, .canal_interruptor = 1, .canal_portal = 1,
             .velocidade_esteira = { 0.0f, 0.0f, 4.5f }
         };
-        ed->índice_selecionado = (int)jogo->total_plataformas++;
+        inseriu = true;
         tocar_som(áudio, SOM_PONTO_CONTROLO);
     } else if (ed->categoria == ELEMENTO_COLECIONÁVEL && jogo->total_colecionáveis < MÁX_COLECIONÁVEIS) {
+        ed->índice_selecionado    = (int)jogo->total_colecionáveis;
+        ed->categoria_selecionada = ELEMENTO_COLECIONÁVEL;
         jogo->colecionáveis[jogo->total_colecionáveis++] = (Colecionável){ .posição = pos, .posição_base = pos, .valor_pontos = 250 };
+        inseriu = true;
         tocar_som(áudio, SOM_COLECIONÁVEL);
     } else if (ed->categoria == ELEMENTO_INIMIGO && jogo->total_inimigos < MÁX_INIMIGOS) {
         TipoInimigo tipo = (TipoInimigo)(ed->subtipo % TOTAL_TIPOS_INIMIGO);
+        ed->índice_selecionado    = (int)jogo->total_inimigos;
+        ed->categoria_selecionada = ELEMENTO_INIMIGO;
         jogo->inimigos[jogo->total_inimigos++] = (Inimigo){
             .tipo = tipo, .posição = pos, .ponto_inicial = { pos.x - 2.0f, pos.y, pos.z }, .ponto_final = { pos.x + 2.0f, pos.y, pos.z },
             .tamanho = { 0.48f, 0.48f, 0.48f }, .velocidade = 1.6f, .direção = 1, .raio_deteção = 8.0f,
             .intervalo_disparo = 2.0f, .blindagem_ativa = (tipo == INIMIGO_BLINDADO)
         };
+        inseriu = true;
         tocar_som(áudio, SOM_DANO);
     } else if (ed->categoria == ELEMENTO_VENTOINHA && jogo->total_ventoinhas < MÁX_VENTOINHAS) {
+        ed->índice_selecionado    = (int)jogo->total_ventoinhas;
+        ed->categoria_selecionada = ELEMENTO_VENTOINHA;
         jogo->ventoinhas[jogo->total_ventoinhas++] = (Ventoinha){ .posição = pos, .tamanho_base = { 1.5f, 0.25f, 1.5f }, .altura_corrente = 6.5f, .força_ascendente = 48.0f };
+        inseriu = true;
         tocar_som(áudio, SOM_INTERRUPTOR);
     } else if (ed->categoria == ELEMENTO_CANHÃO && jogo->total_canhões < MÁX_CANHÕES) {
+        ed->índice_selecionado    = (int)jogo->total_canhões;
+        ed->categoria_selecionada = ELEMENTO_CANHÃO;
         jogo->canhões[jogo->total_canhões++] = (Canhão){ .posição = pos, .direção_disparo = { 1.0f, 0.0f, 0.0f }, .intervalo_disparo = 2.0f, .velocidade_projétil = 8.0f, .duração_projétil = 1.5f };
+        inseriu = true;
         tocar_som(áudio, SOM_DISPARO_CANHÃO);
     } else if (ed->categoria == ELEMENTO_CHAVE && jogo->total_chaves < MÁX_CHAVES) {
+        ed->índice_selecionado    = (int)jogo->total_chaves;
+        ed->categoria_selecionada = ELEMENTO_CHAVE;
         jogo->chaves[jogo->total_chaves++] = (Chave){ .posição = pos, .posição_base = pos, .canal_fechadura = 1, .cor = 0xFFD166FF };
+        inseriu = true;
         tocar_som(áudio, SOM_CHAVE);
     } else if (ed->categoria == ELEMENTO_POWERUP && jogo->total_powerups < MÁX_POWERUPS) {
         TipoPowerUp tipo = (TipoPowerUp)((ed->subtipo % (TOTAL_TIPOS_POWERUP - 1)) + 1);
+        ed->índice_selecionado    = (int)jogo->total_powerups;
+        ed->categoria_selecionada = ELEMENTO_POWERUP;
         jogo->powerups[jogo->total_powerups++] = (PowerUp){ .tipo = tipo, .posição = pos, .posição_base = pos, .duração_efeito = 9.0f };
+        inseriu = true;
         tocar_som(áudio, SOM_POWERUP);
     } else if (ed->categoria == ELEMENTO_PONTO_CONTROLO && jogo->total_pontos_controlo < MÁX_PONTOS_CONTROLO) {
+        ed->índice_selecionado    = (int)jogo->total_pontos_controlo;
+        ed->categoria_selecionada = ELEMENTO_PONTO_CONTROLO;
         jogo->pontos_controlo[jogo->total_pontos_controlo++] = (PontoControlo){ .posição = pos, .posição_renascimento = { pos.x, pos.y + 1.4f, pos.z } };
+        inseriu = true;
         tocar_som(áudio, SOM_PONTO_CONTROLO);
     } else if (ed->categoria == ELEMENTO_OBJETIVO) {
-        jogo->objetivo.posição = pos;
+        ed->índice_selecionado    = 0;
+        ed->categoria_selecionada = ELEMENTO_OBJETIVO;
+        jogo->objetivo.posição    = pos;
+        inseriu = true;
         tocar_som(áudio, SOM_OBJETIVO);
+    }
+
+    if (inseriu) {
+        editor_registar_histórico(jogo);
     }
 }
 
 static void editor_remover_último_elemento(EstadoJogo* jogo, SistemaÁudio* áudio) {
     CategoriaElementoEditor cat = jogo->editor.categoria;
+    bool removeu = false;
+
     if (cat == ELEMENTO_PLATAFORMA && jogo->total_plataformas > 1) {
         jogo->total_plataformas--;
-        if (jogo->editor.índice_selecionado >= (int)jogo->total_plataformas) {
-            jogo->editor.índice_selecionado = (int)jogo->total_plataformas - 1;
-        }
+        removeu = true;
     } else if (cat == ELEMENTO_COLECIONÁVEL && jogo->total_colecionáveis > 0) {
         jogo->total_colecionáveis--;
+        removeu = true;
     } else if (cat == ELEMENTO_INIMIGO && jogo->total_inimigos > 0) {
         jogo->total_inimigos--;
+        removeu = true;
     } else if (cat == ELEMENTO_VENTOINHA && jogo->total_ventoinhas > 0) {
         jogo->total_ventoinhas--;
+        removeu = true;
     } else if (cat == ELEMENTO_CANHÃO && jogo->total_canhões > 0) {
         jogo->total_canhões--;
+        removeu = true;
     } else if (cat == ELEMENTO_CHAVE && jogo->total_chaves > 0) {
         jogo->total_chaves--;
+        removeu = true;
     } else if (cat == ELEMENTO_POWERUP && jogo->total_powerups > 0) {
         jogo->total_powerups--;
+        removeu = true;
     } else if (cat == ELEMENTO_PONTO_CONTROLO && jogo->total_pontos_controlo > 0) {
         jogo->total_pontos_controlo--;
+        removeu = true;
     }
-    tocar_som(áudio, SOM_PLATAFORMA_FRÁGIL);
+
+    if (removeu) {
+        jogo->editor.índice_selecionado = -1;
+        editor_registar_histórico(jogo);
+        tocar_som(áudio, SOM_PLATAFORMA_FRÁGIL);
+    }
 }
 
 static void editor_ajustar_plataforma_selecionada(EstadoJogo* jogo, Vetor3 delta_tamanho, float delta_rot_y) {
-    int idx = jogo->editor.índice_selecionado;
+    EstadoEditor* ed = &jogo->editor;
+    if (ed->categoria_selecionada != ELEMENTO_PLATAFORMA) return;
+    int idx = ed->índice_selecionado;
     if (idx < 0 || (size_t)idx >= jogo->total_plataformas) return;
 
     Entidade* plat = &jogo->plataformas[idx];
@@ -6031,6 +6477,7 @@ static void editor_ajustar_plataforma_selecionada(EstadoJogo* jogo, Vetor3 delta
     plat->tamanho.y = máximo(0.20f, plat->tamanho.y + delta_tamanho.y);
     plat->tamanho.z = máximo(0.35f, plat->tamanho.z + delta_tamanho.z);
     plat->rotação.y = matemática_normalizar_ângulo(plat->rotação.y + delta_rot_y);
+    editor_registar_histórico(jogo);
 }
 
 static void atualizar_editor(EstadoJogo* jogo, const bool* estado_teclado, float delta_tempo) {
@@ -6060,14 +6507,27 @@ static void atualizar_editor(EstadoJogo* jogo, const bool* estado_teclado, float
 
     Entidade alvo_câmara = { .posição = ed->cursor };
     atualizar_câmara(&jogo->câmara, alvo_câmara, POWERUP_NENHUM, delta_tempo);
+    editor_atualizar_alvo_raio(jogo);
 }
 
 static void processar_tecla_editor(
     SDL_Scancode tecla,
+    const bool* estado_teclado,
     EstadoJogo* jogo,
     SistemaÁudio* áudio
 ) {
     EstadoEditor* ed = &jogo->editor;
+    bool ctrl  = estado_teclado[SDL_SCANCODE_LCTRL] || estado_teclado[SDL_SCANCODE_RCTRL];
+    bool shift = estado_teclado[SDL_SCANCODE_LSHIFT] || estado_teclado[SDL_SCANCODE_RSHIFT];
+
+    if (ctrl && tecla == SDL_SCANCODE_Z) {
+        editor_desfazer_ou_refazer(jogo, áudio, shift);
+        return;
+    }
+    if (ctrl && tecla == SDL_SCANCODE_Y) {
+        editor_desfazer_ou_refazer(jogo, áudio, true);
+        return;
+    }
 
     if (tecla == SDL_SCANCODE_TAB) {
         ed->categoria = (CategoriaElementoEditor)((ed->categoria + 1) % TOTAL_CATEGORIAS_EDITOR);
@@ -6080,6 +6540,17 @@ static void processar_tecla_editor(
     } else if (tecla == SDL_SCANCODE_R) {
         ed->subtipo++;
         tocar_som(áudio, SOM_INTERRUPTOR);
+    } else if (tecla == SDL_SCANCODE_F) {
+        if (ed->índice_alvo_raio >= 0) {
+            ed->índice_selecionado    = ed->índice_alvo_raio;
+            ed->categoria_selecionada = ed->categoria_alvo_raio;
+            ed->categoria             = ed->categoria_alvo_raio;
+            tocar_som(áudio, SOM_CHAVE);
+        }
+    } else if (tecla == SDL_SCANCODE_C) {
+        editor_duplicar_selecionado(jogo, áudio);
+    } else if (tecla == SDL_SCANCODE_DELETE) {
+        editor_remover_selecionado(jogo, áudio);
     } else if (tecla == SDL_SCANCODE_G) {
         ed->grelha_ativa = !ed->grelha_ativa;
         if (ed->grelha_ativa && ed->passo_grelha > 0.05f) {
@@ -6098,10 +6569,13 @@ static void processar_tecla_editor(
         }
         editor_inserir_elemento(jogo, áudio);
     } else if (tecla == SDL_SCANCODE_BACKSPACE || tecla == SDL_SCANCODE_X) {
-        editor_remover_último_elemento(jogo, áudio);
+        if (ed->índice_selecionado >= 0 && shift) editor_remover_selecionado(jogo, áudio);
+        else editor_remover_último_elemento(jogo, áudio);
     } else if (tecla == SDL_SCANCODE_LEFTBRACKET && jogo->total_plataformas > 0) {
+        ed->categoria_selecionada = ELEMENTO_PLATAFORMA;
         ed->índice_selecionado = (ed->índice_selecionado <= 0) ? ((int)jogo->total_plataformas - 1) : (ed->índice_selecionado - 1);
     } else if (tecla == SDL_SCANCODE_RIGHTBRACKET && jogo->total_plataformas > 0) {
+        ed->categoria_selecionada = ELEMENTO_PLATAFORMA;
         ed->índice_selecionado = (ed->índice_selecionado + 1) % (int)jogo->total_plataformas;
     } else if (tecla == SDL_SCANCODE_RIGHT) {
         editor_ajustar_plataforma_selecionada(jogo, (Vetor3){ 0.25f, 0.0f, 0.0f }, 0.0f);
@@ -6118,11 +6592,7 @@ static void processar_tecla_editor(
     } else if (tecla == SDL_SCANCODE_T) {
         editor_ajustar_plataforma_selecionada(jogo, (Vetor3){ 0.0f, 0.0f, 0.0f }, PI * 0.125f);
     } else if (tecla == SDL_SCANCODE_P) {
-        if (ed->índice_selecionado >= 0 && (size_t)ed->índice_selecionado < jogo->total_plataformas) {
-            jogo->plataformas[ed->índice_selecionado].posição = ed->cursor;
-            jogo->plataformas[ed->índice_selecionado].posição_base = ed->cursor;
-            tocar_som(áudio, SOM_ATERRAGEM);
-        }
+        editor_mover_selecionado_para_cursor(jogo, áudio);
     } else if (tecla == SDL_SCANCODE_F5) {
         exportar_nível_para_ficheiro(jogo);
         ed->temporizador_guardado = 2.0f;
@@ -6133,6 +6603,8 @@ static void processar_tecla_editor(
         tocar_som(áudio, SOM_PONTO_CONTROLO);
     } else if (tecla == SDL_SCANCODE_F7) {
         if (carregar_nível_dinâmico_ficheiro(jogo)) {
+            ed->histórico_inicializado = false;
+            editor_registar_histórico(jogo);
             tocar_som(áudio, SOM_OBJETIVO);
         }
     }
@@ -6158,13 +6630,26 @@ static void renderizar_editor_3d(
     desenhar_sombra_projetada(tela, cursor_cubo, jogo->plataformas, jogo->total_plataformas, vista_projeção, jogo->cor_céu);
     desenhar_caixa(tela, cursor_cubo, vista_projeção, jogo->câmara.posição, direção_luz, jogo->cor_céu, TEXTURA_NENHUMA, 0.0f);
 
-    if (ed->índice_selecionado >= 0 && (size_t)ed->índice_selecionado < jogo->total_plataformas) {
-        const Entidade* sel = &jogo->plataformas[ed->índice_selecionado];
+    Vetor3 pos_alvo, tam_alvo, rot_alvo;
+    if (ed->índice_alvo_raio >= 0 &&
+        editor_obter_caixa_elemento(jogo, ed->categoria_alvo_raio, ed->índice_alvo_raio, &pos_alvo, &tam_alvo, &rot_alvo)) {
+        Entidade mira = {
+            .posição = pos_alvo,
+            .tamanho = { tam_alvo.x + 0.06f, tam_alvo.y + 0.06f, tam_alvo.z + 0.06f },
+            .rotação = rot_alvo,
+            .cor     = 0x00F5D444u
+        };
+        desenhar_caixa(tela, mira, vista_projeção, jogo->câmara.posição, direção_luz, jogo->cor_céu, TEXTURA_NENHUMA, 0.0f);
+    }
+
+    Vetor3 pos_sel, tam_sel, rot_sel;
+    if (ed->índice_selecionado >= 0 &&
+        editor_obter_caixa_elemento(jogo, ed->categoria_selecionada, ed->índice_selecionado, &pos_sel, &tam_sel, &rot_sel)) {
         Entidade destaque = {
-            .posição = sel->posição,
-            .tamanho = { sel->tamanho.x + 0.08f, sel->tamanho.y + 0.08f, sel->tamanho.z + 0.08f },
-            .rotação = sel->rotação,
-            .cor     = 0xFFD16655u
+            .posição = pos_sel,
+            .tamanho = { tam_sel.x + 0.10f, tam_sel.y + 0.10f, tam_sel.z + 0.10f },
+            .rotação = rot_sel,
+            .cor     = 0xFFD16666u
         };
         desenhar_caixa(tela, destaque, vista_projeção, jogo->câmara.posição, direção_luz, jogo->cor_céu, TEXTURA_NENHUMA, 0.0f);
     }
@@ -6178,17 +6663,15 @@ static void renderizar_hud_editor(Tela* tela, const EstadoJogo* jogo) {
     desenhar_retângulo_2d(tela, 16, 16, 260, 74, 0x00F5D4FF);
     desenhar_retângulo_2d(tela, 18, 18, 256, 70, 0x0B132BFF);
 
-    // Barra de categorias (1 a 9)
     for (int i = 0; i < (int)TOTAL_CATEGORIAS_EDITOR; i++) {
         int bx = 26 + i * 26;
         uint32_t cor = (i == (int)ed->categoria) ? 0xFFD166FF : 0x3A506BFF;
         desenhar_retângulo_2d(tela, bx, 26, 20, 14, cor);
     }
 
-    // Indicador de subtipo, contagem de plataformas e estado da grelha
     desenhar_número_2d(tela, ed->subtipo + 1, 26, 52, 3, 0x00F5D4FF);
-    desenhar_número_2d(tela, (int)jogo->total_plataformas, 80, 52, 3, 0xF1FAEEFF);
-    desenhar_número_2d(tela, (int)MÁX_PLATAFORMAS, 125, 52, 3, 0x8D99AEFF);
+    desenhar_número_2d(tela, (int)(ed->índice_histórico + 1), 80, 52, 3, 0xFFD166FF);
+    desenhar_número_2d(tela, (int)ed->total_histórico, 125, 52, 3, 0x8D99AEFF);
 
     uint32_t cor_grelha = ed->grelha_ativa ? 0x06D6A0FF : 0xE63946FF;
     desenhar_retângulo_2d(tela, 190, 52, 16, 16, cor_grelha);
@@ -6196,6 +6679,12 @@ static void renderizar_hud_editor(Tela* tela, const EstadoJogo* jogo) {
     if (ed->temporizador_guardado > 0.0f) {
         desenhar_retângulo_2d(tela, 222, 52, 36, 16, 0x06D6A0FF);
     }
+
+    int cx = tela->largura / 2;
+    int cy = tela->altura / 2;
+    uint32_t cor_mira = (ed->índice_alvo_raio >= 0) ? 0xFFD166FF : 0xF1FAEEAAu;
+    desenhar_retângulo_2d(tela, cx - 6, cy - 1, 12, 2, cor_mira);
+    desenhar_retângulo_2d(tela, cx - 1, cy - 6, 2, 12, cor_mira);
 }
 
 void atualizar_jogo(
@@ -6692,6 +7181,7 @@ static void alternar_nível_menu(EstadoJogo* jogo, SistemaÁudio* áudio, int de
 
 static void processar_tecla_estado(
     SDL_Scancode tecla,
+    const bool* estado_teclado,
     EstadoJogo* jogo,
     SistemaÁudio* áudio,
     SDL_Window* janela,
@@ -6746,6 +7236,9 @@ static void processar_tecla_estado(
             jogo->fase_atual = FASE_EDITOR;
             jogo->editor.cursor = jogo->jogador.posição;
             jogo->editor.passo_grelha = 0.5f;
+            jogo->editor.índice_selecionado = -1;
+            jogo->editor.histórico_inicializado = false;
+            editor_registar_histórico(jogo);
             SDL_SetWindowRelativeMouseMode(janela, true);
             tocar_som(áudio, SOM_INTERRUPTOR);
         } else if (jogo->fase_atual == FASE_EDITOR) {
@@ -6758,7 +7251,7 @@ static void processar_tecla_estado(
         return;
     }
     if (jogo->fase_atual == FASE_EDITOR) {
-        processar_tecla_editor(tecla, jogo, áudio);
+        processar_tecla_editor(tecla, estado_teclado, jogo, áudio);
         return;
     }
 }
@@ -6827,6 +7320,7 @@ int main(void) {
         float delta_tempo = (float)(tempo_atual - tempo_anterior) * 1e-9f;
         tempo_anterior = tempo_atual;
 
+        const bool* estado_teclado = SDL_GetKeyboardState(NULL);
         SDL_Event evento;
         while (SDL_PollEvent(&evento)) {
             if (evento.type == SDL_EVENT_MOUSE_MOTION && (jogo.fase_atual == FASE_A_JOGAR || jogo.fase_atual == FASE_EDITOR)) {
@@ -6834,6 +7328,14 @@ int main(void) {
                 jogo.câmara.guinada += evento.motion.xrel * SENSIBILIDADE_RATO;
                 jogo.câmara.arfagem -= evento.motion.yrel * SENSIBILIDADE_RATO;
                 jogo.câmara.arfagem = limitar(jogo.câmara.arfagem, -1.35f, 0.65f);
+            }
+            if (evento.type == SDL_EVENT_MOUSE_BUTTON_DOWN && jogo.fase_atual == FASE_EDITOR && evento.button.button == SDL_BUTTON_LEFT) {
+                if (jogo.editor.índice_alvo_raio >= 0) {
+                    jogo.editor.índice_selecionado    = jogo.editor.índice_alvo_raio;
+                    jogo.editor.categoria_selecionada = jogo.editor.categoria_alvo_raio;
+                    jogo.editor.categoria             = jogo.editor.categoria_alvo_raio;
+                    tocar_som(&áudio, SOM_CHAVE);
+                }
             }
             if (evento.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
                 if (!redimensionar_tela(&tela, renderizador, &textura, &jogo, evento.window.data1, evento.window.data2)) {
@@ -6844,11 +7346,10 @@ int main(void) {
                 a_correr = false;
             }
             if (evento.type == SDL_EVENT_KEY_DOWN && !evento.key.repeat) {
-                processar_tecla_estado(evento.key.scancode, &jogo, &áudio, janela, &a_correr);
+                processar_tecla_estado(evento.key.scancode, estado_teclado, &jogo, &áudio, janela, &a_correr);
             }
         }
 
-        const bool* estado_teclado = SDL_GetKeyboardState(NULL);
         executar_passo_simulação(&jogo, estado_teclado, &áudio, &acumulador_tempo, delta_tempo);
 
         if (tela.largura > 0 && tela.altura > 0 && textura) {
@@ -6873,20 +7374,45 @@ int main(void) {
 }
 
 /*
-
-Atualização e Controlos do Modo Editor e Nível Dinâmico
-
-• F1: Alterna entre FASE_A_JOGAR e FASE_EDITOR a qualquer momento (testa o nível imediatamente onde o cursor está).
-• W/A/S/D + Espaço/Ctrl: Move o cursor 3D livremente relativo à câmara.
-• Tab / 1–9: Muda a categoria do objeto a colocar.
-• R: Alterna o subtipo (inclui Bombardeiro e Explosivo nos Inimigos; Baixa Gravidade e Congelar Tempo nos Power-Ups).
-• Enter / E: Coloca o objeto na posição do cursor.
-• Backspace / X: Remove o último objeto dessa categoria.
-• Setas / PageUp / PageDown: Redimensiona a plataforma selecionada.
-• [+] / [´]: Seleciona a plataforma anterior/seguinte; T roda a plataforma; P move a plataforma selecionada para o cursor.
-• G: Ativa/desativa o alinhamento à grelha (0.5 unidades).
-• F5: Exporta o nível completo como código C para nivel_exportado.c.
-• F6: Guarda o nível atual em formato dinâmico para nivel_personalizado.txt.
-• F7: Carrega nivel_personalizado.txt diretamente para o 6.º slot de nível (disponível no Editor, Menu e durante o jogo).
-
-*/
+ * ============================================================================
+ * GUIA RÁPIDO DE CONTROLOS - PLATAFORMAS 3D (C23)
+ * ============================================================================
+ * [MOVIMENTO E JOGO]
+ *   WASD / Setas : Mover o jogador (relativo à câmara)
+ *   Rato         : Rodar câmara (guinada e arfagem)
+ *   Espaço       : Saltar / Salto duplo / Salto na parede / Agarrar tirolesa
+ *   Shift        : Correr mais depressa / Largar tirolesa
+ *   P / Esc      : Pausar / Retomar o jogo
+ *   M            : Ligar / Desligar música procedimental
+ *   Q            : Sair do jogo
+ *
+ * [MENUS]
+ *   A / D / Setas: Escolher nível (1 a 6)
+ *   Enter / Esp. : Iniciar nível / Tentar novamente / Voltar ao menu
+ *   F7           : Carregar "nivel_personalizado.txt" para o Nível 6
+ *
+ * [MODO EDITOR DE NÍVEIS (F1)]
+ *   F1           : Entrar / Sair do modo editor (teleporta jogador para cursor)
+ *   WASD         : Mover cursor 3D no plano horizontal
+ *   Espaço / Ctrl: Subir / Descer cursor 3D
+ *   1..9 / Tab   : Escolher categoria (Plataforma, Cristal, Inimigo, Ventoinha,
+ *                  Canhão, Chave, Power-Up, Checkpoint, Objetivo)
+ *   R            : Alternar subtipo do elemento atual
+ *   Enter / E    : Inserir elemento na posição do cursor
+ *   G            : Ativar / Desativar alinhamento à grelha (0.5m)
+ *   Clique Esq/F : Selecionar entidade apontada pela mira (raio 3D)
+ *   + / ´        : Ciclar seleção entre plataformas existentes
+ *   P            : Mover entidade selecionada para o cursor
+ *   C            : Duplicar entidade selecionada na posição do cursor
+ *   Delete/Shf+X : Apagar entidade selecionada
+ *   Backspace / X: Apagar último elemento da categoria atual
+ *   Setas        : Ajustar largura (X) e profundidade (Z) da plataforma selecionada
+ *   PgUp / PgDn  : Ajustar altura (Y) da plataforma selecionada
+ *   T            : Rodar plataforma selecionada (22.5 graus)
+ *   Ctrl + Z     : Desfazer (Undo) até 16 ações
+ *   Ctrl + Y     : Refazer (Redo) (também funciona com Ctrl + Shift + Z)
+ *   F5           : Exportar nível para código C ("nivel_exportado.c")
+ *   F6           : Guardar nível jogável em "nivel_personalizado.txt"
+ *   F7           : Carregar nível de "nivel_personalizado.txt"
+ * ============================================================================
+ */
