@@ -415,6 +415,7 @@ typedef struct {
 
 typedef struct {
     Vetor3 cursor;
+    Vetor3 alvo_câmara;
     CategoriaElementoEditor categoria;
     int subtipo;
     int índice_selecionado;
@@ -424,6 +425,10 @@ typedef struct {
     bool grelha_ativa;
     float passo_grelha;
     float temporizador_guardado;
+    float rato_x;
+    float rato_y;
+    bool a_rodar_câmara;
+    float altura_plano_construção;
     InstânciaNívelEditor histórico[MÁX_HISTÓRICO_EDITOR];
     size_t total_histórico;
     size_t índice_histórico;
@@ -6173,16 +6178,47 @@ static bool editor_obter_caixa_elemento(
     return false;
 }
 
-static void editor_atualizar_alvo_raio(EstadoJogo* jogo) {
-    EstadoEditor* ed = &jogo->editor;
-    ed->índice_alvo_raio = -1;
+static void editor_calcular_raio_ecrã(
+    const EstadoJogo* jogo,
+    int largura_tela,
+    int altura_tela,
+    Vetor3* out_origem,
+    Vetor3* out_direção
+) {
+    *out_origem = jogo->câmara.posição;
 
     float cos_arf = matemática_cosseno(jogo->câmara.arfagem);
-    Vetor3 dir = vetor3_normalizar((Vetor3){
+    Vetor3 frente = vetor3_normalizar((Vetor3){
         matemática_seno(jogo->câmara.guinada) * cos_arf,
         matemática_seno(jogo->câmara.arfagem),
         matemática_cosseno(jogo->câmara.guinada) * cos_arf
     });
+    Vetor3 direita = vetor3_normalizar(vetor3_produto_externo((Vetor3){ 0.0f, 1.0f, 0.0f }, frente));
+    Vetor3 cima    = vetor3_produto_externo(frente, direita);
+
+    float ndc_x = (largura_tela > 0) ? ((2.0f * jogo->editor.rato_x / (float)largura_tela) - 1.0f) : 0.0f;
+    float ndc_y = (altura_tela > 0)  ? (1.0f - (2.0f * jogo->editor.rato_y / (float)altura_tela)) : 0.0f;
+
+    float aspeto   = (altura_tela > 0) ? ((float)largura_tela / (float)altura_tela) : 1.0f;
+    float escala_y = matemática_tangente(jogo->câmara.campo_visão * 0.5f);
+    float escala_x = escala_y * aspeto;
+
+    Vetor3 dir = vetor3_somar(
+        frente,
+        vetor3_somar(
+            vetor3_escalar(direita, ndc_x * escala_x),
+            vetor3_escalar(cima, ndc_y * escala_y)
+        )
+    );
+    *out_direção = vetor3_normalizar(dir);
+}
+
+static void editor_atualizar_alvo_raio(EstadoJogo* jogo, int largura_tela, int altura_tela) {
+    EstadoEditor* ed = &jogo->editor;
+    ed->índice_alvo_raio = -1;
+
+    Vetor3 origem, dir;
+    editor_calcular_raio_ecrã(jogo, largura_tela, altura_tela, &origem, &dir);
 
     size_t totais[TOTAL_CATEGORIAS_EDITOR] = {
         jogo->total_plataformas, jogo->total_colecionáveis, jogo->total_inimigos,
@@ -6197,13 +6233,31 @@ static void editor_atualizar_alvo_raio(EstadoJogo* jogo) {
             if (!editor_obter_caixa_elemento(jogo, (CategoriaElementoEditor)c, (int)i, &pos, &tam, &rot)) continue;
 
             float dist = 0.0f;
-            if (intersetar_raio_obb(jogo->câmara.posição, dir, pos, tam, rot, &dist) && dist < melhor_dist) {
+            if (intersetar_raio_obb(origem, dir, pos, tam, rot, &dist) && dist < melhor_dist) {
                 melhor_dist             = dist;
                 ed->índice_alvo_raio    = (int)i;
                 ed->categoria_alvo_raio = (CategoriaElementoEditor)c;
             }
         }
     }
+
+    Vetor3 ponto_cursor = ed->cursor;
+    if (ed->índice_alvo_raio >= 0) {
+        ponto_cursor = vetor3_somar(origem, vetor3_escalar(dir, melhor_dist));
+    } else if (valor_absoluto(dir.y) > 1e-4f) {
+        float t = (ed->altura_plano_construção - origem.y) / dir.y;
+        if (t > 0.5f && t < 120.0f) {
+            ponto_cursor = vetor3_somar(origem, vetor3_escalar(dir, t));
+        }
+    }
+
+    if (ed->grelha_ativa && ed->passo_grelha > 0.05f) {
+        float p = ed->passo_grelha;
+        ponto_cursor.x = (float)((int)(ponto_cursor.x / p + (ponto_cursor.x >= 0 ? 0.5f : -0.5f))) * p;
+        ponto_cursor.y = (float)((int)(ponto_cursor.y / p + (ponto_cursor.y >= 0 ? 0.5f : -0.5f))) * p;
+        ponto_cursor.z = (float)((int)(ponto_cursor.z / p + (ponto_cursor.z >= 0 ? 0.5f : -0.5f))) * p;
+    }
+    ed->cursor = ponto_cursor;
 }
 
 static void editor_mover_selecionado_para_cursor(EstadoJogo* jogo, SistemaÁudio* áudio) {
@@ -6480,8 +6534,52 @@ static void editor_ajustar_plataforma_selecionada(EstadoJogo* jogo, Vetor3 delta
     editor_registar_histórico(jogo);
 }
 
-static void atualizar_editor(EstadoJogo* jogo, const bool* estado_teclado, float delta_tempo) {
-    constexpr float VELOCIDADE_CURSOR = 12.0f;
+static void editor_atualizar_borda_câmara(
+    EstadoJogo* jogo,
+    int largura_tela,
+    int altura_tela,
+    float delta_tempo
+) {
+    EstadoEditor* ed = &jogo->editor;
+    if (ed->a_rodar_câmara || largura_tela <= 0 || altura_tela <= 0) return;
+
+    constexpr float MARGEM_BORDA = 40.0f;
+    constexpr float VELOCIDADE_DESLOCAMENTO = 10.0f;
+
+    float mov_x = 0.0f;
+    float mov_z = 0.0f;
+
+    if (ed->rato_x >= 0.0f && ed->rato_x < MARGEM_BORDA) {
+        mov_x = -((MARGEM_BORDA - ed->rato_x) / MARGEM_BORDA);
+    } else if (ed->rato_x > (float)largura_tela - MARGEM_BORDA && ed->rato_x <= (float)largura_tela) {
+        mov_x = (ed->rato_x - ((float)largura_tela - MARGEM_BORDA)) / MARGEM_BORDA;
+    }
+
+    bool na_barra_hud = (ed->rato_x < 290.0f && ed->rato_y < 100.0f);
+    if (!na_barra_hud) {
+        if (ed->rato_y >= 0.0f && ed->rato_y < MARGEM_BORDA) {
+            mov_z = ((MARGEM_BORDA - ed->rato_y) / MARGEM_BORDA);
+        } else if (ed->rato_y > (float)altura_tela - MARGEM_BORDA && ed->rato_y <= (float)altura_tela) {
+            mov_z = -((ed->rato_y - ((float)altura_tela - MARGEM_BORDA)) / MARGEM_BORDA);
+        }
+    }
+
+    if (valor_absoluto(mov_x) > 0.0f || valor_absoluto(mov_z) > 0.0f) {
+        float seno_g = matemática_seno(jogo->câmara.guinada);
+        float coss_g = matemática_cosseno(jogo->câmara.guinada);
+
+        Vetor3 frente_horiz  = { seno_g, 0.0f, coss_g };
+        Vetor3 direita_horiz = { coss_g, 0.0f, -seno_g };
+
+        Vetor3 deslocamento = vetor3_somar(
+            vetor3_escalar(direita_horiz, mov_x * VELOCIDADE_DESLOCAMENTO * delta_tempo),
+            vetor3_escalar(frente_horiz, mov_z * VELOCIDADE_DESLOCAMENTO * delta_tempo)
+        );
+        ed->alvo_câmara = vetor3_somar(ed->alvo_câmara, deslocamento);
+    }
+}
+
+static void atualizar_editor(EstadoJogo* jogo, float delta_tempo) {
     EstadoEditor* ed = &jogo->editor;
 
     jogo->tempo_decorrido += delta_tempo;
@@ -6489,25 +6587,10 @@ static void atualizar_editor(EstadoJogo* jogo, const bool* estado_teclado, float
         ed->temporizador_guardado = máximo(0.0f, ed->temporizador_guardado - delta_tempo);
     }
 
-    float avançar = 0.0f, lateral = 0.0f, vertical = 0.0f;
-    if (estado_teclado[SDL_SCANCODE_W])     avançar  += 1.0f;
-    if (estado_teclado[SDL_SCANCODE_S])     avançar  -= 1.0f;
-    if (estado_teclado[SDL_SCANCODE_D])     lateral  += 1.0f;
-    if (estado_teclado[SDL_SCANCODE_A])     lateral  -= 1.0f;
-    if (estado_teclado[SDL_SCANCODE_SPACE]) vertical += 1.0f;
-    if (estado_teclado[SDL_SCANCODE_LCTRL]) vertical -= 1.0f;
-
-    float g = jogo->câmara.guinada;
-    Vetor3 frente  = { matemática_seno(g), 0.0f, matemática_cosseno(g) };
-    Vetor3 direita = { matemática_cosseno(g), 0.0f, -matemática_seno(g) };
-
-    ed->cursor.x += (frente.x * avançar + direita.x * lateral) * VELOCIDADE_CURSOR * delta_tempo;
-    ed->cursor.z += (frente.z * avançar + direita.z * lateral) * VELOCIDADE_CURSOR * delta_tempo;
-    ed->cursor.y += vertical * VELOCIDADE_CURSOR * delta_tempo;
-
-    Entidade alvo_câmara = { .posição = ed->cursor };
-    atualizar_câmara(&jogo->câmara, alvo_câmara, POWERUP_NENHUM, delta_tempo);
-    editor_atualizar_alvo_raio(jogo);
+    Entidade foco_câmara = {
+        .posição = { ed->alvo_câmara.x, ed->altura_plano_construção, ed->alvo_câmara.z }
+    };
+    atualizar_câmara(&jogo->câmara, foco_câmara, POWERUP_NENHUM, delta_tempo);
 }
 
 static void processar_tecla_editor(
@@ -6680,11 +6763,11 @@ static void renderizar_hud_editor(Tela* tela, const EstadoJogo* jogo) {
         desenhar_retângulo_2d(tela, 222, 52, 36, 16, 0x06D6A0FF);
     }
 
-    int cx = tela->largura / 2;
-    int cy = tela->altura / 2;
-    uint32_t cor_mira = (ed->índice_alvo_raio >= 0) ? 0xFFD166FF : 0xF1FAEEAAu;
-    desenhar_retângulo_2d(tela, cx - 6, cy - 1, 12, 2, cor_mira);
-    desenhar_retângulo_2d(tela, cx - 1, cy - 6, 2, 12, cor_mira);
+    int cx = (int)ed->rato_x;
+    int cy = (int)ed->rato_y;
+    uint32_t cor_mira = (ed->índice_alvo_raio >= 0) ? 0xFFD166FF : 0x00F5D4FF;
+    desenhar_retângulo_2d(tela, cx - 8, cy - 1, 16, 2, cor_mira);
+    desenhar_retângulo_2d(tela, cx - 1, cy - 8, 2, 16, cor_mira);
 }
 
 void atualizar_jogo(
@@ -6699,7 +6782,7 @@ void atualizar_jogo(
     if (jogo->flash_dano > 0.0f) jogo->flash_dano = máximo(0.0f, jogo->flash_dano - 2.4f * delta_tempo);
 
     if (jogo->fase_atual == FASE_EDITOR) {
-        atualizar_editor(jogo, estado_teclado, delta_tempo);
+        atualizar_editor(jogo, delta_tempo);
         return;
     }
     if (jogo->fase_atual != FASE_A_JOGAR) {
@@ -7235,11 +7318,14 @@ static void processar_tecla_estado(
         if (jogo->fase_atual == FASE_A_JOGAR || jogo->fase_atual == FASE_MENU) {
             jogo->fase_atual = FASE_EDITOR;
             jogo->editor.cursor = jogo->jogador.posição;
+            jogo->editor.alvo_câmara = jogo->jogador.posição;
+            jogo->editor.altura_plano_construção = jogo->jogador.posição.y;
             jogo->editor.passo_grelha = 0.5f;
             jogo->editor.índice_selecionado = -1;
+            jogo->editor.a_rodar_câmara = false;
             jogo->editor.histórico_inicializado = false;
             editor_registar_histórico(jogo);
-            SDL_SetWindowRelativeMouseMode(janela, true);
+            SDL_SetWindowRelativeMouseMode(janela, false);
             tocar_som(áudio, SOM_INTERRUPTOR);
         } else if (jogo->fase_atual == FASE_EDITOR) {
             jogo->jogador.posição = jogo->editor.cursor;
@@ -7275,6 +7361,48 @@ static void executar_passo_simulação(
     }
 
     atualizar_áudio(áudio, dt_limitado);
+}
+
+static void processar_eventos_rato_editor(
+    const SDL_Event* evento,
+    EstadoJogo* jogo,
+    SistemaÁudio* áudio
+) {
+    EstadoEditor* ed = &jogo->editor;
+    if (evento->type == SDL_EVENT_MOUSE_MOTION) {
+        ed->rato_x = evento->motion.x;
+        ed->rato_y = evento->motion.y;
+        if (ed->a_rodar_câmara) {
+            constexpr float SENSIBILIDADE_ROTAÇÃO_EDITOR = 0.0012f;
+            jogo->câmara.guinada += evento->motion.xrel * SENSIBILIDADE_ROTAÇÃO_EDITOR;
+            jogo->câmara.arfagem -= evento->motion.yrel * SENSIBILIDADE_ROTAÇÃO_EDITOR;
+            jogo->câmara.arfagem = limitar(jogo->câmara.arfagem, -1.35f, 0.65f);
+        }
+    } else if (evento->type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+        ed->rato_x = evento->button.x;
+        ed->rato_y = evento->button.y;
+        if (evento->button.button == SDL_BUTTON_RIGHT) {
+            ed->a_rodar_câmara = true;
+        } else if (evento->button.button == SDL_BUTTON_LEFT) {
+            if (ed->índice_alvo_raio >= 0) {
+                ed->índice_selecionado    = ed->índice_alvo_raio;
+                ed->categoria_selecionada = ed->categoria_alvo_raio;
+                ed->categoria             = ed->categoria_alvo_raio;
+                tocar_som(áudio, SOM_CHAVE);
+            } else {
+                editor_inserir_elemento(jogo, áudio);
+            }
+        }
+    } else if (evento->type == SDL_EVENT_MOUSE_BUTTON_UP && evento->button.button == SDL_BUTTON_RIGHT) {
+        ed->a_rodar_câmara = false;
+    } else if (evento->type == SDL_EVENT_MOUSE_WHEEL) {
+        const bool* teclas = SDL_GetKeyboardState(NULL);
+        if (teclas[SDL_SCANCODE_LSHIFT] || teclas[SDL_SCANCODE_RSHIFT]) {
+            ed->altura_plano_construção += evento->wheel.y * 0.25f;
+        } else {
+            jogo->câmara.distância = limitar(jogo->câmara.distância - evento->wheel.y * 0.45f, 3.0f, 30.0f);
+        }
+    }
 }
 
 int main(void) {
@@ -7323,20 +7451,15 @@ int main(void) {
         const bool* estado_teclado = SDL_GetKeyboardState(NULL);
         SDL_Event evento;
         while (SDL_PollEvent(&evento)) {
-            if (evento.type == SDL_EVENT_MOUSE_MOTION && (jogo.fase_atual == FASE_A_JOGAR || jogo.fase_atual == FASE_EDITOR)) {
+            if (jogo.fase_atual == FASE_EDITOR) {
+                processar_eventos_rato_editor(&evento, &jogo, &áudio);
+            } else if (evento.type == SDL_EVENT_MOUSE_MOTION && jogo.fase_atual == FASE_A_JOGAR) {
                 constexpr float SENSIBILIDADE_RATO = 0.003f;
                 jogo.câmara.guinada += evento.motion.xrel * SENSIBILIDADE_RATO;
                 jogo.câmara.arfagem -= evento.motion.yrel * SENSIBILIDADE_RATO;
                 jogo.câmara.arfagem = limitar(jogo.câmara.arfagem, -1.35f, 0.65f);
             }
-            if (evento.type == SDL_EVENT_MOUSE_BUTTON_DOWN && jogo.fase_atual == FASE_EDITOR && evento.button.button == SDL_BUTTON_LEFT) {
-                if (jogo.editor.índice_alvo_raio >= 0) {
-                    jogo.editor.índice_selecionado    = jogo.editor.índice_alvo_raio;
-                    jogo.editor.categoria_selecionada = jogo.editor.categoria_alvo_raio;
-                    jogo.editor.categoria             = jogo.editor.categoria_alvo_raio;
-                    tocar_som(&áudio, SOM_CHAVE);
-                }
-            }
+
             if (evento.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
                 if (!redimensionar_tela(&tela, renderizador, &textura, &jogo, evento.window.data1, evento.window.data2)) {
                     a_correr = false;
@@ -7351,6 +7474,11 @@ int main(void) {
         }
 
         executar_passo_simulação(&jogo, estado_teclado, &áudio, &acumulador_tempo, delta_tempo);
+
+        if (jogo.fase_atual == FASE_EDITOR) {
+            editor_atualizar_borda_câmara(&jogo, tela.largura, tela.altura, delta_tempo);
+            editor_atualizar_alvo_raio(&jogo, tela.largura, tela.altura);
+        }
 
         if (tela.largura > 0 && tela.altura > 0 && textura) {
             renderizar_jogo(&tela, &jogo);
