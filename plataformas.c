@@ -542,6 +542,25 @@ typedef struct {
     float distância_quadrada;
 } ItemTransparente;
 
+typedef enum {
+    BOTÃO_EDITOR_NENHUM = 0,
+    BOTÃO_EDITOR_CATEGORIA_BASE = 100, // 100..108 correspondem às 9 categorias
+    BOTÃO_EDITOR_SUBTIPO_MENOS = 200,
+    BOTÃO_EDITOR_SUBTIPO_MAIS,
+    BOTÃO_EDITOR_PLANO_DESCER,
+    BOTÃO_EDITOR_PLANO_SUBIR,
+    BOTÃO_EDITOR_ZOOM_APROXIMAR,
+    BOTÃO_EDITOR_ZOOM_AFASTAR,
+    BOTÃO_EDITOR_GRELHA,
+    BOTÃO_EDITOR_DESFAZER,
+    BOTÃO_EDITOR_REFAZER,
+    BOTÃO_EDITOR_DUPLICAR,
+    BOTÃO_EDITOR_APAGAR,
+    BOTÃO_EDITOR_GUARDAR,
+    BOTÃO_EDITOR_CARREGAR,
+    BOTÃO_EDITOR_TESTAR,
+} AçãoBotãoEditor;
+
 // ============================================================================
 // 2. MATEMÁTICA SEM BIBLIOTECAS (Aproximações Polinomiais / Séries)
 // ============================================================================
@@ -6555,7 +6574,7 @@ static void editor_atualizar_borda_câmara(
         mov_x = (ed->rato_x - ((float)largura_tela - MARGEM_BORDA)) / MARGEM_BORDA;
     }
 
-    bool na_barra_hud = (ed->rato_x < 290.0f && ed->rato_y < 100.0f);
+    bool na_barra_hud = (ed->rato_x < 460.0f && ed->rato_y < 100.0f);
     if (!na_barra_hud) {
         if (ed->rato_y >= 0.0f && ed->rato_y < MARGEM_BORDA) {
             mov_z = ((MARGEM_BORDA - ed->rato_y) / MARGEM_BORDA);
@@ -6738,34 +6757,277 @@ static void renderizar_editor_3d(
     }
 }
 
+static bool editor_obter_retângulo_botão(
+    AçãoBotãoEditor ação,
+    int* out_x,
+    int* out_y,
+    int* out_largura,
+    int* out_altura
+) {
+    if (ação >= BOTÃO_EDITOR_CATEGORIA_BASE &&
+        ação < BOTÃO_EDITOR_CATEGORIA_BASE + (int)TOTAL_CATEGORIAS_EDITOR) {
+        int índice = (int)ação - (int)BOTÃO_EDITOR_CATEGORIA_BASE;
+        *out_x = 26 + índice * 30;
+        *out_y = 26;
+        *out_largura = 24;
+        *out_altura  = 18;
+        return true;
+    }
+
+    typedef struct {
+        AçãoBotãoEditor id;
+        int x, y, l, a;
+    } GeometriaBotão;
+
+    static constexpr GeometriaBotão BOTÕES[] = {
+        { BOTÃO_EDITOR_SUBTIPO_MENOS,   26, 54, 22, 22 },
+        { BOTÃO_EDITOR_SUBTIPO_MAIS,    86, 54, 22, 22 },
+        { BOTÃO_EDITOR_PLANO_DESCER,   122, 54, 22, 22 },
+        { BOTÃO_EDITOR_PLANO_SUBIR,    148, 54, 22, 22 },
+        { BOTÃO_EDITOR_ZOOM_APROXIMAR, 184, 54, 22, 22 },
+        { BOTÃO_EDITOR_ZOOM_AFASTAR,   210, 54, 22, 22 },
+        { BOTÃO_EDITOR_GRELHA,         246, 54, 24, 22 },
+        { BOTÃO_EDITOR_DESFAZER,       312, 26, 26, 22 },
+        { BOTÃO_EDITOR_REFAZER,        342, 26, 26, 22 },
+        { BOTÃO_EDITOR_DUPLICAR,       376, 26, 26, 22 },
+        { BOTÃO_EDITOR_APAGAR,         406, 26, 26, 22 },
+        { BOTÃO_EDITOR_GUARDAR,        312, 54, 36, 22 },
+        { BOTÃO_EDITOR_CARREGAR,       352, 54, 36, 22 },
+        { BOTÃO_EDITOR_TESTAR,         396, 54, 36, 22 },
+    };
+
+    for (size_t i = 0; i < sizeof(BOTÕES) / sizeof(BOTÕES[0]); i++) {
+        if (BOTÕES[i].id == ação) {
+            *out_x = BOTÕES[i].x;
+            *out_y = BOTÕES[i].y;
+            *out_largura = BOTÕES[i].l;
+            *out_altura  = BOTÕES[i].a;
+            return true;
+        }
+    }
+    return false;
+}
+
+static AçãoBotãoEditor editor_obter_botão_sob_rato(float rato_x, float rato_y) {
+    int mx = (int)rato_x;
+    int my = (int)rato_y;
+
+    for (int i = 0; i < (int)TOTAL_CATEGORIAS_EDITOR; i++) {
+        AçãoBotãoEditor ação = (AçãoBotãoEditor)((int)BOTÃO_EDITOR_CATEGORIA_BASE + i);
+        int bx, by, bl, ba;
+        if (editor_obter_retângulo_botão(ação, &bx, &by, &bl, &ba) &&
+            mx >= bx && mx < bx + bl && my >= by && my < by + ba) {
+            return ação;
+        }
+    }
+
+    static constexpr AçãoBotãoEditor AÇÕES[] = {
+        BOTÃO_EDITOR_SUBTIPO_MENOS, BOTÃO_EDITOR_SUBTIPO_MAIS,
+        BOTÃO_EDITOR_PLANO_DESCER, BOTÃO_EDITOR_PLANO_SUBIR,
+        BOTÃO_EDITOR_ZOOM_APROXIMAR, BOTÃO_EDITOR_ZOOM_AFASTAR,
+        BOTÃO_EDITOR_GRELHA, BOTÃO_EDITOR_DESFAZER, BOTÃO_EDITOR_REFAZER,
+        BOTÃO_EDITOR_DUPLICAR, BOTÃO_EDITOR_APAGAR,
+        BOTÃO_EDITOR_GUARDAR, BOTÃO_EDITOR_CARREGAR, BOTÃO_EDITOR_TESTAR
+    };
+
+    for (size_t i = 0; i < sizeof(AÇÕES) / sizeof(AÇÕES[0]); i++) {
+        int bx, by, bl, ba;
+        if (editor_obter_retângulo_botão(AÇÕES[i], &bx, &by, &bl, &ba) &&
+            mx >= bx && mx < bx + bl && my >= by && my < by + ba) {
+            return AÇÕES[i];
+        }
+    }
+    return BOTÃO_EDITOR_NENHUM;
+}
+
+static void editor_executar_ação_botão(
+    AçãoBotãoEditor ação,
+    EstadoJogo* jogo,
+    SistemaÁudio* áudio,
+    SDL_Window* janela
+) {
+    EstadoEditor* ed = &jogo->editor;
+
+    if (ação >= BOTÃO_EDITOR_CATEGORIA_BASE &&
+        ação < BOTÃO_EDITOR_CATEGORIA_BASE + (int)TOTAL_CATEGORIAS_EDITOR) {
+        ed->categoria = (CategoriaElementoEditor)((int)ação - (int)BOTÃO_EDITOR_CATEGORIA_BASE);
+        ed->subtipo = 0;
+        tocar_som(áudio, SOM_COLECIONÁVEL);
+        return;
+    }
+
+    switch (ação) {
+        case BOTÃO_EDITOR_SUBTIPO_MENOS:
+            ed->subtipo = (ed->subtipo > 0) ? (ed->subtipo - 1) : 8;
+            tocar_som(áudio, SOM_INTERRUPTOR);
+            break;
+        case BOTÃO_EDITOR_SUBTIPO_MAIS:
+            ed->subtipo++;
+            tocar_som(áudio, SOM_INTERRUPTOR);
+            break;
+        case BOTÃO_EDITOR_PLANO_DESCER:
+            ed->altura_plano_construção -= 0.5f;
+            tocar_som(áudio, SOM_ATERRAGEM);
+            break;
+        case BOTÃO_EDITOR_PLANO_SUBIR:
+            ed->altura_plano_construção += 0.5f;
+            tocar_som(áudio, SOM_ATERRAGEM);
+            break;
+        case BOTÃO_EDITOR_ZOOM_APROXIMAR:
+            jogo->câmara.distância = limitar(jogo->câmara.distância - 1.5f, 3.0f, 30.0f);
+            tocar_som(áudio, SOM_ATERRAGEM);
+            break;
+        case BOTÃO_EDITOR_ZOOM_AFASTAR:
+            jogo->câmara.distância = limitar(jogo->câmara.distância + 1.5f, 3.0f, 30.0f);
+            tocar_som(áudio, SOM_ATERRAGEM);
+            break;
+        case BOTÃO_EDITOR_GRELHA:
+            ed->grelha_ativa = !ed->grelha_ativa;
+            tocar_som(áudio, SOM_ATERRAGEM);
+            break;
+        case BOTÃO_EDITOR_DESFAZER:
+            editor_desfazer_ou_refazer(jogo, áudio, false);
+            break;
+        case BOTÃO_EDITOR_REFAZER:
+            editor_desfazer_ou_refazer(jogo, áudio, true);
+            break;
+        case BOTÃO_EDITOR_DUPLICAR:
+            editor_duplicar_selecionado(jogo, áudio);
+            break;
+        case BOTÃO_EDITOR_APAGAR:
+            if (ed->índice_selecionado >= 0) editor_remover_selecionado(jogo, áudio);
+            else editor_remover_último_elemento(jogo, áudio);
+            break;
+        case BOTÃO_EDITOR_GUARDAR:
+            guardar_nível_dinâmico(jogo);
+            ed->temporizador_guardado = 2.0f;
+            tocar_som(áudio, SOM_PONTO_CONTROLO);
+            break;
+        case BOTÃO_EDITOR_CARREGAR:
+            if (carregar_nível_dinâmico_ficheiro(jogo)) {
+                ed->histórico_inicializado = false;
+                editor_registar_histórico(jogo);
+                tocar_som(áudio, SOM_OBJETIVO);
+            }
+            break;
+        case BOTÃO_EDITOR_TESTAR:
+            jogo->jogador.posição = ed->cursor;
+            jogo->jogador.velocidade = (Vetor3){ 0.0f, 0.0f, 0.0f };
+            jogo->fase_atual = FASE_A_JOGAR;
+            SDL_SetWindowRelativeMouseMode(janela, true);
+            tocar_som(áudio, SOM_PONTO_CONTROLO);
+            break;
+        default:
+            break;
+    }
+}
+
+static void desenhar_botão_play_2d(Tela* tela, int cx, int cy, int raio, uint32_t cor) {
+    for (int dy = -raio; dy <= raio; dy++) {
+        int largura_linha = raio - (dy < 0 ? -dy : dy);
+        desenhar_retângulo_2d(tela, cx - raio / 2, cy + dy, largura_linha * 2, 1, cor);
+    }
+}
+
+static void desenhar_símbolo_botão_editor(
+    Tela* tela,
+    AçãoBotãoEditor ação,
+    int x, int y, int l, int a,
+    uint32_t cor
+) {
+    int cx = x + l / 2;
+    int cy = y + a / 2;
+
+    if (ação == BOTÃO_EDITOR_SUBTIPO_MENOS || ação == BOTÃO_EDITOR_ZOOM_AFASTAR) {
+        desenhar_retângulo_2d(tela, cx - 5, cy - 1, 10, 3, cor);
+    } else if (ação == BOTÃO_EDITOR_SUBTIPO_MAIS || ação == BOTÃO_EDITOR_ZOOM_APROXIMAR) {
+        desenhar_retângulo_2d(tela, cx - 5, cy - 1, 10, 3, cor);
+        desenhar_retângulo_2d(tela, cx - 1, cy - 5, 3, 10, cor);
+    } else if (ação == BOTÃO_EDITOR_PLANO_SUBIR) {
+        for (int i = 0; i < 5; i++) {
+            desenhar_retângulo_2d(tela, cx - i, cy - 3 + i, i * 2 + 1, 1, cor);
+        }
+    } else if (ação == BOTÃO_EDITOR_PLANO_DESCER) {
+        for (int i = 0; i < 5; i++) {
+            desenhar_retângulo_2d(tela, cx - i, cy + 3 - i, i * 2 + 1, 1, cor);
+        }
+    } else if (ação == BOTÃO_EDITOR_DESFAZER) {
+        desenhar_retângulo_2d(tela, cx - 5, cy - 1, 10, 3, cor);
+        desenhar_retângulo_2d(tela, cx - 5, cy - 4, 3, 9, cor);
+    } else if (ação == BOTÃO_EDITOR_REFAZER) {
+        desenhar_retângulo_2d(tela, cx - 5, cy - 1, 10, 3, cor);
+        desenhar_retângulo_2d(tela, cx + 3, cy - 4, 3, 9, cor);
+    } else if (ação == BOTÃO_EDITOR_DUPLICAR) {
+        desenhar_retângulo_2d(tela, cx - 5, cy - 5, 7, 7, cor);
+        desenhar_retângulo_2d(tela, cx - 1, cy - 1, 7, 7, cor);
+    } else if (ação == BOTÃO_EDITOR_APAGAR) {
+        for (int d = -4; d <= 4; d++) {
+            desenhar_retângulo_2d(tela, cx + d - 1, cy + d - 1, 3, 3, cor);
+            desenhar_retângulo_2d(tela, cx + d - 1, cy - d - 1, 3, 3, cor);
+        }
+    } else if (ação == BOTÃO_EDITOR_GUARDAR) {
+        desenhar_retângulo_2d(tela, cx - 7, cy - 6, 14, 12, cor);
+        desenhar_retângulo_2d(tela, cx - 4, cy - 6, 8, 4, 0x0B132BFF);
+    } else if (ação == BOTÃO_EDITOR_CARREGAR) {
+        desenhar_retângulo_2d(tela, cx - 7, cy - 3, 14, 9, cor);
+        desenhar_retângulo_2d(tela, cx - 7, cy - 6, 7, 3, cor);
+    } else if (ação == BOTÃO_EDITOR_TESTAR) {
+        desenhar_botão_play_2d(tela, cx, cy, 6, cor);
+    }
+}
+
 static void renderizar_hud_editor(Tela* tela, const EstadoJogo* jogo) {
     if (jogo->fase_atual != FASE_EDITOR) return;
 
     const EstadoEditor* ed = &jogo->editor;
+    AçãoBotãoEditor hover = editor_obter_botão_sob_rato(ed->rato_x, ed->rato_y);
 
-    desenhar_retângulo_2d(tela, 16, 16, 260, 74, 0x00F5D4FF);
-    desenhar_retângulo_2d(tela, 18, 18, 256, 70, 0x0B132BFF);
+    desenhar_retângulo_2d(tela, 16, 16, 428, 70, 0x00F5D4FF);
+    desenhar_retângulo_2d(tela, 18, 18, 424, 66, 0x0B132BFF);
+    desenhar_retângulo_2d(tela, 302, 22, 2, 58, 0x1D3557FF);
 
     for (int i = 0; i < (int)TOTAL_CATEGORIAS_EDITOR; i++) {
-        int bx = 26 + i * 26;
-        uint32_t cor = (i == (int)ed->categoria) ? 0xFFD166FF : 0x3A506BFF;
-        desenhar_retângulo_2d(tela, bx, 26, 20, 14, cor);
+        AçãoBotãoEditor id = (AçãoBotãoEditor)((int)BOTÃO_EDITOR_CATEGORIA_BASE + i);
+        int bx, by, bl, ba;
+        editor_obter_retângulo_botão(id, &bx, &by, &bl, &ba);
+
+        uint32_t cor = (i == (int)ed->categoria) ? 0xFFD166FF : ((hover == id) ? 0x4CC9F0FF : 0x3A506BFF);
+        desenhar_retângulo_2d(tela, bx, by, bl, ba, cor);
+        desenhar_dígito_2d(tela, i + 1, bx + 8, by + 4, 2, 0x0B132BFF);
     }
 
-    desenhar_número_2d(tela, ed->subtipo + 1, 26, 52, 3, 0x00F5D4FF);
-    desenhar_número_2d(tela, (int)(ed->índice_histórico + 1), 80, 52, 3, 0xFFD166FF);
-    desenhar_número_2d(tela, (int)ed->total_histórico, 125, 52, 3, 0x8D99AEFF);
+    desenhar_número_2d(tela, ed->subtipo + 1, 56, 58, 3, 0x00F5D4FF);
 
-    uint32_t cor_grelha = ed->grelha_ativa ? 0x06D6A0FF : 0xE63946FF;
-    desenhar_retângulo_2d(tela, 190, 52, 16, 16, cor_grelha);
+    static constexpr AçãoBotãoEditor CONTROLES[] = {
+        BOTÃO_EDITOR_SUBTIPO_MENOS, BOTÃO_EDITOR_SUBTIPO_MAIS,
+        BOTÃO_EDITOR_PLANO_DESCER, BOTÃO_EDITOR_PLANO_SUBIR,
+        BOTÃO_EDITOR_ZOOM_APROXIMAR, BOTÃO_EDITOR_ZOOM_AFASTAR,
+        BOTÃO_EDITOR_GRELHA, BOTÃO_EDITOR_DESFAZER, BOTÃO_EDITOR_REFAZER,
+        BOTÃO_EDITOR_DUPLICAR, BOTÃO_EDITOR_APAGAR,
+        BOTÃO_EDITOR_GUARDAR, BOTÃO_EDITOR_CARREGAR, BOTÃO_EDITOR_TESTAR
+    };
 
-    if (ed->temporizador_guardado > 0.0f) {
-        desenhar_retângulo_2d(tela, 222, 52, 36, 16, 0x06D6A0FF);
+    for (size_t i = 0; i < sizeof(CONTROLES) / sizeof(CONTROLES[0]); i++) {
+        AçãoBotãoEditor id = CONTROLES[i];
+        int bx, by, bl, ba;
+        editor_obter_retângulo_botão(id, &bx, &by, &bl, &ba);
+
+        uint32_t fundo = (hover == id) ? 0x2A9D8FFF : 0x1D3557FF;
+        if (id == BOTÃO_EDITOR_GRELHA) {
+            fundo = ed->grelha_ativa ? 0x06D6A0FF : 0xE63946FF;
+        } else if (id == BOTÃO_EDITOR_GUARDAR && ed->temporizador_guardado > 0.0f) {
+            fundo = 0x06D6A0FF;
+        } else if (id == BOTÃO_EDITOR_TESTAR) {
+            fundo = (hover == id) ? 0xFFD166FF : 0x06D6A0FF;
+        }
+
+        desenhar_retângulo_2d(tela, bx, by, bl, ba, fundo);
+        desenhar_símbolo_botão_editor(tela, id, bx, by, bl, ba, 0xF1FAEEFF);
     }
 
     int cx = (int)ed->rato_x;
     int cy = (int)ed->rato_y;
-    uint32_t cor_mira = (ed->índice_alvo_raio >= 0) ? 0xFFD166FF : 0x00F5D4FF;
+    uint32_t cor_mira = (hover != BOTÃO_EDITOR_NENHUM || ed->índice_alvo_raio >= 0) ? 0xFFD166FF : 0x00F5D4FF;
     desenhar_retângulo_2d(tela, cx - 8, cy - 1, 16, 2, cor_mira);
     desenhar_retângulo_2d(tela, cx - 1, cy - 8, 2, 16, cor_mira);
 }
@@ -6881,13 +7143,6 @@ static void escurecer_ecrã_2d(Tela* tela) {
         uint32_t g = ((c >> 16) & 0xFFu) >> 1;
         uint32_t b = ((c >>  8) & 0xFFu) >> 1;
         tela->píxeis[i] = (r << 24) | (g << 16) | (b << 8) | 0xFFu;
-    }
-}
-
-static void desenhar_botão_play_2d(Tela* tela, int cx, int cy, int raio, uint32_t cor) {
-    for (int dy = -raio; dy <= raio; dy++) {
-        int largura_linha = raio - (dy < 0 ? -dy : dy);
-        desenhar_retângulo_2d(tela, cx - raio / 2, cy + dy, largura_linha * 2, 1, cor);
     }
 }
 
@@ -7366,7 +7621,8 @@ static void executar_passo_simulação(
 static void processar_eventos_rato_editor(
     const SDL_Event* evento,
     EstadoJogo* jogo,
-    SistemaÁudio* áudio
+    SistemaÁudio* áudio,
+    SDL_Window* janela
 ) {
     EstadoEditor* ed = &jogo->editor;
     if (evento->type == SDL_EVENT_MOUSE_MOTION) {
@@ -7384,7 +7640,12 @@ static void processar_eventos_rato_editor(
         if (evento->button.button == SDL_BUTTON_RIGHT) {
             ed->a_rodar_câmara = true;
         } else if (evento->button.button == SDL_BUTTON_LEFT) {
-            if (ed->índice_alvo_raio >= 0) {
+            AçãoBotãoEditor botão = editor_obter_botão_sob_rato(ed->rato_x, ed->rato_y);
+            if (botão != BOTÃO_EDITOR_NENHUM) {
+                editor_executar_ação_botão(botão, jogo, áudio, janela);
+            } else if (ed->rato_x >= 16.0f && ed->rato_x <= 444.0f && ed->rato_y >= 16.0f && ed->rato_y <= 86.0f) {
+                return;
+            } else if (ed->índice_alvo_raio >= 0) {
                 ed->índice_selecionado    = ed->índice_alvo_raio;
                 ed->categoria_selecionada = ed->categoria_alvo_raio;
                 ed->categoria             = ed->categoria_alvo_raio;
@@ -7395,13 +7656,6 @@ static void processar_eventos_rato_editor(
         }
     } else if (evento->type == SDL_EVENT_MOUSE_BUTTON_UP && evento->button.button == SDL_BUTTON_RIGHT) {
         ed->a_rodar_câmara = false;
-    } else if (evento->type == SDL_EVENT_MOUSE_WHEEL) {
-        const bool* teclas = SDL_GetKeyboardState(NULL);
-        if (teclas[SDL_SCANCODE_LSHIFT] || teclas[SDL_SCANCODE_RSHIFT]) {
-            ed->altura_plano_construção += evento->wheel.y * 0.25f;
-        } else {
-            jogo->câmara.distância = limitar(jogo->câmara.distância - evento->wheel.y * 0.45f, 3.0f, 30.0f);
-        }
     }
 }
 
@@ -7452,7 +7706,7 @@ int main(void) {
         SDL_Event evento;
         while (SDL_PollEvent(&evento)) {
             if (jogo.fase_atual == FASE_EDITOR) {
-                processar_eventos_rato_editor(&evento, &jogo, &áudio);
+                processar_eventos_rato_editor(&evento, &jogo, &áudio, janela);
             } else if (evento.type == SDL_EVENT_MOUSE_MOTION && jogo.fase_atual == FASE_A_JOGAR) {
                 constexpr float SENSIBILIDADE_RATO = 0.003f;
                 jogo.câmara.guinada += evento.motion.xrel * SENSIBILIDADE_RATO;
