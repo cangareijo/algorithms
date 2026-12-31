@@ -75,6 +75,13 @@ typedef struct {
     uint32_t cor;
 } Tirolesa;
 
+typedef struct {
+    Vetor3 posição;
+    float alcance;
+    uint32_t cor;
+} Gancho;
+
+constexpr size_t MÁX_GANCHOS = 6;
 constexpr size_t MÁX_TIROLESAS = 4;
 
 typedef struct {
@@ -134,6 +141,12 @@ typedef struct {
     Vetor3 velocidade_esteira;
     int canal_portal;
     float tempo_recarga_portal;
+
+    bool no_gancho;
+    int índice_gancho;
+    float comprimento_corda;
+    float tempo_largar_gancho;
+    bool gancho_premido_antes;
 } Entidade;
 
 typedef enum {
@@ -481,6 +494,9 @@ typedef struct {
 
     PowerUp powerups[MÁX_POWERUPS];
     size_t total_powerups;
+
+    Gancho ganchos[MÁX_GANCHOS];
+    size_t total_ganchos;
 } DefiniçãoNível;
 
 typedef struct {
@@ -540,6 +556,9 @@ typedef struct {
     float flash_dano;
 
     EstadoEditor editor;
+
+    Gancho ganchos[MÁX_GANCHOS];
+    size_t total_ganchos;
 } EstadoJogo;
 
 typedef struct {
@@ -2057,6 +2076,197 @@ static void atualizar_agachamento(
     }
 }
 
+static inline int saltos_aéreos_máximos(TipoPowerUp powerup) {
+    return (powerup == POWERUP_SALTO_TRIPLO) ? 2 : 1;
+}
+
+static void emitir_partículas(
+    EstadoJogo* jogo,
+    Vetor3 origem,
+    Vetor3 direção_base,
+    size_t quantidade,
+    uint32_t cor
+) {
+    size_t emitidas = 0;
+
+    for (size_t i = 0; i < MÁX_PARTÍCULAS && emitidas < quantidade; i++) {
+        if (jogo->partículas[i].ativa) {
+            continue;
+        }
+
+        float rx = aleatório_simétrico(&jogo->semente_aleatória);
+        float ry = valor_absoluto(aleatório_simétrico(&jogo->semente_aleatória));
+        float rz = aleatório_simétrico(&jogo->semente_aleatória);
+
+        jogo->partículas[i] = (Partícula){
+            .posição = {
+                origem.x + rx * 0.25f,
+                origem.y,
+                origem.z + rz * 0.25f
+            },
+            .velocidade = {
+                direção_base.x + rx * 3.5f,
+                direção_base.y + 1.5f + ry * 3.0f,
+                direção_base.z + rz * 3.5f
+            },
+            .rotação         = { rx * PI, ry * PI, rz * PI },
+            .tamanho_inicial = 0.08f + ry * 0.05f,
+            .tempo_vida      = 0.35f + ry * 0.15f,
+            .duração_total   = 0.35f + ry * 0.15f,
+            .cor             = cor,
+            .ativa           = true
+        };
+        emitidas++;
+    }
+}
+
+static void atualizar_ganchos(
+    EstadoJogo* jogo,
+    const bool* estado_teclado,
+    SistemaÁudio* áudio,
+    float delta_tempo
+) {
+    Entidade* jog = &jogo->jogador;
+    bool tecla_gancho = estado_teclado[SDL_SCANCODE_E];
+    bool acabou_de_premir = tecla_gancho && !jog->gancho_premido_antes;
+    jog->gancho_premido_antes = tecla_gancho;
+
+    if (jog->tempo_largar_gancho > 0.0f) {
+        jog->tempo_largar_gancho = máximo(0.0f, jog->tempo_largar_gancho - delta_tempo);
+    }
+
+    if (jog->no_gancho) {
+        const Gancho* g = &jogo->ganchos[jog->índice_gancho];
+        if (!tecla_gancho || jog->no_chão) {
+            jog->no_gancho           = false;
+            jog->tempo_largar_gancho = 0.25f;
+            jog->velocidade.y        = máximo(jog->velocidade.y, 4.5f);
+            tocar_som(áudio, SOM_SALTO);
+            return;
+        }
+
+        float avançar = 0.0f, lateral = 0.0f;
+        if (estado_teclado[SDL_SCANCODE_W] || estado_teclado[SDL_SCANCODE_UP   ]) avançar += 1.0f;
+        if (estado_teclado[SDL_SCANCODE_S] || estado_teclado[SDL_SCANCODE_DOWN ]) avançar -= 1.0f;
+        if (estado_teclado[SDL_SCANCODE_D] || estado_teclado[SDL_SCANCODE_RIGHT]) lateral += 1.0f;
+        if (estado_teclado[SDL_SCANCODE_A] || estado_teclado[SDL_SCANCODE_LEFT ]) lateral -= 1.0f;
+
+        Vetor3 frente  = { matemática_seno(jogo->câmara.guinada), 0.0f, matemática_cosseno(jogo->câmara.guinada) };
+        Vetor3 direita = { matemática_cosseno(jogo->câmara.guinada), 0.0f, -matemática_seno(jogo->câmara.guinada) };
+        Vetor3 impulso = vetor3_somar(vetor3_escalar(frente, avançar), vetor3_escalar(direita, lateral));
+
+        jog->velocidade = vetor3_somar(jog->velocidade, vetor3_escalar(impulso, 18.0f * delta_tempo));
+        jog->velocidade = vetor3_escalar(jog->velocidade, 1.0f - 0.35f * delta_tempo);
+
+        Vetor3 para_âncora = vetor3_subtrair(g->posição, jog->posição);
+        float dist = raiz_quadrada(vetor3_produto_interno(para_âncora, para_âncora));
+        if (dist > 0.05f) {
+            Vetor3 dir_corda = vetor3_escalar(para_âncora, 1.0f / dist);
+            if (dist > jog->comprimento_corda) {
+                jog->posição = vetor3_subtrair(g->posição, vetor3_escalar(dir_corda, jog->comprimento_corda));
+                float vel_radial = vetor3_produto_interno(jog->velocidade, dir_corda);
+                if (vel_radial < 0.0f) {
+                    jog->velocidade = vetor3_subtrair(jog->velocidade, vetor3_escalar(dir_corda, vel_radial));
+                }
+            }
+            jog->guinada_visual = matemática_arco_tangente2(jog->velocidade.x, jog->velocidade.z);
+        }
+
+        jog->no_chão          = false;
+        jog->na_parede        = false;
+        jog->agarrado_borda   = false;
+        jog->a_planar         = false;
+        jog->saltos_restantes = saltos_aéreos_máximos(jogo->powerup_ativo);
+        return;
+    }
+
+    if (!acabou_de_premir || jog->tempo_largar_gancho > 0.0f || jog->na_tirolesa) {
+        return;
+    }
+
+    int melhor_índice = -1;
+    float melhor_dist = 1e9f;
+
+    for (size_t i = 0; i < jogo->total_ganchos; i++) {
+        const Gancho* g = &jogo->ganchos[i];
+        float alcance = (g->alcance > 0.5f) ? g->alcance : 11.5f;
+        Vetor3 delta = vetor3_subtrair(g->posição, jog->posição);
+        float dist = raiz_quadrada(vetor3_produto_interno(delta, delta));
+
+        if (dist >= 1.2f && dist <= alcance && g->posição.y > jog->posição.y - 0.5f && dist < melhor_dist) {
+            melhor_dist   = dist;
+            melhor_índice = (int)i;
+        }
+    }
+
+    if (melhor_índice >= 0) {
+        jog->no_gancho         = true;
+        jog->índice_gancho     = melhor_índice;
+        jog->comprimento_corda = melhor_dist * 0.92f;
+        jog->velocidade.y      = máximo(jog->velocidade.y, 3.5f);
+        emitir_partículas(jogo, jogo->ganchos[melhor_índice].posição, (Vetor3){ 0.0f, -1.5f, 0.0f }, 10, 0x00F5D4FF);
+        tocar_som(áudio, SOM_CHAVE);
+    }
+}
+
+static void renderizar_ganchos(
+    Tela* tela,
+    const EstadoJogo* jogo,
+    Matriz4 vista_projeção,
+    Vetor3 direção_luz
+) {
+    float rot = matemática_normalizar_ângulo(jogo->tempo_decorrido * 3.0f);
+
+    for (size_t i = 0; i < jogo->total_ganchos; i++) {
+        const Gancho* g = &jogo->ganchos[i];
+        uint32_t cor = (g->cor != 0) ? g->cor : 0x00F5D4FF;
+
+        Entidade âncora = {
+            .posição = g->posição,
+            .tamanho = { 0.36f, 0.36f, 0.36f },
+            .rotação = { rot, rot, 0.0f },
+            .cor     = cor
+        };
+        desenhar_octaedro(tela, âncora, vista_projeção, jogo->câmara.posição, direção_luz, jogo->cor_céu, TEXTURA_NENHUMA, 0.0f);
+
+        Vetor3 delta = vetor3_subtrair(g->posição, jogo->jogador.posição);
+        float alcance = (g->alcance > 0.5f) ? g->alcance : 11.5f;
+        if (!jogo->jogador.no_gancho && vetor3_produto_interno(delta, delta) <= alcance * alcance) {
+            Entidade mira = {
+                .posição = g->posição,
+                .tamanho = { 0.52f, 0.08f, 0.52f },
+                .rotação = { 0.0f, -rot * 1.5f, 0.0f },
+                .cor     = 0xFFD166FF
+            };
+            desenhar_caixa(tela, mira, vista_projeção, jogo->câmara.posição, direção_luz, jogo->cor_céu, TEXTURA_NENHUMA, 0.0f);
+        }
+    }
+
+    if (jogo->jogador.no_gancho && (size_t)jogo->jogador.índice_gancho < jogo->total_ganchos) {
+        const Gancho* g = &jogo->ganchos[jogo->jogador.índice_gancho];
+        Vetor3 origem_mão = {
+            jogo->jogador.posição.x,
+            jogo->jogador.posição.y + jogo->jogador.tamanho.y * 0.8f,
+            jogo->jogador.posição.z
+        };
+        Vetor3 delta = vetor3_subtrair(g->posição, origem_mão);
+        float comp = raiz_quadrada(vetor3_produto_interno(delta, delta));
+        if (comp > 0.05f) {
+            Vetor3 dir = vetor3_escalar(delta, 1.0f / comp);
+            float guinada = matemática_arco_tangente2(dir.x, dir.z);
+            float arfagem = -matemática_arco_tangente2(dir.y, raiz_quadrada(dir.x * dir.x + dir.z * dir.z));
+
+            Entidade corda = {
+                .posição = vetor3_escalar(vetor3_somar(origem_mão, g->posição), 0.5f),
+                .tamanho = { 0.045f, 0.045f, comp * 0.5f },
+                .rotação = { arfagem, guinada, 0.0f },
+                .cor     = 0xF1FAEEFF
+            };
+            desenhar_caixa(tela, corda, vista_projeção, jogo->câmara.posição, direção_luz, jogo->cor_céu, TEXTURA_NENHUMA, 0.0f);
+        }
+    }
+}
+
 static void atualizar_movimento_horizontal(
     Entidade* jogador,
     const bool* estado_teclado,
@@ -2086,6 +2296,7 @@ static void atualizar_movimento_horizontal(
     }
 
     if (jogador->na_tirolesa) return;
+    if (jogador->no_gancho) return;
 
     if (jogador->agarrado_borda) {
         atualizar_movimento_borda(jogador, estado_teclado, áudio, delta_tempo);
@@ -2341,46 +2552,6 @@ void atualizar_plataformas(Entidade* plataformas, size_t total_plataformas, floa
         if (plat->tempo_recarga_portal > 0.0f) {
             plat->tempo_recarga_portal = máximo(0.0f, plat->tempo_recarga_portal - delta_tempo);
         }
-    }
-}
-
-static void emitir_partículas(
-    EstadoJogo* jogo,
-    Vetor3 origem,
-    Vetor3 direção_base,
-    size_t quantidade,
-    uint32_t cor
-) {
-    size_t emitidas = 0;
-
-    for (size_t i = 0; i < MÁX_PARTÍCULAS && emitidas < quantidade; i++) {
-        if (jogo->partículas[i].ativa) {
-            continue;
-        }
-
-        float rx = aleatório_simétrico(&jogo->semente_aleatória);
-        float ry = valor_absoluto(aleatório_simétrico(&jogo->semente_aleatória));
-        float rz = aleatório_simétrico(&jogo->semente_aleatória);
-
-        jogo->partículas[i] = (Partícula){
-            .posição = {
-                origem.x + rx * 0.25f,
-                origem.y,
-                origem.z + rz * 0.25f
-            },
-            .velocidade = {
-                direção_base.x + rx * 3.5f,
-                direção_base.y + 1.5f + ry * 3.0f,
-                direção_base.z + rz * 3.5f
-            },
-            .rotação         = { rx * PI, ry * PI, rz * PI },
-            .tamanho_inicial = 0.08f + ry * 0.05f,
-            .tempo_vida      = 0.35f + ry * 0.15f,
-            .duração_total   = 0.35f + ry * 0.15f,
-            .cor             = cor,
-            .ativa           = true
-        };
-        emitidas++;
     }
 }
 
@@ -2891,10 +3062,6 @@ static void aplicar_dinâmica_superfície(
     }
 }
 
-static inline int saltos_aéreos_máximos(TipoPowerUp powerup) {
-    return (powerup == POWERUP_SALTO_TRIPLO) ? 2 : 1;
-}
-
 static bool tentar_agarrar_borda(
     Entidade* jogador,
     const Entidade* plat,
@@ -3134,7 +3301,17 @@ static void atualizar_salto(
         }
         return;
     }
-
+    if (jogador->no_gancho) {
+        if (acabou_de_premir_salto) {
+            jogador->no_gancho           = false;
+            jogador->tempo_largar_gancho = 0.25f;
+            jogador->velocidade.y        = FORÇA_SALTO * 1.05f;
+            jogador->a_saltar            = true;
+            jogador->saltos_restantes    = max_saltos;
+            tocar_som(áudio, SOM_SALTO_DUPLO);
+        }
+        return;
+    }
     if (jogador->agarrado_borda) {
         if (acabou_de_premir_salto) {
             jogador->agarrado_borda     = false;
@@ -3592,8 +3769,37 @@ static void renderizar_hud(Tela* tela, const EstadoJogo* jogo) {
     desenhar_retângulo_2d(tela, x_painel + 12, 26, 12, 16, 0xFFD166FF);
     desenhar_número_2d(tela, (int)jogo->nível_atual + 1, x_painel + 34, 26, 3, 0xF1FAEEFF);
 }
-
 static constexpr DefiniçãoNível NÍVEL_1 = {
+    .posição_inicial  = { 0.0f, 1.5f, 0.0f },
+    .posição_objetivo = { 0.0f, 5.2f, 44.0f },
+    .cor_céu          = 0x7EC8E3FF,
+    .total_plataformas = 5,
+    .plataformas = {
+        { .posição = { 0.0f, 0.0f,  4.0f }, .tamanho = { 4.5f, 0.5f, 6.0f }, .cor = 0x52B788FF, .tipo = PLATAFORMA_NORMAL   },
+        { .posição = { 0.0f, 0.5f, 14.0f }, .tamanho = { 3.8f, 0.5f, 3.8f }, .cor = 0x74C69DFF, .tipo = PLATAFORMA_NORMAL   },
+        { .posição = { 0.0f, 0.8f, 22.0f }, .tamanho = { 2.5f, 0.4f, 2.5f }, .cor = 0xF77F00FF, .tipo = PLATAFORMA_ELÁSTICA },
+        { .posição = { 0.0f, 3.5f, 30.0f }, .tamanho = { 4.0f, 0.5f, 4.0f }, .cor = 0x457B9DFF, .tipo = PLATAFORMA_NORMAL   },
+        { .posição = { 0.0f, 4.0f, 43.0f }, .tamanho = { 4.5f, 0.5f, 4.5f }, .cor = 0x52B788FF, .tipo = PLATAFORMA_NORMAL   }
+    },
+    .total_inimigos = 1,
+    .inimigos = {
+        { .tipo = INIMIGO_PATRULHA, .ponto_inicial = { -2.5f, 4.5f, 30.0f }, .ponto_final = { 2.5f, 4.5f, 30.0f }, .tamanho = { 0.48f, 0.48f, 0.48f }, .velocidade = 1.6f, .direção = 1 }
+    },
+    .total_colecionáveis = 4,
+    .colecionáveis = {
+        { .posição_base = { 0.0f, 1.3f,  8.0f }, .valor_pontos = 100, .fase_flutuação = 0.0f },
+        { .posição_base = { 0.0f, 1.8f, 14.0f }, .valor_pontos = 100, .fase_flutuação = 1.0f },
+        { .posição_base = { 0.0f, 4.2f, 22.0f }, .valor_pontos = 200, .fase_flutuação = 2.0f },
+        { .posição_base = { 0.0f, 6.2f, 36.5f }, .valor_pontos = 300, .fase_flutuação = 3.0f }
+    },
+    .total_ganchos = 1,
+    .ganchos = {
+        { .posição = { 0.0f, 8.5f, 36.5f }, .alcance = 11.5f, .cor = 0x00F5D4FF }
+    }
+};
+
+
+static constexpr DefiniçãoNível NÍVEL_2 = {
     .posição_inicial  = { 0.0f,  2.0f,  0.0f },
     .posição_objetivo = { 0.0f, 19.5f, 64.5f },
     .cor_céu          = 0x240046FF, // Crepúsculo púrpura profundo
@@ -3681,7 +3887,7 @@ static constexpr DefiniçãoNível NÍVEL_1 = {
     },
 };
 
-static constexpr DefiniçãoNível NÍVEL_2 = {
+static constexpr DefiniçãoNível NÍVEL_3 = {
     .posição_inicial  = { 0.0f,  2.0f,  0.0f },
     .posição_objetivo = { 0.0f, 16.5f, 70.5f },
     .cor_céu          = 0x0B132BFF, // Céu noturno estrelado
@@ -3768,7 +3974,7 @@ static constexpr DefiniçãoNível NÍVEL_2 = {
     },
 };
 
-static constexpr DefiniçãoNível NÍVEL_3 = {
+static constexpr DefiniçãoNível NÍVEL_4 = {
     .posição_inicial  = { 0.0f,  1.5f,  0.0f },
     .posição_objetivo = { 0.0f, 17.5f, 57.6f },
     .cor_céu          = 0x3D1E4DFF,
@@ -3839,7 +4045,7 @@ static constexpr DefiniçãoNível NÍVEL_3 = {
     },
 };
 
-static constexpr DefiniçãoNível NÍVEL_4 = {
+static constexpr DefiniçãoNível NÍVEL_5 = {
     .posição_inicial  = { 0.0f,  2.0f,  0.0f },
     .posição_objetivo = { 0.0f, 13.5f, 74.0f },
     .cor_céu          = 0x2B2D42FF,
@@ -3895,66 +4101,6 @@ static constexpr DefiniçãoNível NÍVEL_4 = {
     .powerups = {
         { .tipo = POWERUP_INVENCIBILIDADE, .posição_base = {  0.0f,  2.2f, 23.0f }, .duração_efeito = 8.0f },
         { .tipo = POWERUP_SALTO_TRIPLO,    .posição_base = { -6.5f, 10.0f, 30.0f }, .duração_efeito = 9.0f }
-    },
-};
-
-static constexpr DefiniçãoNível NÍVEL_5 = {
-    .posição_inicial  = { 0.0f, 2.0f,  0.0f },
-    .posição_objetivo = { 0.0f, 9.2f, 45.2f },
-    .cor_céu          = 0x1B4332FF,
-    .total_plataformas = 15,
-    .plataformas = {
-        { .posição = {  0.0f,  0.0f,  0.0f }, .tamanho = { 3.2f, 0.5f, 3.2f  }, .cor = 0x264653FF },
-        { .tipo = PLATAFORMA_GELO,        .posição      = {  0.0f, -1.2f,  6.8f }, .tamanho = { 2.2f, 0.4f, 4.2f  }, .rotação = { 0.24f, 0.0f, 0.0f }, .cor = 0xA8DADCFF },
-        { .tipo = PLATAFORMA_ELÁSTICA,    .posição      = {  0.0f, -2.2f, 13.0f }, .tamanho = { 1.8f, 0.5f, 1.8f  }, .cor = 0xF77F00FF },
-        { .posição = {  0.0f,  3.2f, 19.5f }, .tamanho = { 3.4f, 0.4f, 1.4f  }, .velocidade_angular = { 0.0f, 1.55f, 0.0f }, .cor = 0xE76F51FF },
-        { .posição = {  0.0f,  3.8f, 26.0f }, .tamanho = { 3.2f, 0.5f, 2.8f  }, .cor = 0x2A9D8FFF },
-        { .tipo = PLATAFORMA_FRÁGIL,      .posição_base = { -5.5f,  4.4f, 26.0f }, .tamanho = { 1.7f, 0.4f, 1.7f  }, .cor = 0xBC6C25FF },
-        { .posição = { -9.5f,  5.2f, 26.0f }, .tamanho = { 2.0f, 0.5f, 2.0f  }, .cor = 0x355070FF },
-        { .tipo = PLATAFORMA_CÍCLICA,     .posição_base = {  5.2f,  4.6f, 26.0f }, .tamanho = { 1.6f, 0.4f, 1.6f  }, .cor = 0x9B5DE5FF, .duração_visível = 2.1f, .duração_oculta = 1.5f, .desfasamento_ciclo = 0.0f },
-        { .posição = {  9.5f,  5.6f, 26.0f }, .tamanho = { 2.0f, 0.5f, 2.0f  }, .cor = 0x355070FF },
-        { .tipo = PLATAFORMA_INTERRUPTOR, .posição_base = {  0.0f,  5.2f, 31.2f }, .tamanho = { 1.8f, 0.4f, 1.8f  }, .cor = 0x00F5D4FF, .canal_interruptor = 1, .destruída = true },
-        { .tipo = PLATAFORMA_INTERRUPTOR, .posição_base = {  0.0f,  6.4f, 36.2f }, .tamanho = { 1.8f, 0.4f, 1.8f  }, .cor = 0x00F5D4FF, .canal_interruptor = 1, .destruída = true },
-        { .posição = {  0.0f,  7.6f, 42.5f }, .tamanho = { 3.6f, 0.5f, 4.6f  }, .cor = 0x1D3557FF },
-        { .tipo = PLATAFORMA_FECHADURA,   .posição      = {  0.0f,  9.6f, 40.2f }, .tamanho = { 3.4f, 1.5f, 0.35f }, .cor = 0xFFD166FF, .canal_fechadura = 1 },
-        { .tipo = PLATAFORMA_FECHADURA,   .posição      = {  0.0f,  9.6f, 42.6f }, .tamanho = { 3.4f, 1.5f, 0.35f }, .cor = 0x00F5D4FF, .canal_fechadura = 2 },
-        { .posição = {  4.8f,  8.2f, 36.2f }, .tamanho = { 0.8f, 0.8f, 0.8f  }, .cor = 0x2B2D42FF }
-    },
-    .total_chaves = 2,
-    .chaves = {
-        { .posição_base = { -9.5f, 6.6f, 26.0f }, .canal_fechadura = 1, .cor = 0xFFD166FF },
-        { .posição_base = {  9.5f, 7.0f, 26.0f }, .canal_fechadura = 2, .cor = 0x00F5D4FF }
-    },
-    .total_colecionáveis = 6,
-    .colecionáveis = {
-        { .posição_base = {  0.0f, 0.2f,  6.8f }, .valor_pontos = 200, .fase_flutuação = 0.0f },
-        { .posição_base = {  0.0f, 4.6f, 19.5f }, .valor_pontos = 250, .fase_flutuação = 1.0f },
-        { .posição_base = { -9.5f, 7.8f, 26.0f }, .valor_pontos = 350, .fase_flutuação = 2.0f },
-        { .posição_base = {  9.5f, 8.2f, 26.0f }, .valor_pontos = 350, .fase_flutuação = 3.0f },
-        { .posição_base = {  0.0f, 7.6f, 36.2f }, .valor_pontos = 300, .fase_flutuação = 4.0f },
-        { .posição_base = {  0.0f, 8.9f, 41.4f }, .valor_pontos = 500, .fase_flutuação = 5.0f }
-    },
-    .total_inimigos = 2,
-    .inimigos = {
-        { .tipo = INIMIGO_ESCUDO,   .ponto_inicial = { -2.4f, 4.75f, 25.0f }, .ponto_final = { 2.4f, 4.75f, 25.0f }, .tamanho = { 0.48f, 0.48f, 0.48f }, .velocidade = 1.5f, .direção = 1 },
-        { .tipo = INIMIGO_BLINDADO, .ponto_inicial = { -2.6f, 8.55f, 44.0f }, .ponto_final = { 2.6f, 8.55f, 44.0f }, .tamanho = { 0.50f, 0.50f, 0.50f }, .velocidade = 1.6f, .direção = -1 }
-    },
-    .total_interruptores = 1,
-    .interruptores = {
-        { .posição = { 0.0f, 4.45f, 27.6f }, .tamanho_base = { 0.85f, 0.15f, 0.85f }, .canal_alvo = 1, .duração_ativa = 7.5f }
-    },
-    .total_pontos_controlo = 1,
-    .pontos_controlo = {
-        { .posição = { -2.2f, 4.42f, 27.5f }, .posição_renascimento = { -1.2f, 5.8f, 26.5f } }
-    },
-    .total_canhões = 1,
-    .canhões = {
-        { .posição = { 4.8f, 9.45f, 36.2f }, .direção_disparo = { -1.0f, 0.0f, 0.0f }, .intervalo_disparo = 2.0f, .desfasamento_inicial = 0.5f, .velocidade_projétil = 7.8f, .duração_projétil = 1.4f }
-    },
-    .total_powerups = 2,
-    .powerups = {
-        { .tipo = POWERUP_VELOCIDADE,      .posição_base = { 0.0f, 5.0f, 26.0f }, .duração_efeito = 8.0f },
-        { .tipo = POWERUP_INVENCIBILIDADE, .posição_base = { 0.0f, 8.8f, 42.5f }, .duração_efeito = 8.0f }
     },
 };
 
@@ -5233,6 +5379,11 @@ void carregar_nível(EstadoJogo* jogo, size_t índice_nível) {
     jogo->total_tirolesas = def->total_tirolesas;
     for (size_t i = 0; i < def->total_tirolesas; i++) {
         jogo->tirolesas[i] = def->tirolesas[i];
+    }
+
+    jogo->total_ganchos = def->total_ganchos;
+    for (size_t i = 0; i < def->total_ganchos; i++) {
+        jogo->ganchos[i] = def->ganchos[i];
     }
 
     for (size_t i = 0; i < MÁX_PARTÍCULAS; i++) {
@@ -7480,6 +7631,7 @@ void atualizar_jogo(
     atualizar_interruptores(jogo, áudio, dt_mundo);
     atualizar_plataformas(jogo->plataformas, jogo->total_plataformas, tempo_congelado ? 0.0f : jogo->tempo_decorrido, dt_mundo);
     atualizar_física(&jogo->jogador, estado_teclado, jogo->plataformas, jogo->total_plataformas, jogo->câmara.guinada, jogo->powerup_ativo, áudio, delta_tempo);
+    atualizar_ganchos(jogo, estado_teclado, áudio, delta_tempo);
     atualizar_tirolesas(jogo, áudio, delta_tempo);
     atualizar_ventoinhas(jogo, delta_tempo);
     atualizar_powerups(jogo, áudio, delta_tempo);
@@ -7898,6 +8050,7 @@ void renderizar_jogo(Tela* tela, const EstadoJogo* jogo) {
     renderizar_ventoinhas(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
     renderizar_interruptores(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
     renderizar_tirolesas(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
+    renderizar_ganchos(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
     renderizar_powerups(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
 
     renderizar_jogador(tela, jogo, vista_projeção, DIREÇÃO_LUZ);
