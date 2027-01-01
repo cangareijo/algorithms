@@ -438,6 +438,8 @@ typedef struct {
 typedef enum {
     ARRASTO_NENHUM = 0,
     ARRASTO_PLANO_XZ,
+    ARRASTO_PONTO_INICIAL,
+    ARRASTO_PONTO_FINAL,
 } ModoArrastoEditor;
 
 typedef struct {
@@ -458,6 +460,7 @@ typedef struct {
     float altura_plano_construção;
     ModoArrastoEditor modo_arrasto;
     ModoArrastoEditor pega_sob_rato;
+    ModoArrastoEditor ponto_secundário_alvo;
     Vetor3 ponto_início_arrasto;
     Vetor3 pos_início_arrasto;
     Vetor3 tam_início_arrasto;
@@ -6567,10 +6570,64 @@ static void editor_aplicar_posição_elemento(
     }
 }
 
+static bool editor_obter_pontos_secundários(
+    const EstadoJogo* jogo,
+    CategoriaElementoEditor cat,
+    int índice,
+    Vetor3* out_inicial,
+    Vetor3* out_final
+) {
+    if (índice < 0) return false;
+    if (cat == ELEMENTO_TIROLESA && (size_t)índice < jogo->total_tirolesas) {
+        *out_inicial = jogo->tirolesas[índice].ponto_inicial;
+        *out_final   = jogo->tirolesas[índice].ponto_final;
+        return true;
+    }
+    if (cat == ELEMENTO_INIMIGO && (size_t)índice < jogo->total_inimigos) {
+        TipoInimigo t = jogo->inimigos[índice].tipo;
+        if (t == INIMIGO_PATRULHA || t == INIMIGO_SALTADOR || t == INIMIGO_ESCUDO ||
+            t == INIMIGO_BLINDADO || t == INIMIGO_BOMBARDEIRO) {
+            *out_inicial = jogo->inimigos[índice].ponto_inicial;
+            *out_final   = jogo->inimigos[índice].ponto_final;
+            return true;
+        }
+    }
+    if (cat == ELEMENTO_PONTO_CONTROLO && (size_t)índice < jogo->total_pontos_controlo) {
+        *out_inicial = jogo->pontos_controlo[índice].posição;
+        *out_final   = jogo->pontos_controlo[índice].posição_renascimento;
+        return true;
+    }
+    return false;
+}
+
+static void editor_aplicar_ponto_secundário(
+    EstadoJogo* jogo,
+    CategoriaElementoEditor cat,
+    int idx,
+    ModoArrastoEditor modo,
+    Vetor3 nova_pos
+) {
+    if (cat == ELEMENTO_TIROLESA && (size_t)idx < jogo->total_tirolesas) {
+        if (modo == ARRASTO_PONTO_INICIAL) jogo->tirolesas[idx].ponto_inicial = nova_pos;
+        else if (modo == ARRASTO_PONTO_FINAL) jogo->tirolesas[idx].ponto_final = nova_pos;
+    } else if (cat == ELEMENTO_INIMIGO && (size_t)idx < jogo->total_inimigos) {
+        if (modo == ARRASTO_PONTO_INICIAL) {
+            jogo->inimigos[idx].ponto_inicial = nova_pos;
+            jogo->inimigos[idx].posição = nova_pos;
+        } else if (modo == ARRASTO_PONTO_FINAL) {
+            jogo->inimigos[idx].ponto_final = nova_pos;
+        }
+    } else if (cat == ELEMENTO_PONTO_CONTROLO && (size_t)idx < jogo->total_pontos_controlo) {
+        if (modo == ARRASTO_PONTO_FINAL) {
+            jogo->pontos_controlo[idx].posição_renascimento = nova_pos;
+        }
+    }
+}
+
 static void editor_processar_arrasto_ativo(EstadoJogo* jogo, Vetor3 origem_raio, Vetor3 dir_raio) {
     EstadoEditor* ed = &jogo->editor;
     int idx = ed->índice_selecionado;
-    if (ed->modo_arrasto != ARRASTO_PLANO_XZ || idx < 0) return;
+    if (ed->modo_arrasto == ARRASTO_NENHUM || idx < 0) return;
 
     Vetor3 atual = editor_projetar_raio_no_plano_y(
         origem_raio, dir_raio, ed->ponto_início_arrasto.y, ed->ponto_início_arrasto
@@ -6583,7 +6640,11 @@ static void editor_processar_arrasto_ativo(EstadoJogo* jogo, Vetor3 origem_raio,
         editor_alinhar_grelha(ed, ed->pos_início_arrasto.z + delta.z)
     };
 
-    editor_aplicar_posição_elemento(jogo, ed->categoria_selecionada, idx, nova_pos);
+    if (ed->modo_arrasto == ARRASTO_PLANO_XZ) {
+        editor_aplicar_posição_elemento(jogo, ed->categoria_selecionada, idx, nova_pos);
+    } else {
+        editor_aplicar_ponto_secundário(jogo, ed->categoria_selecionada, idx, ed->modo_arrasto, nova_pos);
+    }
     ed->houve_alteração_arrasto = true;
 }
 
@@ -6594,8 +6655,15 @@ static void editor_iniciar_arrasto(
     int altura_tela
 ) {
     EstadoEditor* ed = &jogo->editor;
-    Vetor3 pos, tam, rot;
-    if (!editor_obter_caixa_elemento(jogo, ed->categoria_selecionada, ed->índice_selecionado, &pos, &tam, &rot)) {
+    Vetor3 pos = { 0 }, tam = { 0 }, rot = { 0 };
+
+    if (modo == ARRASTO_PONTO_INICIAL || modo == ARRASTO_PONTO_FINAL) {
+        Vetor3 p_ini, p_fim;
+        if (!editor_obter_pontos_secundários(jogo, ed->categoria_selecionada, ed->índice_selecionado, &p_ini, &p_fim)) {
+            return;
+        }
+        pos = (modo == ARRASTO_PONTO_INICIAL) ? p_ini : p_fim;
+    } else if (!editor_obter_caixa_elemento(jogo, ed->categoria_selecionada, ed->índice_selecionado, &pos, &tam, &rot)) {
         return;
     }
 
@@ -6610,16 +6678,59 @@ static void editor_iniciar_arrasto(
     ed->ponto_início_arrasto    = editor_projetar_raio_no_plano_y(origem, dir, pos.y, pos);
 }
 
+static bool editor_testar_pegas_secundárias(
+    const EstadoJogo* jogo,
+    Vetor3 origem,
+    Vetor3 dir,
+    ModoArrastoEditor* out_pega,
+    float* out_dist
+) {
+    const EstadoEditor* ed = &jogo->editor;
+    Vetor3 p_ini, p_fim;
+    if (!editor_obter_pontos_secundários(jogo, ed->categoria_selecionada, ed->índice_selecionado, &p_ini, &p_fim)) {
+        return false;
+    }
+
+    Vetor3 tam_pega = { 0.34f, 0.34f, 0.34f };
+    Vetor3 rot_nula = { 0.0f, 0.0f, 0.0f };
+    float d_ini = 120.0f, d_fim = 120.0f;
+    bool hit_ini = (ed->categoria_selecionada != ELEMENTO_PONTO_CONTROLO) &&
+                   intersetar_raio_obb(origem, dir, p_ini, tam_pega, rot_nula, &d_ini);
+    bool hit_fim = intersetar_raio_obb(origem, dir, p_fim, tam_pega, rot_nula, &d_fim);
+
+    if (hit_ini && (!hit_fim || d_ini <= d_fim)) {
+        *out_pega = ARRASTO_PONTO_INICIAL;
+        *out_dist = d_ini;
+        return true;
+    }
+    if (hit_fim) {
+        *out_pega = ARRASTO_PONTO_FINAL;
+        *out_dist = d_fim;
+        return true;
+    }
+    return false;
+}
+
 static void editor_atualizar_alvo_raio(EstadoJogo* jogo, int largura_tela, int altura_tela) {
     EstadoEditor* ed = &jogo->editor;
-    ed->índice_alvo_raio = -1;
-    ed->pega_sob_rato    = ARRASTO_NENHUM;
+    ed->índice_alvo_raio      = -1;
+    ed->pega_sob_rato         = ARRASTO_NENHUM;
+    ed->ponto_secundário_alvo = ARRASTO_NENHUM;
 
     Vetor3 origem, dir;
     editor_calcular_raio_ecrã(jogo, largura_tela, altura_tela, &origem, &dir);
 
     if (ed->modo_arrasto != ARRASTO_NENHUM) {
         editor_processar_arrasto_ativo(jogo, origem, dir);
+        return;
+    }
+
+    float dist_pega = 120.0f;
+    ModoArrastoEditor pega = ARRASTO_NENHUM;
+    if (editor_testar_pegas_secundárias(jogo, origem, dir, &pega, &dist_pega)) {
+        ed->ponto_secundário_alvo = pega;
+        ed->pega_sob_rato         = pega;
+        ed->cursor                = vetor3_somar(origem, vetor3_escalar(dir, dist_pega));
         return;
     }
 
@@ -6659,6 +6770,56 @@ static void editor_atualizar_alvo_raio(EstadoJogo* jogo, int largura_tela, int a
     ponto_cursor.y = editor_alinhar_grelha(ed, ponto_cursor.y);
     ponto_cursor.z = editor_alinhar_grelha(ed, ponto_cursor.z);
     ed->cursor = ponto_cursor;
+}
+
+static void renderizar_pegas_secundárias_editor(
+    Tela* tela,
+    const EstadoJogo* jogo,
+    Matriz4 vista_projeção,
+    Vetor3 direção_luz
+) {
+    const EstadoEditor* ed = &jogo->editor;
+    Vetor3 p_ini, p_fim;
+    if (!editor_obter_pontos_secundários(jogo, ed->categoria_selecionada, ed->índice_selecionado, &p_ini, &p_fim)) {
+        return;
+    }
+
+    float rot = matemática_normalizar_ângulo(jogo->tempo_decorrido * 3.0f);
+
+    if (ed->categoria_selecionada != ELEMENTO_PONTO_CONTROLO) {
+        bool hover_ini = (ed->ponto_secundário_alvo == ARRASTO_PONTO_INICIAL || ed->modo_arrasto == ARRASTO_PONTO_INICIAL);
+        Entidade pega_ini = {
+            .posição = p_ini,
+            .tamanho = hover_ini ? (Vetor3){ 0.34f, 0.34f, 0.34f } : (Vetor3){ 0.26f, 0.26f, 0.26f },
+            .rotação = { 0.0f, rot, 0.0f },
+            .cor     = hover_ini ? 0xFFFFFFFF : 0x06D6A0FF
+        };
+        desenhar_octaedro(tela, pega_ini, vista_projeção, jogo->câmara.posição, direção_luz, jogo->cor_céu, TEXTURA_NENHUMA, 0.0f);
+    }
+
+    bool hover_fim = (ed->ponto_secundário_alvo == ARRASTO_PONTO_FINAL || ed->modo_arrasto == ARRASTO_PONTO_FINAL);
+    Entidade pega_fim = {
+        .posição = p_fim,
+        .tamanho = hover_fim ? (Vetor3){ 0.34f, 0.34f, 0.34f } : (Vetor3){ 0.26f, 0.26f, 0.26f },
+        .rotação = { 0.0f, -rot, 0.0f },
+        .cor     = hover_fim ? 0xFFFFFFFF : 0xFF006EFF
+    };
+    desenhar_octaedro(tela, pega_fim, vista_projeção, jogo->câmara.posição, direção_luz, jogo->cor_céu, TEXTURA_NENHUMA, 0.0f);
+
+    Vetor3 delta = vetor3_subtrair(p_fim, p_ini);
+    float comp = raiz_quadrada(vetor3_produto_interno(delta, delta));
+    if (comp > 0.08f) {
+        Vetor3 dir = vetor3_escalar(delta, 1.0f / comp);
+        float guinada = matemática_arco_tangente2(dir.x, dir.z);
+        float arfagem = -matemática_arco_tangente2(dir.y, raiz_quadrada(dir.x * dir.x + dir.z * dir.z));
+        Entidade guia = {
+            .posição = vetor3_escalar(vetor3_somar(p_ini, p_fim), 0.5f),
+            .tamanho = { 0.035f, 0.035f, comp * 0.5f },
+            .rotação = { arfagem, guinada, 0.0f },
+            .cor     = 0xFFD166FF
+        };
+        desenhar_caixa(tela, guia, vista_projeção, jogo->câmara.posição, direção_luz, jogo->cor_céu, TEXTURA_NENHUMA, 0.0f);
+    }
 }
 
 static void editor_mover_selecionado_para_cursor(EstadoJogo* jogo, SistemaÁudio* áudio) {
@@ -7142,7 +7303,7 @@ static void renderizar_editor_3d(
     const EstadoEditor* ed = &jogo->editor;
     float pulso = 0.85f + 0.15f * matemática_seno(jogo->tempo_decorrido * 8.0f);
 
-    if (ed->modo_arrasto == ARRASTO_NENHUM) {
+    if (ed->modo_arrasto == ARRASTO_NENHUM && ed->ponto_secundário_alvo == ARRASTO_NENHUM) {
         Entidade cursor_cubo = {
             .posição = ed->cursor,
             .tamanho = { 0.35f * pulso, 0.35f * pulso, 0.35f * pulso },
@@ -7175,6 +7336,7 @@ static void renderizar_editor_3d(
             .cor     = 0xFFD16666u
         };
         desenhar_caixa(tela, destaque, vista_projeção, jogo->câmara.posição, direção_luz, jogo->cor_céu, TEXTURA_NENHUMA, 0.0f);
+        renderizar_pegas_secundárias_editor(tela, jogo, vista_projeção, direção_luz);
     }
 }
 
@@ -8384,6 +8546,9 @@ static void processar_eventos_rato_editor(
                 editor_executar_ação_botão(botão, jogo, áudio, janela);
             } else if ((ed->rato_x >= 16.0f && ed->rato_x <= 534.0f && ed->rato_y >= 16.0f && ed->rato_y <= 86.0f) || no_painel_prop) {
                 return;
+            } else if (ed->ponto_secundário_alvo != ARRASTO_NENHUM) {
+                editor_iniciar_arrasto(jogo, ed->ponto_secundário_alvo, largura_tela, altura_tela);
+                tocar_som(áudio, SOM_INTERRUPTOR);
             } else if (ed->índice_alvo_raio >= 0) {
                 ed->índice_selecionado    = ed->índice_alvo_raio;
                 ed->categoria_selecionada = ed->categoria_alvo_raio;
