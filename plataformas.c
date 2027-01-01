@@ -36,6 +36,7 @@ typedef enum {
     PLATAFORMA_ESTEIRA,
     PLATAFORMA_IMPULSO,
     PLATAFORMA_PORTAL,
+    PLATAFORMA_GRAVIDADE,
     TOTAL_TIPOS_PLATAFORMA,
 } TipoPlataforma;
 
@@ -104,6 +105,7 @@ typedef struct {
     int saltos_restantes;
     bool a_planar;
     bool pode_planar;
+    bool gravidade_invertida;
 
     bool agachado;
     float tempo_agachado;
@@ -263,6 +265,7 @@ typedef enum {
     TEXTURA_CÍCLICA,
     TEXTURA_ESTEIRA,
     TEXTURA_PORTAL,
+    TEXTURA_SOMBRA_SUAVE,
 } TipoTextura;
 
 typedef struct {
@@ -397,7 +400,7 @@ typedef enum {
 } CategoriaElementoEditor;
 
 constexpr size_t MÁX_HISTÓRICO_EDITOR = 16;
-constexpr size_t MÁX_PLATAFORMAS   = 16;
+constexpr size_t MÁX_PLATAFORMAS = 18;
 constexpr size_t MÁX_PONTOS_CONTROLO = 4;
 constexpr size_t MÁX_COLECIONÁVEIS = 16;
 constexpr size_t MÁX_INIMIGOS = 8;
@@ -1102,6 +1105,20 @@ static uint32_t aplicar_textura_procedimental(
         return cor_base;
     }
 
+    if (tipo == TEXTURA_SOMBRA_SUAVE) {
+        float dx = u * 2.0f - 1.0f;
+        float dy = v * 2.0f - 1.0f;
+        float dist_quad = dx * dx + dy * dy;
+        if (dist_quad >= 1.0f) {
+            return cor_base & 0xFFFFFF00u;
+        }
+        float queda = 1.0f - dist_quad;
+        float alfa_fator = queda * queda * limitar(tempo, 0.0f, 1.0f);
+        uint32_t alfa_base = cor_base & 0xFFu;
+        uint32_t alfa_final = (uint32_t)((float)alfa_base * alfa_fator);
+        return (cor_base & 0xFFFFFF00u) | alfa_final;
+    }
+
     float fator = 1.0f;
 
     if (tipo == TEXTURA_XADREZ) {
@@ -1144,6 +1161,146 @@ static uint32_t aplicar_textura_procedimental(
     uint32_t a = cor_base & 0xFFu;
 
     return (r << 24) | (g << 16) | (b << 8) | a;
+}
+
+static size_t recortar_polígono_contra_aresta(
+    const PontoPlano2D* entrada,
+    size_t total_entrada,
+    PontoPlano2D* saída,
+    int eixo,
+    float limite,
+    bool manter_maior
+) {
+    if (total_entrada == 0) return 0;
+
+    size_t total_saída = 0;
+    PontoPlano2D anterior = entrada[total_entrada - 1];
+    float val_ant = (eixo == 0) ? anterior.x : anterior.z;
+    bool dentro_ant = manter_maior ? (val_ant >= limite) : (val_ant <= limite);
+
+    for (size_t i = 0; i < total_entrada; i++) {
+        PontoPlano2D atual = entrada[i];
+        float val_atu = (eixo == 0) ? atual.x : atual.z;
+        bool dentro_atu = manter_maior ? (val_atu >= limite) : (val_atu <= limite);
+
+        if (dentro_atu != dentro_ant) {
+            float denom = val_atu - val_ant;
+            float t = (valor_absoluto(denom) > 1e-6f) ? ((limite - val_ant) / denom) : 0.0f;
+            saída[total_saída++] = (PontoPlano2D){
+                .x = anterior.x + (atual.x - anterior.x) * t,
+                .z = anterior.z + (atual.z - anterior.z) * t
+            };
+        }
+
+        if (dentro_atu) {
+            saída[total_saída++] = atual;
+        }
+
+        anterior   = atual;
+        val_ant    = val_atu;
+        dentro_ant = dentro_atu;
+    }
+
+    return total_saída;
+}
+
+static size_t recortar_sombra_no_retângulo_local(
+    const PontoPlano2D cantos_iniciais[4],
+    float meia_largura_x,
+    float meia_profundidade_z,
+    PontoPlano2D saída[8]
+) {
+    PontoPlano2D buffer_a[8];
+    PontoPlano2D buffer_b[8];
+
+    for (size_t i = 0; i < 4; i++) {
+        buffer_a[i] = cantos_iniciais[i];
+    }
+
+    size_t n = 4;
+    n = recortar_polígono_contra_aresta(buffer_a, n, buffer_b, 0, -meia_largura_x,      true);
+    n = recortar_polígono_contra_aresta(buffer_b, n, buffer_a, 0,  meia_largura_x,      false);
+    n = recortar_polígono_contra_aresta(buffer_a, n, buffer_b, 1, -meia_profundidade_z, true);
+    n = recortar_polígono_contra_aresta(buffer_b, n, saída,    1,  meia_profundidade_z, false);
+
+    return n;
+}
+
+static void projetar_sombra_numa_plataforma(
+    Tela* tela,
+    Entidade entidade,
+    const Entidade* alvo,
+    Matriz4 vista_projeção,
+    uint32_t cor_nevoeiro,
+    float distância_vertical
+) {
+    constexpr float ALTURA_MÁXIMA_SOMBRA = 14.0f;
+    constexpr float DESVIO_Y_ZBUFFER     = 0.008f;
+
+    Matriz4 rot_alvo = obter_matriz_rotação(alvo->rotação);
+    Vetor3 dir_local_queda = rodar_mundo_para_local((Vetor3){ 0.0f, -1.0f, 0.0f }, rot_alvo);
+    if (dir_local_queda.y >= -0.05f) return;
+
+    float fator_altura  = 1.0f - limitar(distância_vertical / ALTURA_MÁXIMA_SOMBRA, 0.0f, 1.0f);
+    float escala_sombra = 0.55f + 0.65f * fator_altura;
+    float rx = máximo(entidade.tamanho.x, entidade.tamanho.z) * escala_sombra * 1.25f;
+    float rz = rx;
+
+    Vetor3 cantos_base[4] = {
+        { -rx, -entidade.tamanho.y, -rz },
+        { -rx, -entidade.tamanho.y,  rz },
+        {  rx, -entidade.tamanho.y,  rz },
+        {  rx, -entidade.tamanho.y, -rz }
+    };
+
+    Matriz4 rot_ent = obter_matriz_rotação(entidade.rotação);
+    PontoPlano2D polígono_bruto[4];
+
+    for (int i = 0; i < 4; i++) {
+        Vetor3 canto_mundo = vetor3_somar(entidade.posição, rodar_local_para_mundo(cantos_base[i], rot_ent));
+        Vetor3 canto_local = rodar_mundo_para_local(vetor3_subtrair(canto_mundo, alvo->posição), rot_alvo);
+        float t = (alvo->tamanho.y - canto_local.y) / dir_local_queda.y;
+        polígono_bruto[i] = (PontoPlano2D){
+            .x = canto_local.x + dir_local_queda.x * t,
+            .z = canto_local.z + dir_local_queda.z * t
+        };
+    }
+
+    PontoPlano2D polígono_recortado[8];
+    size_t total_vértices = recortar_sombra_no_retângulo_local(
+        polígono_bruto, alvo->tamanho.x, alvo->tamanho.z, polígono_recortado
+    );
+    if (total_vértices < 3) return;
+
+    Vetor3 centro_local = rodar_mundo_para_local(vetor3_subtrair(entidade.posição, alvo->posição), rot_alvo);
+    float t_centro = (alvo->tamanho.y - centro_local.y) / dir_local_queda.y;
+    float cx_proj = centro_local.x + dir_local_queda.x * t_centro;
+    float cz_proj = centro_local.z + dir_local_queda.z * t_centro;
+
+    float y_local = alvo->tamanho.y + DESVIO_Y_ZBUFFER;
+    VérticeProjeção vértices_proj[8];
+
+    for (size_t i = 0; i < total_vértices; i++) {
+        Vetor3 p_local = { polígono_recortado[i].x, y_local, polígono_recortado[i].z };
+        Vetor3 p_mundo = vetor3_somar(alvo->posição, rodar_local_para_mundo(p_local, rot_alvo));
+        vértices_proj[i] = (VérticeProjeção){
+            .posição = matriz4_transformar_vetor4((Vetor4){ p_mundo.x, p_mundo.y, p_mundo.z, 1.0f }, vista_projeção),
+            .uv = {
+                .x = 0.5f + (polígono_recortado[i].x - cx_proj) / (2.0f * rx),
+                .z = 0.5f + (polígono_recortado[i].z - cz_proj) / (2.0f * rz)
+            }
+        };
+    }
+
+    float opacidade = 0.35f + 0.50f * fator_altura;
+    uint32_t cor_sombra = 0x090D16D8u;
+
+    for (size_t i = 1; i + 1 < total_vértices; i++) {
+        rasterizar_triângulo(
+            tela, vértices_proj[0], vértices_proj[i], vértices_proj[i + 1],
+            1.0f, cor_sombra, cor_nevoeiro, TEXTURA_SOMBRA_SUAVE, opacidade
+        );
+    }
 }
 
 static GradientesTriângulo calcular_gradientes_triângulo(
@@ -1729,106 +1886,6 @@ void desenhar_prisma(
     }
 }
 
-static bool intersetar_topo_plataforma_rodada(
-    Vetor3 origem_raio,
-    const Entidade* plat,
-    Matriz4 rot,
-    float* out_distância,
-    Vetor3* out_ponto_local
-) {
-    // Converte a origem e a direção (0, -1, 0) para o espaço local da plataforma
-    Vetor3 origem_local  = rodar_mundo_para_local(vetor3_subtrair(origem_raio, plat->posição), rot);
-    Vetor3 direção_local = rodar_mundo_para_local((Vetor3){ 0.0f, -1.0f, 0.0f }, rot);
-
-    // Só projeta se o topo da plataforma estiver virado para cima (direção_local.y < 0)
-    if (direção_local.y >= -0.05f) {
-        return false;
-    }
-
-    // Interseção com o plano superior da caixa local: y = +plat->tamanho.y
-    float t = (plat->tamanho.y - origem_local.y) / direção_local.y;
-    if (t < -0.05f) {
-        return false;
-    }
-
-    Vetor3 impacto = vetor3_somar(origem_local, vetor3_escalar(direção_local, t));
-
-    // Verifica se o impacto está dentro dos limites XZ da plataforma
-    if (valor_absoluto(impacto.x) > plat->tamanho.x ||
-        valor_absoluto(impacto.z) > plat->tamanho.z) {
-        return false;
-    }
-
-    *out_distância   = máximo(0.0f, t);
-    *out_ponto_local = impacto;
-    return true;
-}
-
-// Recorta um polígono convexo 2D contra um semi-plano alinhado ao eixo X (0) ou Z (1)
-static size_t recortar_polígono_contra_aresta(
-    const PontoPlano2D* entrada,
-    size_t total_entrada,
-    PontoPlano2D* saída,
-    int eixo,
-    float limite,
-    bool manter_maior
-) {
-    if (total_entrada == 0) return 0;
-
-    size_t total_saída = 0;
-    PontoPlano2D anterior = entrada[total_entrada - 1];
-    float val_ant = (eixo == 0) ? anterior.x : anterior.z;
-    bool dentro_ant = manter_maior ? (val_ant >= limite) : (val_ant <= limite);
-
-    for (size_t i = 0; i < total_entrada; i++) {
-        PontoPlano2D atual = entrada[i];
-        float val_atu = (eixo == 0) ? atual.x : atual.z;
-        bool dentro_atu = manter_maior ? (val_atu >= limite) : (val_atu <= limite);
-
-        if (dentro_atu != dentro_ant) {
-            float denom = val_atu - val_ant;
-            float t = (valor_absoluto(denom) > 1e-6f) ? ((limite - val_ant) / denom) : 0.0f;
-            saída[total_saída++] = (PontoPlano2D){
-                .x = anterior.x + (atual.x - anterior.x) * t,
-                .z = anterior.z + (atual.z - anterior.z) * t
-            };
-        }
-
-        if (dentro_atu) {
-            saída[total_saída++] = atual;
-        }
-
-        anterior   = atual;
-        val_ant    = val_atu;
-        dentro_ant = dentro_atu;
-    }
-
-    return total_saída;
-}
-
-// Recorta o quadrilátero projetado da sombra aos limites [-meia_largura_x, +meia_largura_x] e [-meia_profundidade_z, +meia_profundidade_z]
-static size_t recortar_sombra_no_retângulo_local(
-    const PontoPlano2D cantos_iniciais[4],
-    float meia_largura_x,
-    float meia_profundidade_z,
-    PontoPlano2D saída[8]
-) {
-    PontoPlano2D buffer_a[8];
-    PontoPlano2D buffer_b[8];
-
-    for (size_t i = 0; i < 4; i++) {
-        buffer_a[i] = cantos_iniciais[i];
-    }
-
-    size_t n = 4;
-    n = recortar_polígono_contra_aresta(buffer_a, n, buffer_b, 0, -meia_largura_x,      true);
-    n = recortar_polígono_contra_aresta(buffer_b, n, buffer_a, 0,  meia_largura_x,      false);
-    n = recortar_polígono_contra_aresta(buffer_a, n, buffer_b, 1, -meia_profundidade_z, true);
-    n = recortar_polígono_contra_aresta(buffer_b, n, saída,    1,  meia_profundidade_z, false);
-
-    return n;
-}
-
 void desenhar_sombra_projetada(
     Tela* tela,
     Entidade entidade,
@@ -1837,8 +1894,7 @@ void desenhar_sombra_projetada(
     Matriz4 vista_projeção,
     uint32_t cor_nevoeiro
 ) {
-    constexpr float ALTURA_MÁXIMA_SOMBRA = 12.0f;
-    constexpr float DESVIO_Y_ZBUFFER     = 0.008f;
+    constexpr float ALTURA_MÁXIMA_SOMBRA = 14.0f;
 
     Vetor3 base_entidade = {
         entidade.posição.x,
@@ -1846,84 +1902,31 @@ void desenhar_sombra_projetada(
         entidade.posição.z
     };
 
-    float menor_distância   = ALTURA_MÁXIMA_SOMBRA;
-    Matriz4 melhor_rot      = {0};
-    const Entidade* alvo    = NULL;
+    float raio_sombra = máximo(entidade.tamanho.x, entidade.tamanho.z) * 1.5f;
 
     for (size_t i = 0; i < total_plataformas; i++) {
-        if (plataformas[i].destruída) continue;
+        if (plataformas[i].destruída || (plataformas[i].cor & 0xFFu) < 255u) {
+            continue;
+        }
 
         Matriz4 rot = obter_matriz_rotação(plataformas[i].rotação);
-        float dist = 0.0f;
-        Vetor3 ponto_local = {0};
+        Vetor3 origem_local = rodar_mundo_para_local(vetor3_subtrair(base_entidade, plataformas[i].posição), rot);
+        Vetor3 dir_local    = rodar_mundo_para_local((Vetor3){ 0.0f, -1.0f, 0.0f }, rot);
 
-        if (intersetar_topo_plataforma_rodada(base_entidade, &plataformas[i], rot, &dist, &ponto_local)) {
-            if (dist < menor_distância) {
-                menor_distância = dist;
-                melhor_rot      = rot;
-                alvo            = &plataformas[i];
-            }
+        if (dir_local.y >= -0.05f) continue;
+
+        float t = (plataformas[i].tamanho.y - origem_local.y) / dir_local.y;
+        if (t < -0.15f || t > ALTURA_MÁXIMA_SOMBRA) continue;
+
+        Vetor3 impacto = vetor3_somar(origem_local, vetor3_escalar(dir_local, t));
+        if (valor_absoluto(impacto.x) > plataformas[i].tamanho.x + raio_sombra ||
+            valor_absoluto(impacto.z) > plataformas[i].tamanho.z + raio_sombra) {
+            continue;
         }
-    }
 
-    if (!alvo) return;
-
-    float fator_altura  = 1.0f - limitar(menor_distância / ALTURA_MÁXIMA_SOMBRA, 0.0f, 1.0f);
-    float escala_sombra = 0.35f + 0.60f * fator_altura;
-
-    float rx = entidade.tamanho.x * escala_sombra;
-    float rz = entidade.tamanho.z * escala_sombra;
-
-    Vetor3 cantos_base_entidade[4] = {
-        { -rx, -entidade.tamanho.y, -rz },
-        { -rx, -entidade.tamanho.y,  rz },
-        {  rx, -entidade.tamanho.y,  rz },
-        {  rx, -entidade.tamanho.y, -rz }
-    };
-
-    Matriz4 rot_entidade = obter_matriz_rotação(entidade.rotação);
-    Vetor3 dir_local_queda = rodar_mundo_para_local((Vetor3){ 0.0f, -1.0f, 0.0f }, melhor_rot);
-    if (dir_local_queda.y >= -0.05f) return;
-
-    PontoPlano2D polígono_bruto[4];
-    for (int i = 0; i < 4; i++) {
-        Vetor3 canto_mundo = vetor3_somar(
-            entidade.posição,
-            rodar_local_para_mundo(cantos_base_entidade[i], rot_entidade)
+        projetar_sombra_numa_plataforma(
+            tela, entidade, &plataformas[i], vista_projeção, cor_nevoeiro, máximo(0.0f, t)
         );
-        Vetor3 canto_local = rodar_mundo_para_local(vetor3_subtrair(canto_mundo, alvo->posição), melhor_rot);
-
-        float t = (alvo->tamanho.y - canto_local.y) / dir_local_queda.y;
-        polígono_bruto[i] = (PontoPlano2D){
-            .x = canto_local.x + dir_local_queda.x * t,
-            .z = canto_local.z + dir_local_queda.z * t
-        };
-    }
-
-    PontoPlano2D polígono_recortado[8];
-    size_t total_vértices = recortar_sombra_no_retângulo_local(
-        polígono_bruto, alvo->tamanho.x, alvo->tamanho.z, polígono_recortado
-    );
-
-    if (total_vértices < 3) return;
-
-    float y_local = alvo->tamanho.y + DESVIO_Y_ZBUFFER;
-    Vetor4 v_clip[8];
-
-    for (size_t i = 0; i < total_vértices; i++) {
-        Vetor3 p_local = { polígono_recortado[i].x, y_local, polígono_recortado[i].z };
-        Vetor3 p_mundo = vetor3_somar(alvo->posição, rodar_local_para_mundo(p_local, melhor_rot));
-        v_clip[i] = matriz4_transformar_vetor4((Vetor4){ p_mundo.x, p_mundo.y, p_mundo.z, 1.0f }, vista_projeção);
-    }
-
-    float escurecimento = 0.40f + 0.35f * (1.0f - fator_altura);
-    uint32_t cor_sombra = aplicar_iluminação_rgba(alvo->cor, escurecimento);
-
-    for (size_t i = 1; i + 1 < total_vértices; i++) {
-        VérticeProjeção p0 = { v_clip[0],     { 0.0f, 0.0f } };
-        VérticeProjeção p1 = { v_clip[i],     { 0.0f, 0.0f } };
-        VérticeProjeção p2 = { v_clip[i + 1], { 0.0f, 0.0f } };
-        rasterizar_triângulo(tela, p0, p1, p2, 1.0f, cor_sombra, cor_nevoeiro, TEXTURA_NENHUMA, 0.0f);
     }
 }
 
@@ -2401,10 +2404,11 @@ static void atualizar_temporizadores_salto(
 }
 
 static void aplicar_gravidade_e_integrar(Entidade* jogador, TipoPowerUp powerup_ativo, float delta_tempo) {
-    float gravidade = (powerup_ativo == POWERUP_BAIXA_GRAVIDADE) ? 13.5f : 28.0f;
-    float vel_queda_máx = (powerup_ativo == POWERUP_BAIXA_GRAVIDADE) ? -11.0f : -22.0f;
-    constexpr float VELOCIDADE_DESLIZE_MÁX = -3.5f;
-    constexpr float VELOCIDADE_PLANAR_MÁX  = -2.4f;
+    float sinal = jogador->gravidade_invertida ? -1.0f : 1.0f;
+    float gravidade = ((powerup_ativo == POWERUP_BAIXA_GRAVIDADE) ? 13.5f : 28.0f) * sinal;
+    float vel_queda_máx = (powerup_ativo == POWERUP_BAIXA_GRAVIDADE) ? 11.0f : 22.0f;
+    constexpr float VELOCIDADE_DESLIZE_MÁX = 3.5f;
+    constexpr float VELOCIDADE_PLANAR_MÁX  = 2.4f;
 
     if (jogador->na_tirolesa) {
         return;
@@ -2414,12 +2418,13 @@ static void aplicar_gravidade_e_integrar(Entidade* jogador, TipoPowerUp powerup_
         jogador->velocidade.y -= gravidade * delta_tempo;
     }
 
-    if (jogador->na_parede && jogador->velocidade.y < VELOCIDADE_DESLIZE_MÁX) {
-        jogador->velocidade.y = VELOCIDADE_DESLIZE_MÁX;
-    } else if (jogador->a_planar && jogador->velocidade.y < VELOCIDADE_PLANAR_MÁX) {
-        jogador->velocidade.y = VELOCIDADE_PLANAR_MÁX;
-    } else if (jogador->velocidade.y < vel_queda_máx) {
-        jogador->velocidade.y = vel_queda_máx;
+    float vel_queda_relativa = jogador->velocidade.y * sinal;
+    if (jogador->na_parede && vel_queda_relativa < -VELOCIDADE_DESLIZE_MÁX) {
+        jogador->velocidade.y = -VELOCIDADE_DESLIZE_MÁX * sinal;
+    } else if (jogador->a_planar && vel_queda_relativa < -VELOCIDADE_PLANAR_MÁX) {
+        jogador->velocidade.y = -VELOCIDADE_PLANAR_MÁX * sinal;
+    } else if (vel_queda_relativa < -vel_queda_máx) {
+        jogador->velocidade.y = -vel_queda_máx * sinal;
     }
 
     jogador->posição.x += jogador->velocidade.x * delta_tempo;
@@ -3036,6 +3041,7 @@ static void aplicar_dinâmica_superfície(
     constexpr float ATRITO_ESTÁTICO_NORMAL = 6.5f;
     constexpr float ATRITO_ESTÁTICO_GELO   = 1.2f;
 
+    float sinal = jogador->gravidade_invertida ? -1.0f : 1.0f;
     Vetor3 raio_contacto   = vetor3_subtrair(jogador->posição, plat->posição);
     Vetor3 vel_tangencial  = vetor3_produto_externo(plat->velocidade_angular, raio_contacto);
     Vetor3 arrasto_rotação = vetor3_escalar(vel_tangencial, delta_tempo);
@@ -3055,8 +3061,8 @@ static void aplicar_dinâmica_superfície(
         jogador->guinada_visual = matemática_normalizar_ângulo(jogador->guinada_visual + delta_guinada);
     }
 
-    if (normal_superfície.y < LIMIAR_INCLINAÇÃO) {
-        Vetor3 gravidade_mundo = { 0.0f, -GRAVIDADE_RAMPA, 0.0f };
+    if ((normal_superfície.y * sinal) < LIMIAR_INCLINAÇÃO) {
+        Vetor3 gravidade_mundo = { 0.0f, -GRAVIDADE_RAMPA * sinal, 0.0f };
         Vetor3 acel_rampa      = projetar_no_plano(gravidade_mundo, normal_superfície);
         float mag_acel         = raiz_quadrada(vetor3_produto_interno(acel_rampa, acel_rampa));
         float atrito_estático  = jogador->no_gelo ? ATRITO_ESTÁTICO_GELO : ATRITO_ESTÁTICO_NORMAL;
@@ -3067,9 +3073,9 @@ static void aplicar_dinâmica_superfície(
             jogador->velocidade = vetor3_somar(jogador->velocidade, impulso);
         }
 
-        if (jogador->velocidade.y <= 0.5f) {
+        if ((jogador->velocidade.y * sinal) <= 0.5f) {
             jogador->velocidade = projetar_no_plano(jogador->velocidade, normal_superfície);
-            jogador->velocidade.y -= 1.2f;
+            jogador->velocidade.y -= 1.2f * sinal;
         }
     }
 }
@@ -3161,6 +3167,7 @@ static void aplicar_resposta_plataforma(
     float delta_tempo
 ) {
     Entidade* plat = &plataformas[índice_plat];
+    float sinal = jogador->gravidade_invertida ? -1.0f : 1.0f;
 
     jogador->posição = vetor3_somar(
         jogador->posição,
@@ -3175,11 +3182,19 @@ static void aplicar_resposta_plataforma(
         );
     }
 
-    if (res.normal_mundo.y > 0.55f) {
+    if ((res.normal_mundo.y * sinal) > 0.55f) {
         jogador->saltos_restantes = saltos_aéreos_máximos(powerup_ativo);
         jogador->a_planar         = false;
         jogador->pode_planar      = false;
         jogador->agarrado_borda   = false;
+
+        if (plat->tipo == PLATAFORMA_GRAVIDADE) {
+            jogador->gravidade_invertida = !jogador->gravidade_invertida;
+            jogador->velocidade.y = 4.5f * (jogador->gravidade_invertida ? 1.0f : -1.0f);
+            jogador->no_chão = false;
+            tocar_som(áudio, SOM_INTERRUPTOR);
+            return;
+        }
 
         if (plat->tipo == PLATAFORMA_ELÁSTICA) {
             jogador->velocidade = vetor3_escalar(res.normal_mundo, 18.5f);
@@ -3192,7 +3207,7 @@ static void aplicar_resposta_plataforma(
         if (plat->tipo == PLATAFORMA_IMPULSO) {
             Matriz4 rot = obter_matriz_rotação(plat->rotação);
             Vetor3 frente = rodar_local_para_mundo((Vetor3){ 0.0f, 0.0f, 1.0f }, rot);
-            jogador->velocidade = (Vetor3){ frente.x * 16.5f, 12.5f, frente.z * 16.5f };
+            jogador->velocidade = (Vetor3){ frente.x * 16.5f, 12.5f * sinal, frente.z * 16.5f };
             jogador->no_chão    = false;
             jogador->a_saltar   = true;
             tocar_som(áudio, SOM_TRAMPOLIM);
@@ -3224,7 +3239,7 @@ static void aplicar_resposta_plataforma(
         if (jogador->agarrado_borda) {
             jogador->normal_borda = normal_horiz;
             jogador->posição = vetor3_somar(jogador->posição, plat->velocidade);
-        } else if (!tentar_agarrar_borda(jogador, plat, normal_horiz, powerup_ativo, áudio)) {
+        } else if (!jogador->gravidade_invertida && !tentar_agarrar_borda(jogador, plat, normal_horiz, powerup_ativo, áudio)) {
             jogador->na_parede     = true;
             jogador->a_planar      = false;
             jogador->pode_planar   = false;
@@ -3243,6 +3258,7 @@ void resolver_colisões_jogador(
 ) {
     bool estava_agarrado = jogador->agarrado_borda;
     bool tocou_parede    = false;
+    float sinal          = jogador->gravidade_invertida ? -1.0f : 1.0f;
 
     jogador->no_chão   = false;
     jogador->na_parede = false;
@@ -3267,7 +3283,7 @@ void resolver_colisões_jogador(
     }
 
     if (!jogador->no_chão) {
-        jogador->normal_chão = (Vetor3){ 0.0f, 1.0f, 0.0f };
+        jogador->normal_chão = (Vetor3){ 0.0f, sinal, 0.0f };
     }
 }
 
@@ -3289,6 +3305,7 @@ static void atualizar_salto(
     constexpr float IMPULSO_PAREDE_H    = 8.5f;
     constexpr float IMPULSO_PAREDE_V    = 11.5f;
 
+    float sinal    = jogador->gravidade_invertida ? -1.0f : 1.0f;
     int max_saltos = saltos_aéreos_máximos(powerup_ativo);
 
     bool tecla_salto_premida =
@@ -3306,7 +3323,7 @@ static void atualizar_salto(
         if (acabou_de_premir_salto) {
             jogador->na_tirolesa           = false;
             jogador->tempo_largar_tirolesa = 0.35f;
-            jogador->velocidade.y          = FORÇA_SALTO * 0.92f;
+            jogador->velocidade.y          = FORÇA_SALTO * 0.92f * sinal;
             jogador->a_saltar              = true;
             jogador->saltos_restantes      = max_saltos;
             tocar_som(áudio, SOM_SALTO);
@@ -3317,7 +3334,7 @@ static void atualizar_salto(
         if (acabou_de_premir_salto) {
             jogador->no_gancho           = false;
             jogador->tempo_largar_gancho = 0.25f;
-            jogador->velocidade.y        = FORÇA_SALTO * 1.05f;
+            jogador->velocidade.y        = FORÇA_SALTO * 1.05f * sinal;
             jogador->a_saltar            = true;
             jogador->saltos_restantes    = max_saltos;
             tocar_som(áudio, SOM_SALTO_DUPLO);
@@ -3328,7 +3345,7 @@ static void atualizar_salto(
         if (acabou_de_premir_salto) {
             jogador->agarrado_borda     = false;
             jogador->tempo_largar_borda = 0.25f;
-            jogador->velocidade.y       = FORÇA_SALTO * 0.95f;
+            jogador->velocidade.y       = FORÇA_SALTO * 0.95f * sinal;
             jogador->velocidade.x       = -jogador->normal_borda.x * 4.5f;
             jogador->velocidade.z       = -jogador->normal_borda.z * 4.5f;
             jogador->a_saltar           = true;
@@ -3362,7 +3379,7 @@ static void atualizar_salto(
 
             if (pode_levantar_jogador(jogador, plataformas, total_plataformas)) {
                 float altura_orig = (jogador->altura_base > 0.05f) ? jogador->altura_base : 0.5f;
-                jogador->posição.y += (altura_orig - jogador->tamanho.y);
+                jogador->posição.y += (altura_orig - jogador->tamanho.y) * sinal;
                 jogador->tamanho.y = altura_orig;
                 jogador->agachado = false;
             }
@@ -3371,7 +3388,7 @@ static void atualizar_salto(
             tocar_som(áudio, SOM_SALTO);
         }
 
-        jogador->velocidade.y              = força_v;
+        jogador->velocidade.y              = força_v * sinal;
         jogador->no_chão                   = false;
         jogador->a_saltar                  = true;
         jogador->a_planar                  = false;
@@ -3381,7 +3398,7 @@ static void atualizar_salto(
         jogador->temporizador_buffer_salto = 0.0f;
     } else if (jogador->temporizador_buffer_salto > 0.0f && jogador->na_parede && jogador->tempo_salto_parede <= 0.0f) {
         jogador->velocidade.x              = jogador->normal_parede.x * IMPULSO_PAREDE_H;
-        jogador->velocidade.y              = IMPULSO_PAREDE_V;
+        jogador->velocidade.y              = IMPULSO_PAREDE_V * sinal;
         jogador->velocidade.z              = jogador->normal_parede.z * IMPULSO_PAREDE_H;
         jogador->na_parede                 = false;
         jogador->a_saltar                  = true;
@@ -3391,14 +3408,14 @@ static void atualizar_salto(
         jogador->temporizador_buffer_salto = 0.0f;
         tocar_som(áudio, SOM_SALTO_PAREDE);
     } else if (acabou_de_premir_salto && !pode_saltar_chão && jogador->saltos_restantes > 0) {
-        jogador->velocidade.y              = FORÇA_SALTO_DUPLO;
+        jogador->velocidade.y              = FORÇA_SALTO_DUPLO * sinal;
         jogador->a_saltar                  = true;
         jogador->a_planar                  = false;
         jogador->pode_planar               = false;
         jogador->saltos_restantes--;
         jogador->temporizador_buffer_salto = 0.0f;
         tocar_som(áudio, SOM_SALTO_DUPLO);
-    } else if (!tecla_salto_premida && jogador->a_saltar && jogador->velocidade.y > 0.0f) {
+    } else if (!tecla_salto_premida && jogador->a_saltar && (jogador->velocidade.y * sinal) > 0.0f) {
         jogador->velocidade.y *= 0.5f;
         jogador->a_saltar = false;
     }
@@ -3415,7 +3432,7 @@ static void atualizar_salto(
         !jogador->no_chão &&
         !jogador->na_parede &&
         jogador->saltos_restantes == 0 &&
-        jogador->velocidade.y < 0.0f;
+        (jogador->velocidade.y * sinal) < 0.0f;
 }
 
 void atualizar_física(
@@ -3810,12 +3827,11 @@ static constexpr DefiniçãoNível NÍVEL_1 = {
     }
 };
 
-
 static constexpr DefiniçãoNível NÍVEL_2 = {
     .posição_inicial  = { 0.0f,  2.0f,  0.0f },
     .posição_objetivo = { 0.0f, 19.5f, 64.5f },
     .cor_céu          = 0x240046FF, // Crepúsculo púrpura profundo
-    .total_plataformas = 16,
+    .total_plataformas = 17,
     .plataformas = {
         // Início e ponte giratória
         { .posição = {   0.0f,  0.0f,  0.0f }, .tamanho = { 3.5f, 0.5f, 3.5f  }, .cor = 0x3C096CFF },
@@ -3843,12 +3859,13 @@ static constexpr DefiniçãoNível NÍVEL_2 = {
         
         // Plataforma da meta e fechaduras duplas
         { .posição = {   0.0f, 18.0f, 61.5f }, .tamanho = { 4.2f, 0.5f, 5.2f  }, .cor = 0x3C096CFF },
-        { .tipo = PLATAFORMA_FECHADURA,   .posição      = {  0.0f, 20.0f, 59.5f }, .tamanho = { 4.0f, 1.6f, 0.35f }, .cor = 0xFFD166FF, .canal_fechadura = 1 }
+        { .tipo = PLATAFORMA_FECHADURA,   .posição      = {  0.0f, 20.0f, 59.0f }, .tamanho = { 4.0f, 1.6f, 0.35f }, .cor = 0xFFD166FF, .canal_fechadura = 1 },
+        { .tipo = PLATAFORMA_FECHADURA,   .posição      = {  0.0f, 20.0f, 61.2f }, .tamanho = { 4.0f, 1.6f, 0.35f }, .cor = 0x00F5D4FF, .canal_fechadura = 2 }
     },
     .total_chaves = 2,
     .chaves = {
         { .posição_base = { -15.0f,  9.9f, 15.5f }, .canal_fechadura = 1, .cor = 0xFFD166FF },
-        { .posição_base = {  16.5f,  8.9f, 15.5f }, .canal_fechadura = 1, .cor = 0x00F5D4FF } // Nota: ver secção 2 para 2.ª fechadura
+        { .posição_base = {  16.5f,  8.9f, 15.5f }, .canal_fechadura = 2, .cor = 0x00F5D4FF }
     },
     .total_colecionáveis = 6,
     .colecionáveis = {
@@ -4437,10 +4454,11 @@ static void aplicar_dano_jogador(
     if (!queda_abismo && jogo->tempo_invulnerável > 0.0f) return;
 
     jogo->vidas--;
-    jogo->jogador.agarrado_borda = false;
-    jogo->jogador.na_tirolesa    = false;
-    jogo->intensidade_tremor     = 1.0f;
-    jogo->flash_dano             = 0.85f;
+    jogo->jogador.agarrado_borda      = false;
+    jogo->jogador.na_tirolesa         = false;
+    jogo->jogador.gravidade_invertida = false;
+    jogo->intensidade_tremor          = 1.0f;
+    jogo->flash_dano                  = 0.85f;
     emitir_partículas(jogo, jogo->jogador.posição, (Vetor3){ 0.0f, 2.5f, 0.0f }, 16, 0xE63946FF);
 
     if (jogo->vidas <= 0) {
@@ -5492,10 +5510,14 @@ static void renderizar_jogador(
         jog->tamanho.z * escala.z
     };
 
-    float ajuste_base_y = tamanho_visual.y - jog->tamanho.y;
+    float sinal = jog->gravidade_invertida ? -1.0f : 1.0f;
+    float ajuste_base_y = (tamanho_visual.y - jog->tamanho.y) * sinal;
     Entidade corpo_visual = *jog;
     corpo_visual.posição.y += ajuste_base_y;
     corpo_visual.tamanho    = tamanho_visual;
+    if (jog->gravidade_invertida) {
+        corpo_visual.rotação.z = matemática_normalizar_ângulo(corpo_visual.rotação.z + PI);
+    }
 
     bool a_expirar = (jogo->powerup_ativo != POWERUP_NENHUM) &&
                      (jogo->tempo_powerup_restante < 2.0f) &&
@@ -6234,6 +6256,7 @@ static uint32_t obter_cor_plataforma_editor(TipoPlataforma tipo) {
         case PLATAFORMA_ESTEIRA:     return 0x4CC9F0FF;
         case PLATAFORMA_IMPULSO:     return 0xFF006EFF;
         case PLATAFORMA_PORTAL:      return 0x7209B7FF;
+        case PLATAFORMA_GRAVIDADE:   return 0x3A86FFFF;
         default:                     return 0x5A189AFF;
     }
 }
@@ -7955,6 +7978,7 @@ void atualizar_jogo(
     bool estava_na_parede    = jogo->jogador.na_parede;
     int saltos_antes         = jogo->jogador.saltos_restantes;
     float velocidade_y_antes = jogo->jogador.velocidade.y;
+    float sinal_gravidade    = jogo->jogador.gravidade_invertida ? -1.0f : 1.0f;
 
     atualizar_interruptores(jogo, áudio, dt_mundo);
     atualizar_plataformas(jogo->plataformas, jogo->total_plataformas, tempo_congelado ? 0.0f : jogo->tempo_decorrido, dt_mundo);
@@ -7966,21 +7990,21 @@ void atualizar_jogo(
     if (!jogo->jogador.na_tirolesa) {
         resolver_colisões_jogador(&jogo->jogador, jogo->plataformas, jogo->total_plataformas, jogo->powerup_ativo, áudio, delta_tempo);
     }
-    atualizar_animação_jogador(&jogo->jogador, estava_no_chão, saltos_antes, velocidade_y_antes, delta_tempo);
+    atualizar_animação_jogador(&jogo->jogador, estava_no_chão, saltos_antes, velocidade_y_antes * sinal_gravidade, delta_tempo);
 
     if (saltos_antes > jogo->jogador.saltos_restantes && !jogo->jogador.no_chão) {
-        Vetor3 pés = { jogo->jogador.posição.x, jogo->jogador.posição.y - jogo->jogador.tamanho.y, jogo->jogador.posição.z };
-        emitir_partículas(jogo, pés, (Vetor3){ 0.0f, -1.5f, 0.0f }, 8, 0x00F5D4FF);
+        Vetor3 pés = { jogo->jogador.posição.x, jogo->jogador.posição.y - jogo->jogador.tamanho.y * sinal_gravidade, jogo->jogador.posição.z };
+        emitir_partículas(jogo, pés, (Vetor3){ 0.0f, -1.5f * sinal_gravidade, 0.0f }, 8, 0x00F5D4FF);
     }
     if (jogo->jogador.a_planar) {
-        Vetor3 pés = { jogo->jogador.posição.x, jogo->jogador.posição.y - jogo->jogador.tamanho.y, jogo->jogador.posição.z };
-        emitir_partículas(jogo, pés, (Vetor3){ 0.0f, -0.5f, 0.0f }, 1, 0xF1FAEEFF);
+        Vetor3 pés = { jogo->jogador.posição.x, jogo->jogador.posição.y - jogo->jogador.tamanho.y * sinal_gravidade, jogo->jogador.posição.z };
+        emitir_partículas(jogo, pés, (Vetor3){ 0.0f, -0.5f * sinal_gravidade, 0.0f }, 1, 0xF1FAEEFF);
     }
-    if (!estava_no_chão && jogo->jogador.no_chão && velocidade_y_antes < -3.5f) {
-        Vetor3 pés = { jogo->jogador.posição.x, jogo->jogador.posição.y - jogo->jogador.tamanho.y, jogo->jogador.posição.z };
-        emitir_partículas(jogo, pés, (Vetor3){ 0.0f, 0.5f, 0.0f }, 8, 0xF1FAEEFF);
+    if (!estava_no_chão && jogo->jogador.no_chão && (velocidade_y_antes * sinal_gravidade) < -3.5f) {
+        Vetor3 pés = { jogo->jogador.posição.x, jogo->jogador.posição.y - jogo->jogador.tamanho.y * sinal_gravidade, jogo->jogador.posição.z };
+        emitir_partículas(jogo, pés, (Vetor3){ 0.0f, 0.5f * sinal_gravidade, 0.0f }, 8, 0xF1FAEEFF);
         tocar_som(áudio, SOM_ATERRAGEM);
-        if (velocidade_y_antes < -13.0f) jogo->intensidade_tremor = máximo(jogo->intensidade_tremor, 0.35f);
+        if ((velocidade_y_antes * sinal_gravidade) < -13.0f) jogo->intensidade_tremor = máximo(jogo->intensidade_tremor, 0.35f);
     }
     if (estava_na_parede && !jogo->jogador.na_parede && jogo->jogador.tempo_salto_parede > 0.15f) {
         emitir_partículas(jogo, jogo->jogador.posição, vetor3_escalar(jogo->jogador.normal_parede, 2.0f), 6, 0xA8DADCFF);
@@ -8010,21 +8034,22 @@ void atualizar_jogo(
             carregar_nível(jogo, jogo->nível_atual + 1);
             emitir_partículas(jogo, jogo->jogador.posição, (Vetor3){ 0.0f, 3.0f, 0.0f }, 20, 0xFFD166FF);
         }
-    } else if (jogo->jogador.posição.y < -15.0f) {
+    } else if (jogo->jogador.posição.y < -15.0f || jogo->jogador.posição.y > 65.0f) {
         aplicar_dano_jogador(jogo, áudio, jogo->jogador.posição, true);
     }
 }
 
 static TipoTextura obter_textura_plataforma(TipoPlataforma tipo) {
     switch (tipo) {
-        case PLATAFORMA_ELÁSTICA: return TEXTURA_ALVO;
-        case PLATAFORMA_IMPULSO:  return TEXTURA_ALVO;
-        case PLATAFORMA_FRÁGIL:   return TEXTURA_FISSURAS;
-        case PLATAFORMA_GELO:     return TEXTURA_GELO;
-        case PLATAFORMA_CÍCLICA:  return TEXTURA_CÍCLICA;
-        case PLATAFORMA_ESTEIRA:  return TEXTURA_ESTEIRA;
-        case PLATAFORMA_PORTAL:   return TEXTURA_PORTAL;
-        default:                  return TEXTURA_XADREZ;
+        case PLATAFORMA_ELÁSTICA:  return TEXTURA_ALVO;
+        case PLATAFORMA_IMPULSO:   return TEXTURA_ALVO;
+        case PLATAFORMA_FRÁGIL:    return TEXTURA_FISSURAS;
+        case PLATAFORMA_GELO:      return TEXTURA_GELO;
+        case PLATAFORMA_CÍCLICA:   return TEXTURA_CÍCLICA;
+        case PLATAFORMA_ESTEIRA:   return TEXTURA_ESTEIRA;
+        case PLATAFORMA_PORTAL:    return TEXTURA_PORTAL;
+        case PLATAFORMA_GRAVIDADE: return TEXTURA_PORTAL;
+        default:                   return TEXTURA_XADREZ;
     }
 }
 
