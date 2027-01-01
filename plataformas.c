@@ -322,6 +322,12 @@ typedef enum {
     SOM_DANO,
     SOM_ESCUDO_RICOCHETE,
     SOM_POWERUP,
+    SOM_GANCHO,
+    SOM_TIROLESA,
+    SOM_PORTAL,
+    SOM_GRAVIDADE,
+    SOM_SALTO_BOMBA,
+    SOM_SALTO_LONGO,
 } TipoSom;
 
 typedef enum {
@@ -2077,7 +2083,7 @@ static void atualizar_agachamento(
         jogador->a_planar                     = false;
         jogador->a_saltar                     = false;
         jogador->velocidade                   = (Vetor3){ 0.0f, 0.0f, 0.0f };
-        tocar_som(áudio, SOM_SALTO_DUPLO);
+        tocar_som(áudio, SOM_SALTO_BOMBA);
         return;
     }
 
@@ -2242,7 +2248,7 @@ static void atualizar_ganchos(
         jog->comprimento_corda = melhor_dist * 0.92f;
         jog->velocidade.y      = máximo(jog->velocidade.y, 3.5f);
         emitir_partículas(jogo, jogo->ganchos[melhor_índice].posição, (Vetor3){ 0.0f, -1.5f, 0.0f }, 10, 0x00F5D4FF);
-        tocar_som(áudio, SOM_CHAVE);
+        tocar_som(áudio, SOM_GANCHO);
     }
 }
 
@@ -2959,6 +2965,36 @@ void tocar_som(SistemaÁudio* áudio, TipoSom tipo) {
             novo.freq_inicial = 440.0f; novo.freq_final = 1320.0f;
             novo.volume = 0.36f; novo.duração = 0.28f;
             break;
+        case SOM_GANCHO:
+            novo.onda = ONDA_QUADRADA;
+            novo.freq_inicial = 620.0f; novo.freq_final = 1240.0f;
+            novo.volume = 0.20f; novo.duração = 0.13f;
+            break;
+        case SOM_TIROLESA:
+            novo.onda = ONDA_TRIANGULAR;
+            novo.freq_inicial = 540.0f; novo.freq_final = 960.0f;
+            novo.volume = 0.28f; novo.duração = 0.22f;
+            break;
+        case SOM_PORTAL:
+            novo.onda = ONDA_SENO;
+            novo.freq_inicial = 280.0f; novo.freq_final = 1120.0f;
+            novo.volume = 0.42f; novo.duração = 0.32f;
+            break;
+        case SOM_GRAVIDADE:
+            novo.onda = ONDA_SENO;
+            novo.freq_inicial = 640.0f; novo.freq_final = 190.0f;
+            novo.volume = 0.44f; novo.duração = 0.34f;
+            break;
+        case SOM_SALTO_BOMBA:
+            novo.onda = ONDA_QUADRADA;
+            novo.freq_inicial = 520.0f; novo.freq_final = 110.0f;
+            novo.volume = 0.22f; novo.duração = 0.20f;
+            break;
+        case SOM_SALTO_LONGO:
+            novo.onda = ONDA_TRIANGULAR;
+            novo.freq_inicial = 310.0f; novo.freq_final = 780.0f;
+            novo.volume = 0.28f; novo.duração = 0.22f;
+            break;
     }
 
     for (size_t i = 0; i < MÁX_CANAIS_ÁUDIO; i++) {
@@ -3185,7 +3221,7 @@ static bool tentar_teletransportar_portal(
         origem->tempo_recarga_portal  = 0.85f;
         destino->tempo_recarga_portal = 0.85f;
         jogador->velocidade.y = máximo(jogador->velocidade.y, 4.5f);
-        tocar_som(áudio, SOM_FECHADURA);
+        tocar_som(áudio, SOM_PORTAL);
         return true;
     }
     return false;
@@ -3229,7 +3265,7 @@ static void aplicar_resposta_plataforma(
             jogador->gravidade_invertida = !jogador->gravidade_invertida;
             jogador->velocidade.y = 4.5f * (jogador->gravidade_invertida ? 1.0f : -1.0f);
             jogador->no_chão = false;
-            tocar_som(áudio, SOM_INTERRUPTOR);
+            tocar_som(áudio, SOM_GRAVIDADE);
             return;
         }
 
@@ -3408,7 +3444,7 @@ static void atualizar_salto(
                 jogador->velocidade.x = dir_h.x * FORÇA_SALTO_LONGO_H * mult_pu;
                 jogador->velocidade.z = dir_h.z * FORÇA_SALTO_LONGO_H * mult_pu;
                 força_v = FORÇA_SALTO_LONGO_V;
-                tocar_som(áudio, SOM_SALTO_DUPLO);
+                tocar_som(áudio, SOM_SALTO_LONGO);
             } else {
                 float carga = limitar(jogador->tempo_agachado / 0.25f, 0.35f, 1.0f);
                 força_v = FORÇA_SALTO + (FORÇA_SALTO_ALTURA - FORÇA_SALTO) * carga;
@@ -4332,7 +4368,7 @@ static void atualizar_tirolesas(EstadoJogo* jogo, SistemaÁudio* áudio, float d
             jog->a_planar           = false;
             jog->agarrado_borda     = false;
             emitir_partículas(jogo, próximo, (Vetor3){ 0.0f, 1.5f, 0.0f }, 8, 0xFFD166FF);
-            tocar_som(áudio, SOM_INTERRUPTOR);
+            tocar_som(áudio, SOM_TIROLESA);
             break;
         }
     }
@@ -7127,7 +7163,7 @@ static void editor_inserir_elemento(EstadoJogo* jogo, SistemaÁudio* áudio) {
             .cor           = 0xFFD166FF
         };
         inseriu = true;
-        tocar_som(áudio, SOM_INTERRUPTOR);
+        tocar_som(áudio, SOM_TIROLESA);
     } else if (ed->categoria == ELEMENTO_GANCHO && jogo->total_ganchos < MÁX_GANCHOS) {
         ed->índice_selecionado    = (int)jogo->total_ganchos;
         ed->categoria_selecionada = ELEMENTO_GANCHO;
@@ -7137,7 +7173,7 @@ static void editor_inserir_elemento(EstadoJogo* jogo, SistemaÁudio* áudio) {
             .cor     = 0x00F5D4FF
         };
         inseriu = true;
-        tocar_som(áudio, SOM_CHAVE);
+        tocar_som(áudio, SOM_GANCHO);
     } else if (ed->categoria == ELEMENTO_INTERRUPTOR && jogo->total_interruptores < MÁX_INTERRUPTORES) {
         int canal = (ed->subtipo % (int)MÁX_INTERRUPTORES) + 1;
         ed->índice_selecionado    = (int)jogo->total_interruptores;
