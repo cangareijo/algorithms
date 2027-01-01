@@ -6995,7 +6995,7 @@ static void editor_atualizar_borda_câmara(
         mov_x = (ed->rato_x - ((float)largura_tela - MARGEM_BORDA)) / MARGEM_BORDA;
     }
 
-    bool na_barra_hud = (ed->rato_x < 460.0f && ed->rato_y < 100.0f);
+    bool na_barra_hud = (ed->rato_x < 550.0f && ed->rato_y < 100.0f);
     if (!na_barra_hud) {
         if (ed->rato_y >= 0.0f && ed->rato_y < MARGEM_BORDA) {
             mov_z = ((MARGEM_BORDA - ed->rato_y) / MARGEM_BORDA);
@@ -7189,11 +7189,11 @@ static bool editor_obter_retângulo_botão_propriedade(
     int* out_altura
 ) {
     int x_painel = largura_tela - 228;
-    if (x_painel < 460) x_painel = 460;
+    if (x_painel < 550) x_painel = 550;
 
     if (ação == BOTÃO_PROP_DESSELECIONAR) {
         *out_x = x_painel + 182;
-        *out_y = 20;
+        *out_y = 100;
         *out_largura = 24;
         *out_altura  = 20;
         return true;
@@ -7205,7 +7205,7 @@ static bool editor_obter_retângulo_botão_propriedade(
         bool é_mais  = (idx_prop % 2) != 0;
 
         *out_x = é_mais ? (x_painel + 182) : (x_painel + 66);
-        *out_y = 48 + linha * 28;
+        *out_y = 128 + linha * 28;
         *out_largura = 24;
         *out_altura  = 22;
         return true;
@@ -7248,13 +7248,13 @@ static bool editor_obter_retângulo_botão(
         { BOTÃO_EDITOR_ZOOM_APROXIMAR, 184, 54, 22, 22 },
         { BOTÃO_EDITOR_ZOOM_AFASTAR,   210, 54, 22, 22 },
         { BOTÃO_EDITOR_GRELHA,         246, 54, 24, 22 },
-        { BOTÃO_EDITOR_DESFAZER,       312, 26, 26, 22 },
-        { BOTÃO_EDITOR_REFAZER,        342, 26, 26, 22 },
-        { BOTÃO_EDITOR_DUPLICAR,       376, 26, 26, 22 },
-        { BOTÃO_EDITOR_APAGAR,         406, 26, 26, 22 },
-        { BOTÃO_EDITOR_GUARDAR,        312, 54, 36, 22 },
-        { BOTÃO_EDITOR_CARREGAR,       352, 54, 36, 22 },
-        { BOTÃO_EDITOR_TESTAR,         396, 54, 36, 22 },
+        { BOTÃO_EDITOR_DESFAZER,       402, 26, 26, 22 },
+        { BOTÃO_EDITOR_REFAZER,        432, 26, 26, 22 },
+        { BOTÃO_EDITOR_DUPLICAR,       466, 26, 26, 22 },
+        { BOTÃO_EDITOR_APAGAR,         496, 26, 26, 22 },
+        { BOTÃO_EDITOR_GUARDAR,        402, 54, 36, 22 },
+        { BOTÃO_EDITOR_CARREGAR,       442, 54, 36, 22 },
+        { BOTÃO_EDITOR_TESTAR,         486, 54, 36, 22 },
     };
 
     for (size_t i = 0; i < sizeof(BOTÕES) / sizeof(BOTÕES[0]); i++) {
@@ -7315,7 +7315,7 @@ static AçãoBotãoEditor editor_obter_botão_sob_rato(
                 continue;
             }
             if (!é_plataforma && (ação == BOTÃO_PROP_EXTRA_MENOS || ação == BOTÃO_PROP_EXTRA_MAIS)) {
-                by = 48 + 3 * 28;
+                by = 128 + 3 * 28;
             }
 
             if (mx >= bx && mx < bx + bl && my >= by && my < by + ba) {
@@ -7640,17 +7640,17 @@ static void renderizar_painel_propriedades_editor(
     }
 
     int x_painel = tela->largura - 228;
-    if (x_painel < 460) x_painel = 460;
+    if (x_painel < 550) x_painel = 550;
 
     bool é_plataforma = (ed->categoria_selecionada == ELEMENTO_PLATAFORMA);
     int linhas_visíveis = é_plataforma ? 8 : 4;
     int altura_painel   = 36 + linhas_visíveis * 28;
 
-    desenhar_retângulo_2d(tela, x_painel, 16, 212, altura_painel, 0xFFD166FF);
-    desenhar_retângulo_2d(tela, x_painel + 2, 18, 208, altura_painel - 4, 0x0B132BFF);
+    desenhar_retângulo_2d(tela, x_painel, 96, 212, altura_painel, 0xFFD166FF);
+    desenhar_retângulo_2d(tela, x_painel + 2, 98, 208, altura_painel - 4, 0x0B132BFF);
 
-    desenhar_número_2d(tela, (int)ed->categoria_selecionada + 1, x_painel + 12, 24, 2, 0xFFD166FF);
-    desenhar_número_2d(tela, ed->índice_selecionado + 1, x_painel + 38, 24, 2, 0x00F5D4FF);
+    desenhar_número_2d(tela, (int)ed->categoria_selecionada + 1, x_painel + 12, 104, 2, 0xFFD166FF);
+    desenhar_número_2d(tela, ed->índice_selecionado + 1, x_painel + 38, 104, 2, 0x00F5D4FF);
 
     int bx, by, bl, ba;
     editor_obter_retângulo_botão(BOTÃO_PROP_DESSELECIONAR, tela->largura, &bx, &by, &bl, &ba);
@@ -7677,7 +7677,7 @@ static void renderizar_painel_propriedades_editor(
         if (!é_plataforma && l >= 3 && l <= 6) continue;
 
         int slot_visual = (!é_plataforma && l == 7) ? 3 : l;
-        int y_linha = 48 + slot_visual * 28;
+        int y_linha = 128 + slot_visual * 28;
 
         desenhar_retângulo_2d(tela, x_painel + 12, y_linha + 4, 14, 14, CORES_LINHA[l]);
         desenhar_dígito_2d(tela, (l % 3) + 1, x_painel + 32, y_linha + 6, 2, CORES_LINHA[l]);
@@ -7706,9 +7706,9 @@ static void renderizar_hud_editor(Tela* tela, const EstadoJogo* jogo) {
     const EstadoEditor* ed = &jogo->editor;
     AçãoBotãoEditor hover = editor_obter_botão_sob_rato(jogo, tela->largura, ed->rato_x, ed->rato_y);
 
-    desenhar_retângulo_2d(tela, 16, 16, 428, 70, 0x00F5D4FF);
-    desenhar_retângulo_2d(tela, 18, 18, 424, 66, 0x0B132BFF);
-    desenhar_retângulo_2d(tela, 302, 22, 2, 58, 0x1D3557FF);
+    desenhar_retângulo_2d(tela, 16, 16, 518, 70, 0x00F5D4FF);
+    desenhar_retângulo_2d(tela, 18, 18, 514, 66, 0x0B132BFF);
+    desenhar_retângulo_2d(tela, 392, 22, 2, 58, 0x1D3557FF);
 
     for (int i = 0; i < (int)TOTAL_CATEGORIAS_EDITOR; i++) {
         AçãoBotãoEditor id = (AçãoBotãoEditor)((int)BOTÃO_EDITOR_CATEGORIA_BASE + i);
@@ -8377,14 +8377,14 @@ static void processar_eventos_rato_editor(
             ed->a_rodar_câmara = true;
         } else if (evento->button.button == SDL_BUTTON_LEFT) {
             AçãoBotãoEditor botão = editor_obter_botão_sob_rato(jogo, largura_tela, ed->rato_x, ed->rato_y);
-            int x_painel_prop = (largura_tela - 228 < 460) ? 460 : (largura_tela - 228);
+            int x_painel_prop = (largura_tela - 228 < 550) ? 550 : (largura_tela - 228);
             bool no_painel_prop = (ed->índice_selecionado >= 0) &&
                                   (ed->rato_x >= (float)x_painel_prop && ed->rato_x <= (float)(x_painel_prop + 212)) &&
-                                  (ed->rato_y >= 16.0f && ed->rato_y <= 280.0f);
+                                  (ed->rato_y >= 96.0f && ed->rato_y <= 360.0f);
 
             if (botão != BOTÃO_EDITOR_NENHUM) {
                 editor_executar_ação_botão(botão, jogo, áudio, janela);
-            } else if ((ed->rato_x >= 16.0f && ed->rato_x <= 444.0f && ed->rato_y >= 16.0f && ed->rato_y <= 86.0f) || no_painel_prop) {
+            } else if ((ed->rato_x >= 16.0f && ed->rato_x <= 534.0f && ed->rato_y >= 16.0f && ed->rato_y <= 86.0f) || no_painel_prop) {
                 return;
             } else if (ed->índice_alvo_raio >= 0) {
                 ed->índice_selecionado    = ed->índice_alvo_raio;
