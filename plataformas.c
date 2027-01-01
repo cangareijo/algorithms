@@ -8315,10 +8315,136 @@ static void renderizar_nuvens_céu(
     }
 }
 
+static void desenhar_disco_celeste(
+    Tela* tela,
+    int cx,
+    int cy,
+    int raio,
+    uint32_t cor_núcleo,
+    uint32_t cor_halo,
+    bool é_lua
+) {
+    if (raio < 2) return;
+
+    int raio_halo = raio * 2;
+    int x0 = (cx - raio_halo < 0) ? 0 : (cx - raio_halo);
+    int y0 = (cy - raio_halo < 0) ? 0 : (cy - raio_halo);
+    int x1 = (cx + raio_halo >= tela->largura) ? (tela->largura - 1) : (cx + raio_halo);
+    int y1 = (cy + raio_halo >= tela->altura)  ? (tela->altura - 1)  : (cy + raio_halo);
+
+    float r_quad      = (float)(raio * raio);
+    float r_halo_quad = (float)(raio_halo * raio_halo);
+
+    for (int y = y0; y <= y1; y++) {
+        uint32_t* linha = tela->píxeis + (size_t)y * (size_t)tela->largura;
+        float dy = (float)(y - cy);
+
+        for (int x = x0; x <= x1; x++) {
+            float dx = (float)(x - cx);
+            float dist_quad = dx * dx + dy * dy;
+
+            if (dist_quad <= r_quad) {
+                if (é_lua) {
+                    float dx_sombra = dx + (float)raio * 0.45f;
+                    float dy_sombra = dy - (float)raio * 0.15f;
+                    if (dx_sombra * dx_sombra + dy_sombra * dy_sombra < r_quad * 0.85f) {
+                        linha[x] = misturar_cores_rgba(linha[x], cor_halo, 0.18f);
+                        continue;
+                    }
+                }
+                linha[x] = cor_núcleo;
+            } else if (dist_quad <= r_halo_quad) {
+                float t = 1.0f - (dist_quad - r_quad) / (r_halo_quad - r_quad);
+                float intensidade = t * t * (é_lua ? 0.35f : 0.55f);
+                linha[x] = misturar_cores_rgba(linha[x], cor_halo, intensidade);
+            }
+        }
+    }
+}
+
+static void renderizar_astro_céu(
+    Tela* tela,
+    const EstadoJogo* jogo,
+    float luminosidade
+) {
+    float órbita = jogo->tempo_decorrido * 0.015f;
+    Vetor3 dir_astro = vetor3_normalizar((Vetor3){
+        0.4f * matemática_cosseno(órbita) - 0.5f * matemática_seno(órbita),
+        0.78f + 0.06f * matemática_seno(órbita * 0.5f),
+        -0.5f * matemática_cosseno(órbita) - 0.4f * matemática_seno(órbita)
+    });
+
+    int cx = 0, cy = 0;
+    float escala = 0.0f;
+    if (!projetar_direção_céu(dir_astro, jogo->câmara, tela->largura, tela->altura, &cx, &cy, &escala)) {
+        return;
+    }
+
+    bool é_noite = (luminosidade <= 0.42f);
+    int raio = (int)(escala * (é_noite ? 24.0f : 30.0f));
+
+    if (é_noite) {
+        desenhar_disco_celeste(tela, cx, cy, raio, 0xFFF8E7FF, 0xCAE9FFFF, true);
+    } else {
+        uint32_t cor_sol  = (luminosidade < 0.65f) ? 0xFF9F1CFF : 0xFFF3B0FF;
+        uint32_t cor_halo = (luminosidade < 0.65f) ? 0xFF5400FF : 0xFFD166FF;
+        desenhar_disco_celeste(tela, cx, cy, raio, cor_sol, cor_halo, false);
+    }
+}
+
+static void renderizar_horizonte_montanhas(
+    Tela* tela,
+    const EstadoJogo* jogo,
+    float luminosidade
+) {
+    float escala_y   = 1.0f / matemática_tangente(jogo->câmara.campo_visão * 0.5f);
+    float aspeto     = (tela->altura > 0) ? ((float)tela->largura / (float)tela->altura) : 1.0f;
+    float fov_horiz  = jogo->câmara.campo_visão * aspeto;
+    float sin_arf    = matemática_seno(jogo->câmara.arfagem);
+    float cos_arf    = matemática_cosseno(jogo->câmara.arfagem);
+
+    uint32_t cor_fundo  = misturar_cores_rgba(jogo->cor_céu, 0x1D3557FF, luminosidade > 0.45f ? 0.35f : 0.25f);
+    uint32_t cor_frente = misturar_cores_rgba(jogo->cor_céu, 0x0B132BFF, luminosidade > 0.45f ? 0.62f : 0.72f);
+
+    for (int x = 0; x < tela->largura; x++) {
+        float ndc_x   = (2.0f * ((float)x + 0.5f) / (float)tela->largura) - 1.0f;
+        float azimute = jogo->câmara.guinada + ndc_x * (fov_horiz * 0.5f);
+
+        float pico_distante = 0.075f + 0.045f * matemática_seno(azimute * 3.0f + 0.5f)
+                                     + 0.025f * matemática_cosseno(azimute * 7.0f);
+        float pico_próximo  = 0.040f + 0.030f * matemática_seno(azimute * 5.0f + 1.8f)
+                                     + 0.018f * matemática_cosseno(azimute * 11.0f);
+
+        float y_cam_dist = pico_distante * cos_arf - sin_arf;
+        float z_cam_dist = pico_distante * sin_arf + cos_arf;
+        int topo_dist = (z_cam_dist > 0.05f)
+            ? (int)((1.0f - (y_cam_dist / z_cam_dist) * escala_y) * 0.5f * (float)tela->altura)
+            : tela->altura;
+
+        float y_cam_prox = pico_próximo * cos_arf - sin_arf;
+        float z_cam_prox = pico_próximo * sin_arf + cos_arf;
+        int topo_prox = (z_cam_prox > 0.05f)
+            ? (int)((1.0f - (y_cam_prox / z_cam_prox) * escala_y) * 0.5f * (float)tela->altura)
+            : tela->altura;
+
+        int y_ini_dist = (topo_dist < 0) ? 0 : topo_dist;
+        int y_ini_prox = (topo_prox < 0) ? 0 : topo_prox;
+
+        for (int y = y_ini_dist; y < y_ini_prox && y < tela->altura; y++) {
+            tela->píxeis[(size_t)y * (size_t)tela->largura + (size_t)x] = cor_fundo;
+        }
+        for (int y = y_ini_prox; y < tela->altura; y++) {
+            tela->píxeis[(size_t)y * (size_t)tela->largura + (size_t)x] = cor_frente;
+        }
+    }
+}
+
 static void renderizar_céu(Tela* tela, const EstadoJogo* jogo) {
     float luminosidade = calcular_luminosidade_céu(jogo->cor_céu);
     renderizar_gradiente_céu(tela, jogo->cor_céu, jogo->câmara.arfagem, jogo->câmara.campo_visão);
     renderizar_estrelas_céu(tela, jogo, luminosidade);
+    renderizar_astro_céu(tela, jogo, luminosidade);
+    renderizar_horizonte_montanhas(tela, jogo, luminosidade);
     renderizar_nuvens_céu(tela, jogo, luminosidade);
 }
 
