@@ -1591,7 +1591,7 @@ static size_t recortar_polígono_plano(
     return total_saída;
 }
 
-static size_t recortar_triângulo_frustum(
+static size_t recortar_triângulo_frusto(
     const VérticeProjeção entrada[3],
     VérticeProjeção saída[12]
 ) {
@@ -1628,7 +1628,7 @@ void rasterizar_triângulo(
     VérticeProjeção entrada[3] = { v0, v1, v2 };
     VérticeProjeção recortados[12];
 
-    size_t total_vértices = recortar_triângulo_frustum(entrada, recortados);
+    size_t total_vértices = recortar_triângulo_frusto(entrada, recortados);
     if (total_vértices < 3) {
         return;
     }
