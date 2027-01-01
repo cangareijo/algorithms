@@ -27,6 +27,7 @@ unsigned unsignedMinimum(unsigned a, unsigned b);
 unsigned unsignedMaximum(unsigned a, unsigned b);
 unsigned get_max_array_value(unsigned n, const unsigned arr[n]);
 unsigned count_matched_edges(unsigned n, const unsigned matching[n]);
+unsigned count_used_colors(unsigned n, const unsigned coloring[n]);
 unsigned uf_find(unsigned parent[], unsigned i);
 unsigned **allocate_unsigned_zero_matrix(unsigned m, unsigned n);
 
@@ -85,6 +86,7 @@ void fill_weighted_adjacency_matrix(const Graph *g, unsigned n, double A[n][n]);
 void fill_laplacian_matrix(const Graph *g, unsigned n, double L[n][n]);
 void fill_signless_laplacian_matrix(const Graph *g, unsigned n, double Q[n][n]);
 void fill_normalized_laplacian_matrix(const Graph *g, unsigned n, double L[n][n]);
+void fill_shifted_laplacian_matrix(const Graph *g, unsigned n, double M[n][n]);
 
 bool is_valid(const Graph *g);
 bool is_empty(const Graph *g);
@@ -99,6 +101,7 @@ bool is_eulerian_undirected(const Graph *g);
 bool is_eulerian_trail_graph(const Graph *g);
 bool is_weakly_connected(const Graph *g);
 bool is_strongly_connected(const Graph *g);
+bool is_connected(const Graph *g);
 bool is_bipartite(const Graph *g);
 bool is_cubic_bipartite(const Graph *g);
 bool is_undirected(const Graph *g);
@@ -162,6 +165,10 @@ bool is_unit_disk_graph(const Graph *g);
 bool is_circle_graph(const Graph *g);
 bool is_apex_graph(const Graph *g);
 bool is_halin_graph(const Graph *g);
+bool is_toroidal(const Graph *g);
+bool is_ore_graph(const Graph *g);
+bool has_induced_net(const Graph *g);
+bool is_claw_and_net_free(const Graph *g);
 
 bool is_clique(const Graph *g, const bool *set);
 bool is_maximal_clique(const Graph *g, const bool *set);
@@ -174,6 +181,7 @@ bool is_connected_dominating_set(const Graph *g, const bool *set);
 bool is_feedback_vertex_set(const Graph *g, const bool *set);
 bool is_vertex_cut(const Graph *g, const bool *set);
 bool is_resolving_set(const Graph *g, const bool *set);
+bool is_independent_dominating(const Graph *g, const bool *set);
 bool is_dominated_vertex(const Graph *g, const bool *set, unsigned v);
 bool is_totally_dominated_vertex(const Graph *g, const bool *set, unsigned v);
 bool is_clique_extension(const Graph *g, const bool *set, unsigned v);
@@ -348,6 +356,7 @@ unsigned calculate_hadwiger_number(const Graph *g);
 unsigned calculate_twin_width(const Graph *g);
 unsigned get_minimum_degree(const Graph *g);
 unsigned get_maximum_degree(const Graph *g);
+unsigned calculate_independent_domination_number(const Graph *g);
 
 unsigned countSelfLoopsAtVertex(const Graph *g, unsigned v);
 unsigned get_out_degree(const Graph *g, unsigned v);
@@ -461,10 +470,12 @@ double calculate_fractional_chromatic_number(const Graph *g);
 double calculate_fractional_chromatic_index(const Graph *g);
 double calculate_fractional_clique_number(const Graph *g);
 double calculate_spectral_radius(const Graph *g);
+double calculate_laplacian_spectral_radius(const Graph *g);
 double calculate_average_degree(const Graph *g);
 double calculate_laplacian_energy(const Graph *g);
 double calculate_kirchhoff_index(const Graph *g);
 double calculate_sombor_index(const Graph *g);
+double calculate_resistance_diameter(const Graph *g);
 
 double calculateWeightedEccentricity(const Graph *g, unsigned v);
 double getNormalizedInDegree(const Graph *g, unsigned v);
@@ -503,6 +514,7 @@ double *calculate_eigenvector_centrality(const Graph *g);
 double *calculate_random_walk_betweenness_centrality(const Graph *g);
 double *calculate_coreness_centrality(const Graph *g);
 double *calculate_pagerank_centrality(const Graph *g);
+double *calculate_laplacian_spectrum(const Graph *g);
 double *calculate_normalized_laplacian_spectrum(const Graph *g);
 double *calculate_distance_laplacian_spectrum(const Graph *g);
 double *calculate_signless_laplacian_spectrum(const Graph *g);
@@ -538,6 +550,11 @@ double **calculate_tutte_polynomial(const Graph *g);
 double complex *calculate_adjacency_spectrum(const Graph *g);
 double complex *calculate_ihara_zeta_function_poles(const Graph *g, unsigned *count);
 
+Graph *create_claw_graph(void);
+Graph *create_diamond_graph(void);
+Graph *create_bull_graph(void);
+Graph *create_house_graph(void);
+Graph *create_gem_graph(void);
 Graph *create_petersen_graph(void);
 Graph *create_icosahedral_graph(void);
 Graph *create_dodecahedral_graph(void);
@@ -754,6 +771,23 @@ unsigned count_matched_edges(unsigned n, const unsigned matching[n]) {
   for (unsigned v = 0; v < n; v++)
     if (matching[v] < n && matching[v] > v)
       count++;
+  return count;
+}
+
+unsigned count_used_colors(unsigned n, const unsigned coloring[n]) {
+  if (!n || !coloring) return 0;
+
+  unsigned count = 0;
+  for (unsigned i = 0; i < n; i++) {
+    bool seen = false;
+    for (unsigned j = 0; j < i; j++)
+      if (coloring[j] == coloring[i]) {
+        seen = true;
+        break;
+      }
+    if (!seen) count++;
+  }
+
   return count;
 }
 
@@ -1405,6 +1439,16 @@ void fill_normalized_laplacian_matrix(const Graph *g, unsigned n, double L[n][n]
         if (v != u && deg[v] > 0.0)
           L[u][v] -= e->weight / sqrt(deg[u] * deg[v]);
       }
+}
+
+void fill_shifted_laplacian_matrix(const Graph *g, unsigned n, double M[n][n]) {
+  if (!is_valid(g) || !M || n == 0) return;
+
+  fill_laplacian_matrix(g, n, M);
+  double shift = 1.0 / (double)n;
+  for (unsigned u = 0; u < n; u++)
+    for (unsigned v = 0; v < n; v++)
+      M[u][v] += shift;
 }
 
 
@@ -2914,6 +2958,45 @@ bool is_toroidal(const Graph *g) {
   return result;
 }
 
+bool is_ore_graph(const Graph *g) {
+  if (!is_simple_undirected(g) || g->size < 3) return false;
+
+  for (unsigned u = 0; u < g->size; u++)
+    for (unsigned v = u + 1; v < g->size; v++)
+      if (!has_undirected_edge(g, u, v) && get_out_degree(g, u) + get_out_degree(g, v) < g->size)
+        return false;
+
+  return true;
+}
+
+bool has_induced_net(const Graph *g) {
+  for (unsigned a = 0; a < g->size; a++)
+    for (unsigned b = a + 1; b < g->size; b++) {
+      if (!has_undirected_edge(g, a, b)) continue;
+      for (unsigned c = b + 1; c < g->size; c++) {
+        if (!has_undirected_edge(g, a, c) || !has_undirected_edge(g, b, c)) continue;
+        for (unsigned x = 0; x < g->size; x++) {
+          if (x == a || x == b || x == c) continue;
+          if (!has_undirected_edge(g, a, x) || has_undirected_edge(g, b, x) || has_undirected_edge(g, c, x)) continue;
+          for (unsigned y = 0; y < g->size; y++) {
+            if (y == a || y == b || y == c || y == x) continue;
+            if (!has_undirected_edge(g, b, y) || has_undirected_edge(g, a, y) || has_undirected_edge(g, c, y) || has_undirected_edge(g, x, y)) continue;
+            for (unsigned z = 0; z < g->size; z++) {
+              if (z == a || z == b || z == c || z == x || z == y) continue;
+              if (has_undirected_edge(g, c, z) && !has_undirected_edge(g, a, z) && !has_undirected_edge(g, b, z) && !has_undirected_edge(g, x, z) && !has_undirected_edge(g, y, z))
+                return true;
+            }
+          }
+        }
+      }
+    }
+  return false;
+}
+
+bool is_claw_and_net_free(const Graph *g) {
+  return is_simple_undirected(g) && is_claw_free(g) && !has_induced_net(g);
+}
+
 
 
 bool is_clique(const Graph *g, const bool *set) {
@@ -3057,6 +3140,27 @@ bool is_resolving_set(const Graph *g, const bool *set) {
 
   free_unsigned_matrix(g->size, dist);
   return resolving;
+}
+
+bool is_independent_dominating(const Graph *g, const bool *set) {
+  if (!is_valid(g) || (g->size > 0 && !set)) return false;
+
+  for (unsigned u = 0; u < g->size; u++) {
+    if (set[u]) {
+      for (unsigned v = 0; v < g->size; v++)
+        if (v != u && set[v] && (has_directed_edge(g, u, v) || has_directed_edge(g, v, u)))
+          return false;
+    } else {
+      bool dominated = false;
+      for (unsigned v = 0; v < g->size; v++)
+        if (set[v] && has_directed_edge(g, v, u)) {
+          dominated = true;
+          break;
+        }
+      if (!dominated) return false;
+    }
+  }
+  return true;
 }
 
 bool is_clique_extension(const Graph *g, const bool *set, unsigned v) {
@@ -5531,6 +5635,37 @@ unsigned get_maximum_degree(const Graph *g) {
   return max_deg;
 }
 
+static unsigned find_min_independent_domination(const Graph *g, unsigned idx, unsigned count, unsigned best, bool in_set[g->size]) {
+  if (count >= best) return best;
+
+  if (idx == g->size)
+    return is_independent_dominating(g, in_set) ? count : best;
+
+  bool can_include = true;
+  for (unsigned v = 0; v < idx; v++)
+    if (in_set[v] && (has_directed_edge(g, v, idx) || has_directed_edge(g, idx, v))) {
+      can_include = false;
+      break;
+    }
+
+  if (can_include) {
+    in_set[idx] = true;
+    best = find_min_independent_domination(g, idx + 1, count + 1, best, in_set);
+    in_set[idx] = false;
+  }
+
+  return find_min_independent_domination(g, idx + 1, count, best, in_set);
+}
+
+unsigned calculate_independent_domination_number(const Graph *g) {
+  if (!is_valid(g) || g->size == 0) return 0;
+
+  bool in_set[g->size];
+  for (unsigned i = 0; i < g->size; i++) in_set[i] = false;
+
+  return find_min_independent_domination(g, 0, 0, g->size + 1, in_set);
+}
+
 
 
 unsigned countSelfLoopsAtVertex(const Graph *g, unsigned v) {
@@ -7728,6 +7863,7 @@ double calculate_fractional_clique_number(const Graph *g) {
 
 double calculate_spectral_radius(const Graph *g) {
   if (!is_valid(g) || g->size == 0) return 0.0;
+
   double complex *spectrum = calculate_adjacency_spectrum(g);
   if (!spectrum) return 0.0;
 
@@ -7739,6 +7875,21 @@ double calculate_spectral_radius(const Graph *g) {
 
   free(spectrum);
   return radius;
+}
+
+double calculate_laplacian_spectral_radius(const Graph *g) {
+  if (!is_valid(g) || g->size == 0) return 0.0;
+
+  double *spectrum = calculate_laplacian_spectrum(g);
+  if (!spectrum) return 0.0;
+
+  double max_eigenvalue = spectrum[0];
+  for (unsigned i = 1; i < g->size; i++)
+    if (spectrum[i] > max_eigenvalue)
+      max_eigenvalue = spectrum[i];
+
+  free(spectrum);
+  return max_eigenvalue;
 }
 
 double calculate_average_degree(const Graph *g) {
@@ -7817,6 +7968,22 @@ double calculate_sombor_index(const Graph *g) {
     }
   }
   return sum;
+}
+
+double calculate_resistance_diameter(const Graph *g) {
+  if (!is_valid(g) || !is_undirected(g)) return NAN;
+  if (g->size <= 1) return 0.0;
+  if (!is_connected(g)) return INFINITY;
+
+  double max_resistance = 0.0;
+  for (unsigned u = 0; u < g->size; u++)
+    for (unsigned v = u + 1; v < g->size; v++) {
+      double r = calculate_resistance_distance(g, u, v);
+      if (r > max_resistance)
+        max_resistance = r;
+    }
+
+  return max_resistance;
 }
 
 
@@ -8510,6 +8677,17 @@ double calculatePathWeight(const Graph *g, const unsigned *path, unsigned length
   }
   for (unsigned v = 0; v < n; v++) rank[v] = buffer[iterations % 2][v];
   return rank;
+}
+
+[[nodiscard]] double *calculate_laplacian_spectrum(const Graph *g) {
+  if (!is_valid(g) || !is_undirected(g)) return nullptr;
+  double *spectrum = malloc(g->size * sizeof(double));
+  if (g->size == 0 || !spectrum) return spectrum;
+
+  double L[g->size][g->size];
+  fill_laplacian_matrix(g, g->size, L);
+  jacobi_eigenvalues(g->size, L, spectrum);
+  return spectrum;
 }
 
 [[nodiscard]] double *calculate_normalized_laplacian_spectrum(const Graph *g) {
@@ -9462,6 +9640,73 @@ static double binomial_coefficient(unsigned n, unsigned k) {
 }
 
 
+
+[[nodiscard]] Graph *create_claw_graph(void) {
+  Graph *g = create_graph(4);
+  if (!g) return NULL;
+
+  add_undirected_edge(g, 0, 1);
+  add_undirected_edge(g, 0, 2);
+  add_undirected_edge(g, 0, 3);
+
+  return g;
+}
+
+[[nodiscard]] Graph *create_diamond_graph(void) {
+  Graph *g = create_graph(4);
+  if (!g) return NULL;
+
+  add_undirected_edge(g, 0, 1);
+  add_undirected_edge(g, 0, 2);
+  add_undirected_edge(g, 1, 2);
+  add_undirected_edge(g, 1, 3);
+  add_undirected_edge(g, 2, 3);
+
+  return g;
+}
+
+[[nodiscard]] Graph *create_bull_graph(void) {
+  Graph *g = create_graph(5);
+  if (!g) return NULL;
+
+  add_undirected_edge(g, 0, 1);
+  add_undirected_edge(g, 1, 2);
+  add_undirected_edge(g, 0, 2);
+  add_undirected_edge(g, 0, 3);
+  add_undirected_edge(g, 1, 4);
+
+  return g;
+}
+
+[[nodiscard]] Graph *create_house_graph(void) {
+  Graph *g = create_graph(5);
+  if (!g) return NULL;
+
+  add_undirected_edge(g, 0, 1);
+  add_undirected_edge(g, 1, 2);
+  add_undirected_edge(g, 2, 3);
+  add_undirected_edge(g, 3, 0);
+  add_undirected_edge(g, 2, 4);
+  add_undirected_edge(g, 3, 4);
+
+  return g;
+}
+
+[[nodiscard]] Graph *create_gem_graph(void) {
+  Graph *g = create_graph(5);
+  if (!g) return NULL;
+
+  add_undirected_edge(g, 0, 1);
+  add_undirected_edge(g, 1, 2);
+  add_undirected_edge(g, 2, 3);
+
+  add_undirected_edge(g, 4, 0);
+  add_undirected_edge(g, 4, 1);
+  add_undirected_edge(g, 4, 2);
+  add_undirected_edge(g, 4, 3);
+
+  return g;
+}
 
 [[nodiscard]] Graph *create_petersen_graph(void) {
   Graph *g = create_graph(10);
