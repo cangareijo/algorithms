@@ -390,7 +390,10 @@ typedef enum {
     ELEMENTO_POWERUP,
     ELEMENTO_PONTO_CONTROLO,
     ELEMENTO_OBJETIVO,
-    TOTAL_CATEGORIAS_EDITOR
+    ELEMENTO_TIROLESA,
+    ELEMENTO_GANCHO,
+    ELEMENTO_INTERRUPTOR,
+    TOTAL_CATEGORIAS_EDITOR,
 } CategoriaElementoEditor;
 
 constexpr size_t MÁX_HISTÓRICO_EDITOR = 16;
@@ -424,6 +427,12 @@ typedef struct {
     size_t total_powerups;
     PontoControlo pontos_controlo[MÁX_PONTOS_CONTROLO];
     size_t total_pontos_controlo;
+    Tirolesa tirolesas[MÁX_TIROLESAS];
+    size_t total_tirolesas;
+    Gancho ganchos[MÁX_GANCHOS];
+    size_t total_ganchos;
+    Interruptor interruptores[MÁX_INTERRUPTORES];
+    size_t total_interruptores;
 } InstânciaNívelEditor;
 
 typedef enum {
@@ -5685,6 +5694,17 @@ static void interpretar_token_nível(const char* tag, const char** cursor, Defin
         PontoControlo pc = { .posição = ler_token_vetor3(cursor) };
         pc.posição_renascimento = ler_token_vetor3(cursor);
         def->pontos_controlo[def->total_pontos_controlo++] = pc;
+    } else if (texto_igual(tag, "TRL") && def->total_tirolesas < MÁX_TIROLESAS) {
+        Tirolesa tir = { .ponto_inicial = ler_token_vetor3(cursor) };
+        tir.ponto_final = ler_token_vetor3(cursor);
+        tir.velocidade = ler_token_float(cursor);
+        tir.cor = ler_token_hex(cursor);
+        def->tirolesas[def->total_tirolesas++] = tir;
+    } else if (texto_igual(tag, "GNC") && def->total_ganchos < MÁX_GANCHOS) {
+        Gancho g = { .posição = ler_token_vetor3(cursor) };
+        g.alcance = ler_token_float(cursor);
+        g.cor = ler_token_hex(cursor);
+        def->ganchos[def->total_ganchos++] = g;
     }
 }
 
@@ -5874,6 +5894,25 @@ static size_t gravar_secção_ameaças_e_mecanismos(char* buf, size_t cap, size_
         pos = escrever_texto_buffer(buf, cap, pos, "PTC");
         pos = escrever_linha_vetor3_texto(buf, cap, pos, pc->posição);
         pos = escrever_linha_vetor3_texto(buf, cap, pos, pc->posição_renascimento);
+        pos = escrever_texto_buffer(buf, cap, pos, "\n");
+    }
+    for (size_t i = 0; i < jogo->total_tirolesas; i++) {
+        const Tirolesa* tir = &jogo->tirolesas[i];
+        pos = escrever_texto_buffer(buf, cap, pos, "TRL");
+        pos = escrever_linha_vetor3_texto(buf, cap, pos, tir->ponto_inicial);
+        pos = escrever_linha_vetor3_texto(buf, cap, pos, tir->ponto_final);
+        pos = escrever_float_limpo(buf, cap, pos, tir->velocidade);
+        pos = escrever_texto_buffer(buf, cap, pos, " ");
+        pos = escrever_cor_hex_buffer(buf, cap, pos, tir->cor);
+        pos = escrever_texto_buffer(buf, cap, pos, "\n");
+    }
+    for (size_t i = 0; i < jogo->total_ganchos; i++) {
+        const Gancho* g = &jogo->ganchos[i];
+        pos = escrever_texto_buffer(buf, cap, pos, "GNC");
+        pos = escrever_linha_vetor3_texto(buf, cap, pos, g->posição);
+        pos = escrever_float_limpo(buf, cap, pos, g->alcance);
+        pos = escrever_texto_buffer(buf, cap, pos, " ");
+        pos = escrever_cor_hex_buffer(buf, cap, pos, g->cor);
         pos = escrever_texto_buffer(buf, cap, pos, "\n");
     }
     return pos;
@@ -6136,6 +6175,21 @@ static size_t exportar_mecanismos_buffer(char* buf, size_t cap, size_t pos, cons
         pos = escrever_cor_hex_buffer(buf, cap, pos, tir->cor);
         pos = escrever_texto_buffer(buf, cap, pos, " },\n");
     }
+    pos = escrever_texto_buffer(buf, cap, pos, "    },\n");
+
+    pos = escrever_texto_buffer(buf, cap, pos, "    .total_ganchos = ");
+    pos = escrever_inteiro_buffer(buf, cap, pos, (int)jogo->total_ganchos);
+    pos = escrever_texto_buffer(buf, cap, pos, ",\n    .ganchos = {\n");
+    for (size_t i = 0; i < jogo->total_ganchos; i++) {
+        const Gancho* g = &jogo->ganchos[i];
+        pos = escrever_texto_buffer(buf, cap, pos, "        { .posição = ");
+        pos = escrever_vetor3_buffer(buf, cap, pos, g->posição);
+        pos = escrever_texto_buffer(buf, cap, pos, ", .alcance = ");
+        pos = escrever_float_buffer(buf, cap, pos, g->alcance);
+        pos = escrever_texto_buffer(buf, cap, pos, ", .cor = ");
+        pos = escrever_cor_hex_buffer(buf, cap, pos, g->cor);
+        pos = escrever_texto_buffer(buf, cap, pos, " },\n");
+    }
     return escrever_texto_buffer(buf, cap, pos, "    },\n");
 }
 
@@ -6210,6 +6264,15 @@ static void editor_capturar_instância(const EstadoJogo* jogo, InstânciaNívelE
 
     dst->total_pontos_controlo = jogo->total_pontos_controlo;
     for (size_t i = 0; i < jogo->total_pontos_controlo; i++) dst->pontos_controlo[i] = jogo->pontos_controlo[i];
+
+    dst->total_tirolesas = jogo->total_tirolesas;
+    for (size_t i = 0; i < jogo->total_tirolesas; i++) dst->tirolesas[i] = jogo->tirolesas[i];
+
+    dst->total_ganchos = jogo->total_ganchos;
+    for (size_t i = 0; i < jogo->total_ganchos; i++) dst->ganchos[i] = jogo->ganchos[i];
+
+    dst->total_interruptores = jogo->total_interruptores;
+    for (size_t i = 0; i < jogo->total_interruptores; i++) dst->interruptores[i] = jogo->interruptores[i];
 }
 
 static void editor_restaurar_instância(EstadoJogo* jogo, const InstânciaNívelEditor* src) {
@@ -6239,6 +6302,15 @@ static void editor_restaurar_instância(EstadoJogo* jogo, const InstânciaNível
 
     jogo->total_pontos_controlo = src->total_pontos_controlo;
     for (size_t i = 0; i < src->total_pontos_controlo; i++) jogo->pontos_controlo[i] = src->pontos_controlo[i];
+
+    jogo->total_tirolesas = src->total_tirolesas;
+    for (size_t i = 0; i < src->total_tirolesas; i++) jogo->tirolesas[i] = src->tirolesas[i];
+
+    jogo->total_ganchos = src->total_ganchos;
+    for (size_t i = 0; i < src->total_ganchos; i++) jogo->ganchos[i] = src->ganchos[i];
+
+    jogo->total_interruptores = src->total_interruptores;
+    for (size_t i = 0; i < src->total_interruptores; i++) jogo->interruptores[i] = src->interruptores[i];
 
     jogo->editor.índice_selecionado = -1;
 }
@@ -6374,6 +6446,29 @@ static bool editor_obter_caixa_elemento(
         *out_tam = jogo->objetivo.tamanho;
         return true;
     }
+    if (cat == ELEMENTO_TIROLESA && índice >= 0 && (size_t)índice < jogo->total_tirolesas) {
+        const Tirolesa* tir = &jogo->tirolesas[índice];
+        Vetor3 delta = vetor3_subtrair(tir->ponto_final, tir->ponto_inicial);
+        float comp = raiz_quadrada(vetor3_produto_interno(delta, delta));
+        *out_pos = vetor3_escalar(vetor3_somar(tir->ponto_inicial, tir->ponto_final), 0.5f);
+        *out_tam = (Vetor3){ 0.30f, 0.30f, comp > 0.1f ? (comp * 0.5f) : 0.30f };
+        if (comp > 0.05f) {
+            Vetor3 dir = vetor3_escalar(delta, 1.0f / comp);
+            out_rot->y = matemática_arco_tangente2(dir.x, dir.z);
+            out_rot->x = -matemática_arco_tangente2(dir.y, raiz_quadrada(dir.x * dir.x + dir.z * dir.z));
+        }
+        return true;
+    }
+    if (cat == ELEMENTO_GANCHO && índice >= 0 && (size_t)índice < jogo->total_ganchos) {
+        *out_pos = jogo->ganchos[índice].posição;
+        *out_tam = (Vetor3){ 0.45f, 0.45f, 0.45f };
+        return true;
+    }
+    if (cat == ELEMENTO_INTERRUPTOR && índice >= 0 && (size_t)índice < jogo->total_interruptores) {
+        *out_pos = jogo->interruptores[índice].posição;
+        *out_tam = (Vetor3){ jogo->interruptores[índice].tamanho_base.x, 0.30f, jogo->interruptores[índice].tamanho_base.z };
+        return true;
+    }
     return false;
 }
 
@@ -6462,6 +6557,15 @@ static void editor_aplicar_posição_elemento(
         jogo->pontos_controlo[idx].posição_renascimento = (Vetor3){ nova_pos.x, nova_pos.y + 1.4f, nova_pos.z };
     } else if (cat == ELEMENTO_OBJETIVO) {
         jogo->objetivo.posição = nova_pos;
+    } else if (cat == ELEMENTO_TIROLESA && (size_t)idx < jogo->total_tirolesas) {
+        Vetor3 centro_atual = vetor3_escalar(vetor3_somar(jogo->tirolesas[idx].ponto_inicial, jogo->tirolesas[idx].ponto_final), 0.5f);
+        Vetor3 delta = vetor3_subtrair(nova_pos, centro_atual);
+        jogo->tirolesas[idx].ponto_inicial = vetor3_somar(jogo->tirolesas[idx].ponto_inicial, delta);
+        jogo->tirolesas[idx].ponto_final   = vetor3_somar(jogo->tirolesas[idx].ponto_final, delta);
+    } else if (cat == ELEMENTO_GANCHO && (size_t)idx < jogo->total_ganchos) {
+        jogo->ganchos[idx].posição = nova_pos;
+    } else if (cat == ELEMENTO_INTERRUPTOR && (size_t)idx < jogo->total_interruptores) {
+        jogo->interruptores[idx].posição = nova_pos;
     }
 }
 
@@ -6524,7 +6628,8 @@ static void editor_atualizar_alvo_raio(EstadoJogo* jogo, int largura_tela, int a
     size_t totais[TOTAL_CATEGORIAS_EDITOR] = {
         jogo->total_plataformas, jogo->total_colecionáveis, jogo->total_inimigos,
         jogo->total_ventoinhas, jogo->total_canhões, jogo->total_chaves,
-        jogo->total_powerups, jogo->total_pontos_controlo, 1
+        jogo->total_powerups, jogo->total_pontos_controlo, 1,
+        jogo->total_tirolesas, jogo->total_ganchos, jogo->total_interruptores
     };
 
     float melhor_dist = 120.0f;
@@ -6563,39 +6668,7 @@ static void editor_mover_selecionado_para_cursor(EstadoJogo* jogo, SistemaÁudio
     int idx = ed->índice_selecionado;
     if (idx < 0) return;
 
-    Vetor3 pos = ed->cursor;
-    CategoriaElementoEditor cat = ed->categoria_selecionada;
-
-    if (cat == ELEMENTO_PLATAFORMA && (size_t)idx < jogo->total_plataformas) {
-        jogo->plataformas[idx].posição      = pos;
-        jogo->plataformas[idx].posição_base = pos;
-    } else if (cat == ELEMENTO_COLECIONÁVEL && (size_t)idx < jogo->total_colecionáveis) {
-        jogo->colecionáveis[idx].posição      = pos;
-        jogo->colecionáveis[idx].posição_base = pos;
-    } else if (cat == ELEMENTO_INIMIGO && (size_t)idx < jogo->total_inimigos) {
-        Vetor3 delta = vetor3_subtrair(pos, jogo->inimigos[idx].posição);
-        jogo->inimigos[idx].posição       = pos;
-        jogo->inimigos[idx].ponto_inicial = vetor3_somar(jogo->inimigos[idx].ponto_inicial, delta);
-        jogo->inimigos[idx].ponto_final   = vetor3_somar(jogo->inimigos[idx].ponto_final, delta);
-    } else if (cat == ELEMENTO_VENTOINHA && (size_t)idx < jogo->total_ventoinhas) {
-        jogo->ventoinhas[idx].posição = pos;
-    } else if (cat == ELEMENTO_CANHÃO && (size_t)idx < jogo->total_canhões) {
-        jogo->canhões[idx].posição = pos;
-    } else if (cat == ELEMENTO_CHAVE && (size_t)idx < jogo->total_chaves) {
-        jogo->chaves[idx].posição      = pos;
-        jogo->chaves[idx].posição_base = pos;
-    } else if (cat == ELEMENTO_POWERUP && (size_t)idx < jogo->total_powerups) {
-        jogo->powerups[idx].posição      = pos;
-        jogo->powerups[idx].posição_base = pos;
-    } else if (cat == ELEMENTO_PONTO_CONTROLO && (size_t)idx < jogo->total_pontos_controlo) {
-        jogo->pontos_controlo[idx].posição              = pos;
-        jogo->pontos_controlo[idx].posição_renascimento = (Vetor3){ pos.x, pos.y + 1.4f, pos.z };
-    } else if (cat == ELEMENTO_OBJETIVO) {
-        jogo->objetivo.posição = pos;
-    } else {
-        return;
-    }
-
+    editor_aplicar_posição_elemento(jogo, ed->categoria_selecionada, idx, ed->cursor);
     editor_registar_histórico(jogo);
     tocar_som(áudio, SOM_ATERRAGEM);
 }
@@ -6656,6 +6729,24 @@ static void editor_duplicar_selecionado(EstadoJogo* jogo, SistemaÁudio* áudio)
         cópia.posição_renascimento = (Vetor3){ pos.x, pos.y + 1.4f, pos.z };
         ed->índice_selecionado = (int)jogo->total_pontos_controlo;
         jogo->pontos_controlo[jogo->total_pontos_controlo++] = cópia;
+    } else if (cat == ELEMENTO_TIROLESA && (size_t)idx < jogo->total_tirolesas && jogo->total_tirolesas < MÁX_TIROLESAS) {
+        Tirolesa cópia = jogo->tirolesas[idx];
+        Vetor3 centro = vetor3_escalar(vetor3_somar(cópia.ponto_inicial, cópia.ponto_final), 0.5f);
+        Vetor3 delta = vetor3_subtrair(pos, centro);
+        cópia.ponto_inicial = vetor3_somar(cópia.ponto_inicial, delta);
+        cópia.ponto_final = vetor3_somar(cópia.ponto_final, delta);
+        ed->índice_selecionado = (int)jogo->total_tirolesas;
+        jogo->tirolesas[jogo->total_tirolesas++] = cópia;
+    } else if (cat == ELEMENTO_GANCHO && (size_t)idx < jogo->total_ganchos && jogo->total_ganchos < MÁX_GANCHOS) {
+        Gancho cópia = jogo->ganchos[idx];
+        cópia.posição = pos;
+        ed->índice_selecionado = (int)jogo->total_ganchos;
+        jogo->ganchos[jogo->total_ganchos++] = cópia;
+    } else if (cat == ELEMENTO_INTERRUPTOR && (size_t)idx < jogo->total_interruptores && jogo->total_interruptores < MÁX_INTERRUPTORES) {
+        Interruptor cópia = jogo->interruptores[idx];
+        cópia.posição = pos;
+        ed->índice_selecionado = (int)jogo->total_interruptores;
+        jogo->interruptores[jogo->total_interruptores++] = cópia;
     } else {
         return;
     }
@@ -6694,6 +6785,15 @@ static void editor_remover_selecionado(EstadoJogo* jogo, SistemaÁudio* áudio) 
     } else if (cat == ELEMENTO_PONTO_CONTROLO && (size_t)idx < jogo->total_pontos_controlo) {
         for (size_t i = (size_t)idx + 1; i < jogo->total_pontos_controlo; i++) jogo->pontos_controlo[i - 1] = jogo->pontos_controlo[i];
         jogo->total_pontos_controlo--;
+    } else if (cat == ELEMENTO_TIROLESA && (size_t)idx < jogo->total_tirolesas) {
+        for (size_t i = (size_t)idx + 1; i < jogo->total_tirolesas; i++) jogo->tirolesas[i - 1] = jogo->tirolesas[i];
+        jogo->total_tirolesas--;
+    } else if (cat == ELEMENTO_GANCHO && (size_t)idx < jogo->total_ganchos) {
+        for (size_t i = (size_t)idx + 1; i < jogo->total_ganchos; i++) jogo->ganchos[i - 1] = jogo->ganchos[i];
+        jogo->total_ganchos--;
+    } else if (cat == ELEMENTO_INTERRUPTOR && (size_t)idx < jogo->total_interruptores) {
+        for (size_t i = (size_t)idx + 1; i < jogo->total_interruptores; i++) jogo->interruptores[i - 1] = jogo->interruptores[i];
+        jogo->total_interruptores--;
     } else {
         return;
     }
@@ -6774,6 +6874,39 @@ static void editor_inserir_elemento(EstadoJogo* jogo, SistemaÁudio* áudio) {
         jogo->objetivo.posição    = pos;
         inseriu = true;
         tocar_som(áudio, SOM_OBJETIVO);
+    } else if (ed->categoria == ELEMENTO_TIROLESA && jogo->total_tirolesas < MÁX_TIROLESAS) {
+        ed->índice_selecionado    = (int)jogo->total_tirolesas;
+        ed->categoria_selecionada = ELEMENTO_TIROLESA;
+        jogo->tirolesas[jogo->total_tirolesas++] = (Tirolesa){
+            .ponto_inicial = { pos.x - 3.5f, pos.y + 2.0f, pos.z },
+            .ponto_final   = { pos.x + 3.5f, pos.y + 1.2f, pos.z },
+            .velocidade    = 10.0f,
+            .cor           = 0xFFD166FF
+        };
+        inseriu = true;
+        tocar_som(áudio, SOM_INTERRUPTOR);
+    } else if (ed->categoria == ELEMENTO_GANCHO && jogo->total_ganchos < MÁX_GANCHOS) {
+        ed->índice_selecionado    = (int)jogo->total_ganchos;
+        ed->categoria_selecionada = ELEMENTO_GANCHO;
+        jogo->ganchos[jogo->total_ganchos++] = (Gancho){
+            .posição = { pos.x, pos.y + 3.5f, pos.z },
+            .alcance = 11.5f,
+            .cor     = 0x00F5D4FF
+        };
+        inseriu = true;
+        tocar_som(áudio, SOM_CHAVE);
+    } else if (ed->categoria == ELEMENTO_INTERRUPTOR && jogo->total_interruptores < MÁX_INTERRUPTORES) {
+        int canal = (ed->subtipo % (int)MÁX_INTERRUPTORES) + 1;
+        ed->índice_selecionado    = (int)jogo->total_interruptores;
+        ed->categoria_selecionada = ELEMENTO_INTERRUPTOR;
+        jogo->interruptores[jogo->total_interruptores++] = (Interruptor){
+            .posição       = pos,
+            .tamanho_base  = { 0.85f, 0.15f, 0.85f },
+            .canal_alvo    = canal,
+            .duração_ativa = 8.0f
+        };
+        inseriu = true;
+        tocar_som(áudio, SOM_INTERRUPTOR);
     }
 
     if (inseriu) {
@@ -6808,6 +6941,15 @@ static void editor_remover_último_elemento(EstadoJogo* jogo, SistemaÁudio* áu
         removeu = true;
     } else if (cat == ELEMENTO_PONTO_CONTROLO && jogo->total_pontos_controlo > 0) {
         jogo->total_pontos_controlo--;
+        removeu = true;
+    } else if (cat == ELEMENTO_TIROLESA && jogo->total_tirolesas > 0) {
+        jogo->total_tirolesas--;
+        removeu = true;
+    } else if (cat == ELEMENTO_GANCHO && jogo->total_ganchos > 0) {
+        jogo->total_ganchos--;
+        removeu = true;
+    } else if (cat == ELEMENTO_INTERRUPTOR && jogo->total_interruptores > 0) {
+        jogo->total_interruptores--;
         removeu = true;
     }
 
@@ -7050,19 +7192,19 @@ static bool editor_obter_retângulo_botão_propriedade(
     if (x_painel < 460) x_painel = 460;
 
     if (ação == BOTÃO_PROP_DESSELECIONAR) {
-        *out_x = x_painel + 184;
-        *out_y = 22;
-        *out_largura = 22;
-        *out_altura  = 18;
+        *out_x = x_painel + 182;
+        *out_y = 20;
+        *out_largura = 24;
+        *out_altura  = 20;
         return true;
     }
 
     if (ação >= BOTÃO_PROP_POS_X_MENOS && ação <= BOTÃO_PROP_EXTRA_MAIS) {
-        int índice = (int)ação - (int)BOTÃO_PROP_POS_X_MENOS;
-        int linha  = índice / 2;
-        bool mais  = (índice % 2) == 1;
+        int idx_prop = (int)ação - (int)BOTÃO_PROP_POS_X_MENOS;
+        int linha    = idx_prop / 2;
+        bool é_mais  = (idx_prop % 2) != 0;
 
-        *out_x = x_painel + (mais ? 182 : 66);
+        *out_x = é_mais ? (x_painel + 182) : (x_painel + 66);
         *out_y = 48 + linha * 28;
         *out_largura = 24;
         *out_altura  = 22;
@@ -7080,8 +7222,7 @@ static bool editor_obter_retângulo_botão(
     int* out_largura,
     int* out_altura
 ) {
-    if (ação >= BOTÃO_EDITOR_CATEGORIA_BASE &&
-        ação < BOTÃO_EDITOR_CATEGORIA_BASE + (int)TOTAL_CATEGORIAS_EDITOR) {
+    if (ação >= BOTÃO_EDITOR_CATEGORIA_BASE && ação < BOTÃO_EDITOR_CATEGORIA_BASE + (int)TOTAL_CATEGORIAS_EDITOR) {
         int índice = (int)ação - (int)BOTÃO_EDITOR_CATEGORIA_BASE;
         *out_x = 26 + índice * 30;
         *out_y = 26;
@@ -7164,11 +7305,20 @@ static AçãoBotãoEditor editor_obter_botão_sob_rato(
     }
 
     if (jogo->editor.índice_selecionado >= 0) {
+        bool é_plataforma = (jogo->editor.categoria_selecionada == ELEMENTO_PLATAFORMA);
         for (int p = (int)BOTÃO_PROP_POS_X_MENOS; p <= (int)BOTÃO_PROP_DESSELECIONAR; p++) {
             AçãoBotãoEditor ação = (AçãoBotãoEditor)p;
             int bx, by, bl, ba;
-            if (editor_obter_retângulo_botão(ação, largura_tela, &bx, &by, &bl, &ba) &&
-                mx >= bx && mx < bx + bl && my >= by && my < by + ba) {
+            if (!editor_obter_retângulo_botão(ação, largura_tela, &bx, &by, &bl, &ba)) continue;
+
+            if (!é_plataforma && ação >= BOTÃO_PROP_TAM_X_MENOS && ação <= BOTÃO_PROP_ROT_Y_MAIS) {
+                continue;
+            }
+            if (!é_plataforma && (ação == BOTÃO_PROP_EXTRA_MENOS || ação == BOTÃO_PROP_EXTRA_MAIS)) {
+                by = 48 + 3 * 28;
+            }
+
+            if (mx >= bx && mx < bx + bl && my >= by && my < by + ba) {
                 return ação;
             }
         }
@@ -7207,6 +7357,13 @@ static void editor_ajustar_extra_selecionado(EstadoJogo* jogo, int sinal) {
         jogo->inimigos[idx].velocidade = máximo(0.5f, jogo->inimigos[idx].velocidade + (float)sinal * 0.25f);
     } else if (cat == ELEMENTO_CANHÃO && (size_t)idx < jogo->total_canhões) {
         jogo->canhões[idx].intervalo_disparo = máximo(0.5f, jogo->canhões[idx].intervalo_disparo + (float)sinal * 0.25f);
+    } else if (cat == ELEMENTO_TIROLESA && (size_t)idx < jogo->total_tirolesas) {
+        jogo->tirolesas[idx].velocidade = máximo(2.0f, jogo->tirolesas[idx].velocidade + (float)sinal * 1.0f);
+    } else if (cat == ELEMENTO_GANCHO && (size_t)idx < jogo->total_ganchos) {
+        jogo->ganchos[idx].alcance = máximo(3.0f, jogo->ganchos[idx].alcance + (float)sinal * 1.0f);
+    } else if (cat == ELEMENTO_INTERRUPTOR && (size_t)idx < jogo->total_interruptores) {
+        int c = jogo->interruptores[idx].canal_alvo + sinal;
+        jogo->interruptores[idx].canal_alvo = c < 1 ? 1 : (c > (int)MÁX_INTERRUPTORES ? (int)MÁX_INTERRUPTORES : c);
     }
 }
 
@@ -7393,6 +7550,9 @@ static int obter_valor_extra_selecionado(const EstadoJogo* jogo, float* out_valo
     if (cat == ELEMENTO_CHAVE && (size_t)idx < jogo->total_chaves) {
         return jogo->chaves[idx].canal_fechadura;
     }
+    if (cat == ELEMENTO_INTERRUPTOR && (size_t)idx < jogo->total_interruptores) {
+        return jogo->interruptores[idx].canal_alvo;
+    }
     if (cat == ELEMENTO_VENTOINHA && (size_t)idx < jogo->total_ventoinhas) {
         *out_usa_float = true;
         *out_valor_float = jogo->ventoinhas[idx].altura_corrente;
@@ -7402,6 +7562,12 @@ static int obter_valor_extra_selecionado(const EstadoJogo* jogo, float* out_valo
     } else if (cat == ELEMENTO_CANHÃO && (size_t)idx < jogo->total_canhões) {
         *out_usa_float = true;
         *out_valor_float = jogo->canhões[idx].intervalo_disparo;
+    } else if (cat == ELEMENTO_TIROLESA && (size_t)idx < jogo->total_tirolesas) {
+        *out_usa_float = true;
+        *out_valor_float = jogo->tirolesas[idx].velocidade;
+    } else if (cat == ELEMENTO_GANCHO && (size_t)idx < jogo->total_ganchos) {
+        *out_usa_float = true;
+        *out_valor_float = jogo->ganchos[idx].alcance;
     }
     return 0;
 }
@@ -7483,8 +7649,8 @@ static void renderizar_painel_propriedades_editor(
     desenhar_retângulo_2d(tela, x_painel, 16, 212, altura_painel, 0xFFD166FF);
     desenhar_retângulo_2d(tela, x_painel + 2, 18, 208, altura_painel - 4, 0x0B132BFF);
 
-    desenhar_dígito_2d(tela, (int)ed->categoria_selecionada + 1, x_painel + 12, 24, 2, 0xFFD166FF);
-    desenhar_número_2d(tela, ed->índice_selecionado + 1, x_painel + 30, 24, 2, 0x00F5D4FF);
+    desenhar_número_2d(tela, (int)ed->categoria_selecionada + 1, x_painel + 12, 24, 2, 0xFFD166FF);
+    desenhar_número_2d(tela, ed->índice_selecionado + 1, x_painel + 38, 24, 2, 0x00F5D4FF);
 
     int bx, by, bl, ba;
     editor_obter_retângulo_botão(BOTÃO_PROP_DESSELECIONAR, tela->largura, &bx, &by, &bl, &ba);
@@ -7492,9 +7658,9 @@ static void renderizar_painel_propriedades_editor(
     desenhar_símbolo_botão_editor(tela, BOTÃO_EDITOR_APAGAR, bx, by, bl, ba, 0xF1FAEEFF);
 
     static constexpr uint32_t CORES_LINHA[8] = {
-        0xE63946FF, 0x06D6A0FF, 0x4CC9F0FF, // Pos X, Y, Z
-        0xF77F00FF, 0x9B5DE5FF, 0x00F5D4FF, // Tam X, Y, Z
-        0xFFD166FF, 0xF1FAEEFF              // Rot Y, Extra
+        0xE63946FF, 0x06D6A0FF, 0x4CC9F0FF,
+        0xF77F00FF, 0x9B5DE5FF, 0x00F5D4FF,
+        0xFFD166FF, 0xF1FAEEFF
     };
 
     float valores[8] = {
@@ -7512,7 +7678,6 @@ static void renderizar_painel_propriedades_editor(
 
         int slot_visual = (!é_plataforma && l == 7) ? 3 : l;
         int y_linha = 48 + slot_visual * 28;
-        int y_botão = 48 + l * 28;
 
         desenhar_retângulo_2d(tela, x_painel + 12, y_linha + 4, 14, 14, CORES_LINHA[l]);
         desenhar_dígito_2d(tela, (l % 3) + 1, x_painel + 32, y_linha + 6, 2, CORES_LINHA[l]);
@@ -7532,7 +7697,6 @@ static void renderizar_painel_propriedades_editor(
             float v = (l == 7) ? extra_f : valores[l];
             desenhar_float_2d(tela, v, x_painel + 96, y_linha + 6, 2, 0xF1FAEEFF);
         }
-        (void)y_botão;
     }
 }
 
@@ -7553,7 +7717,11 @@ static void renderizar_hud_editor(Tela* tela, const EstadoJogo* jogo) {
 
         uint32_t cor = (i == (int)ed->categoria) ? 0xFFD166FF : ((hover == id) ? 0x4CC9F0FF : 0x3A506BFF);
         desenhar_retângulo_2d(tela, bx, by, bl, ba, cor);
-        desenhar_dígito_2d(tela, i + 1, bx + 8, by + 4, 2, 0x0B132BFF);
+        if (i + 1 < 10) {
+            desenhar_dígito_2d(tela, i + 1, bx + 7, by + 4, 2, 0x0B132BFF);
+        } else {
+            desenhar_dois_dígitos_2d(tela, i + 1, bx + 3, by + 4, 2, 0x0B132BFF);
+        }
     }
 
     desenhar_número_2d(tela, ed->subtipo + 1, 56, 58, 3, 0x00F5D4FF);
