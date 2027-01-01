@@ -4005,70 +4005,79 @@ static constexpr DefiniçãoNível NÍVEL_3 = {
 
 static constexpr DefiniçãoNível NÍVEL_4 = {
     .posição_inicial  = { 0.0f,  1.5f,  0.0f },
-    .posição_objetivo = { 0.0f, 14.5f, 71.0f },
-    .cor_céu          = 0x102A43FF,
-    .total_plataformas = 15,
+    .posição_objetivo = { 0.0f, 12.2f, 75.5f },
+    .cor_céu          = 0x0D1B2AFF, // Céu orbital azul-escuro
+    .total_plataformas = 17,
     .plataformas = {
-        { .posição = {  0.0f,  0.0f,  0.0f }, .tamanho = { 3.6f, 0.5f, 3.6f }, .cor = 0x243B53FF, .tipo = PLATAFORMA_NORMAL      },
-        { .tipo = PLATAFORMA_ESTEIRA,     .posição = {  0.0f,  0.0f,  8.5f }, .tamanho = { 2.4f, 0.4f, 4.5f }, .cor = 0x4CC9F0FF, .velocidade_esteira = { 0.0f, 0.0f, -4.2f } },
-        { .posição = {  0.0f,  0.4f, 16.5f }, .tamanho = { 3.5f, 0.5f, 3.5f }, .cor = 0x334E68FF, .tipo = PLATAFORMA_NORMAL      },
-        { .tipo = PLATAFORMA_PORTAL,      .posição = { -2.4f,  0.9f, 16.5f }, .tamanho = { 1.1f, 0.3f, 1.1f }, .cor = 0x7209B7FF, .canal_portal = 1 },
-        { .tipo = PLATAFORMA_PORTAL,      .posição = {  0.0f,  5.5f, 24.0f }, .tamanho = { 1.4f, 0.3f, 1.4f }, .cor = 0x7209B7FF, .canal_portal = 1 },
-        { .posição = {  0.0f,  5.2f, 26.5f }, .tamanho = { 3.6f, 0.5f, 3.6f }, .cor = 0x243B53FF, .tipo = PLATAFORMA_NORMAL      },
-        { .tipo = PLATAFORMA_IMPULSO,     .posição = {  0.0f,  5.6f, 32.0f }, .tamanho = { 2.0f, 0.4f, 2.0f }, .cor = 0xFF006EFF },
-        { .posição = {  0.0f,  8.2f, 47.5f }, .tamanho = { 4.2f, 0.5f, 4.2f }, .cor = 0x334E68FF, .tipo = PLATAFORMA_NORMAL      },
-        { .tipo = PLATAFORMA_ESTEIRA,     .posição = {  7.5f,  8.2f, 47.5f }, .tamanho = { 3.2f, 0.4f, 1.8f }, .cor = 0x4CC9F0FF, .velocidade_esteira = { -4.5f, 0.0f, 0.0f } },
-        { .posição = { 13.0f,  8.9f, 47.5f }, .tamanho = { 2.0f, 0.5f, 2.0f }, .cor = 0x486581FF, .tipo = PLATAFORMA_NORMAL      },
-        { .tipo = PLATAFORMA_INTERRUPTOR, .posição_base = { 0.0f,  9.2f, 54.5f }, .tamanho = { 1.8f, 0.4f, 1.8f }, .cor = 0x00F5D4FF, .canal_interruptor = 1, .destruída = true },
-        { .tipo = PLATAFORMA_FRÁGIL,      .posição_base = { 0.0f, 10.5f, 60.0f }, .tamanho = { 1.9f, 0.4f, 1.9f }, .cor = 0xBC6C25FF },
-        { .posição = {  0.0f, 12.9f, 68.5f }, .tamanho = { 4.0f, 0.5f, 4.8f }, .cor = 0x243B53FF, .tipo = PLATAFORMA_NORMAL      },
-        { .tipo = PLATAFORMA_FECHADURA,   .posição = {  0.0f, 14.9f, 66.2f }, .tamanho = { 3.8f, 1.5f, 0.35f }, .cor = 0xFFD166FF, .canal_fechadura = 1 },
-        { .posição = {  0.0f, 10.9f, 63.5f }, .tamanho = { 1.4f, 0.25f, 1.4f }, .cor = 0x2B2D42FF, .tipo = PLATAFORMA_NORMAL      }
+        // Plataforma inicial e esteira de aceleração
+        { .posição = {  0.0f,  0.0f,  0.0f }, .tamanho = { 3.6f, 0.5f, 3.6f }, .cor = 0x1B263BFF, .tipo = PLATAFORMA_NORMAL      },
+        { .tipo = PLATAFORMA_ESTEIRA,     .posição = {  0.0f,  0.0f,  8.5f }, .tamanho = { 2.4f, 0.4f, 4.5f }, .cor = 0x4CC9F0FF, .velocidade_esteira = { 0.0f, 0.0f, 5.2f } },
+        { .posição = {  0.0f,  0.2f, 16.5f }, .tamanho = { 3.5f, 0.5f, 3.5f }, .cor = 0x415A77FF, .tipo = PLATAFORMA_NORMAL      },
+
+        // Portal 1 -> Ilha suspensa com inversão de gravidade
+        { .tipo = PLATAFORMA_PORTAL,      .posição = {  0.0f,  0.7f, 18.2f }, .tamanho = { 1.3f, 0.3f, 1.3f }, .cor = 0x7209B7FF, .canal_portal = 1 },
+        { .tipo = PLATAFORMA_PORTAL,      .posição = {  0.0f,  4.8f, 25.0f }, .tamanho = { 1.4f, 0.3f, 1.4f }, .cor = 0x7209B7FF, .canal_portal = 1 },
+        { .posição = {  0.0f,  4.5f, 27.5f }, .tamanho = { 3.6f, 0.5f, 3.6f }, .cor = 0x1B263BFF, .tipo = PLATAFORMA_NORMAL      },
+
+        // Corredor de gravidade invertida (teto sólido + inversor de retorno)
+        { .tipo = PLATAFORMA_GRAVIDADE,   .posição = {  0.0f,  5.0f, 32.5f }, .tamanho = { 2.2f, 0.4f, 2.2f }, .cor = 0x3A86FFFF },
+        { .posição = {  0.0f, 13.5f, 38.5f }, .tamanho = { 3.2f, 0.5f, 7.5f }, .cor = 0x415A77FF, .tipo = PLATAFORMA_NORMAL      },
+        { .tipo = PLATAFORMA_GRAVIDADE,   .posição = {  0.0f, 13.0f, 44.5f }, .tamanho = { 2.2f, 0.4f, 2.2f }, .cor = 0x3A86FFFF },
+
+        // Patamar central (Checkpoint 2) e ilha lateral da chave (via gancho)
+        { .posição = {  0.0f,  6.5f, 49.5f }, .tamanho = { 4.2f, 0.5f, 4.2f }, .cor = 0x1B263BFF, .tipo = PLATAFORMA_NORMAL      },
+        { .posição = { 12.5f,  7.2f, 49.5f }, .tamanho = { 2.2f, 0.5f, 2.2f }, .cor = 0x778DA9FF, .tipo = PLATAFORMA_NORMAL      },
+
+        // Salto de impulso + plataforma de interruptor + subida final
+        { .tipo = PLATAFORMA_IMPULSO,     .posição = {  0.0f,  7.0f, 54.5f }, .tamanho = { 2.0f, 0.4f, 2.0f }, .cor = 0xFF006EFF },
+        { .tipo = PLATAFORMA_INTERRUPTOR, .posição_base = { 0.0f,  9.2f, 62.5f }, .tamanho = { 2.2f, 0.4f, 2.2f }, .cor = 0x00F5D4FF, .canal_interruptor = 1, .destruída = true },
+        { .tipo = PLATAFORMA_FRÁGIL,      .posição_base = { 0.0f, 10.0f, 67.5f }, .tamanho = { 2.0f, 0.4f, 2.0f }, .cor = 0xBC6C25FF },
+
+        // Plataforma da meta e fechadura
+        { .posição = {  0.0f, 10.8f, 74.0f }, .tamanho = { 4.0f, 0.5f, 4.5f }, .cor = 0x1B263BFF, .tipo = PLATAFORMA_NORMAL      },
+        { .tipo = PLATAFORMA_FECHADURA,   .posição = {  0.0f, 12.8f, 71.8f }, .tamanho = { 3.8f, 1.6f, 0.35f }, .cor = 0xFFD166FF, .canal_fechadura = 1 },
+        { .posição = { -6.5f,  6.5f, 49.5f }, .tamanho = { 1.8f, 0.4f, 1.8f }, .cor = 0x415A77FF, .tipo = PLATAFORMA_NORMAL      }
     },
     .total_chaves = 1,
     .chaves = {
-        { .posição_base = { 13.0f, 10.2f, 47.5f }, .canal_fechadura = 1, .cor = 0xFFD166FF }
+        { .posição_base = { 12.5f, 8.6f, 49.5f }, .canal_fechadura = 1, .cor = 0xFFD166FF }
     },
     .total_colecionáveis = 5,
     .colecionáveis = {
         { .posição_base = {  0.0f,  1.4f,  8.5f }, .valor_pontos = 200, .fase_flutuação = 0.0f },
-        { .posição_base = {  0.0f,  9.8f, 40.0f }, .valor_pontos = 300, .fase_flutuação = 1.0f },
-        { .posição_base = { 13.0f, 11.5f, 47.5f }, .valor_pontos = 400, .fase_flutuação = 2.0f },
-        { .posição_base = {  0.0f, 11.9f, 60.0f }, .valor_pontos = 450, .fase_flutuação = 3.0f },
-        { .posição_base = {  0.0f, 14.3f, 69.5f }, .valor_pontos = 700, .fase_flutuação = 4.0f }
+        { .posição_base = {  0.0f, 12.2f, 38.5f }, .valor_pontos = 350, .fase_flutuação = 1.2f },
+        { .posição_base = { 12.5f,  9.8f, 49.5f }, .valor_pontos = 400, .fase_flutuação = 2.4f },
+        { .posição_base = { -6.5f,  7.9f, 49.5f }, .valor_pontos = 300, .fase_flutuação = 3.6f },
+        { .posição_base = {  0.0f, 12.2f, 74.0f }, .valor_pontos = 750, .fase_flutuação = 4.8f }
     },
     .total_inimigos = 4,
     .inimigos = {
-        { .tipo = INIMIGO_EXPLOSIVO,   .ponto_inicial = {  0.0f,  1.4f, 16.5f }, .tamanho = { 0.48f, 0.48f, 0.48f }, .velocidade = 2.6f, .raio_deteção = 6.0f },
-        { .tipo = INIMIGO_BOMBARDEIRO, .ponto_inicial = { -3.0f, 13.2f, 47.5f }, .ponto_final = { 3.0f, 13.2f, 47.5f }, .tamanho = { 0.52f, 0.42f, 0.52f }, .velocidade = 1.5f, .raio_deteção = 6.5f, .intervalo_disparo = 1.8f, .direção = 1 },
-        { .tipo = INIMIGO_EXPLOSIVO,   .ponto_inicial = {  0.0f,  9.2f, 48.8f }, .tamanho = { 0.48f, 0.48f, 0.48f }, .velocidade = 2.8f, .raio_deteção = 6.5f },
-        { .tipo = INIMIGO_BLINDADO,    .ponto_inicial = { -2.6f, 13.9f, 69.8f }, .ponto_final = { 2.6f, 13.9f, 69.8f }, .tamanho = { 0.50f, 0.50f, 0.50f }, .velocidade = 1.6f, .direção = 1 }
-    },
-    .total_ventoinhas = 1,
-    .ventoinhas = {
-        { .posição = { 0.0f, 11.15f, 63.5f }, .tamanho_base = { 1.4f, 0.25f, 1.4f }, .altura_corrente = 5.2f, .força_ascendente = 48.0f }
+        { .tipo = INIMIGO_EXPLOSIVO,   .ponto_inicial = {  0.0f,  1.2f, 15.5f }, .tamanho = { 0.48f, 0.48f, 0.48f }, .velocidade = 2.6f, .raio_deteção = 6.0f },
+        { .tipo = INIMIGO_BOMBARDEIRO, .ponto_inicial = { -2.8f, 11.2f, 49.5f }, .ponto_final = { 2.8f, 11.2f, 49.5f }, .tamanho = { 0.52f, 0.42f, 0.52f }, .velocidade = 1.6f, .raio_deteção = 6.5f, .intervalo_disparo = 1.8f, .direção = 1 },
+        { .tipo = INIMIGO_ESCUDO,      .ponto_inicial = { -2.8f,  7.5f, 49.5f }, .ponto_final = { 2.8f,  7.5f, 49.5f }, .tamanho = { 0.50f, 0.50f, 0.50f }, .velocidade = 1.7f, .direção = 1 },
+        { .tipo = INIMIGO_BLINDADO,    .ponto_inicial = { -2.6f, 11.8f, 74.2f }, .ponto_final = { 2.6f, 11.8f, 74.2f }, .tamanho = { 0.50f, 0.50f, 0.50f }, .velocidade = 1.6f, .direção = -1 }
     },
     .total_interruptores = 1,
     .interruptores = {
-        { .posição = { -2.6f, 8.85f, 49.8f }, .tamanho_base = { 0.85f, 0.15f, 0.85f }, .canal_alvo = 1, .duração_ativa = 8.0f }
+        { .posição = { -2.6f, 7.15f, 51.8f }, .tamanho_base = { 0.85f, 0.15f, 0.85f }, .canal_alvo = 1, .duração_ativa = 9.0f }
     },
     .total_canhões = 1,
     .canhões = {
-        { .posição = { 5.2f, 11.5f, 60.0f }, .direção_disparo = { -1.0f, 0.0f, 0.0f }, .intervalo_disparo = 2.0f, .velocidade_projétil = 8.2f, .duração_projétil = 1.5f }
+        { .posição = { 5.2f, 10.6f, 67.5f }, .direção_disparo = { -1.0f, 0.0f, 0.0f }, .intervalo_disparo = 2.0f, .velocidade_projétil = 8.2f, .duração_projétil = 1.5f }
     },
     .total_pontos_controlo = 2,
     .pontos_controlo = {
-        { .posição = { -2.2f, 5.82f, 25.2f }, .posição_renascimento = { -1.2f,  7.2f, 26.0f } },
-        { .posição = { -2.8f, 8.82f, 46.0f }, .posição_renascimento = { -1.5f, 10.2f, 47.0f } }
+        { .posição = { -2.2f, 5.12f, 26.2f }, .posição_renascimento = { -1.2f, 6.5f, 27.0f } },
+        { .posição = {  2.6f, 7.12f, 48.0f }, .posição_renascimento = {  1.5f, 8.5f, 49.0f } }
     },
     .total_ganchos = 1,
     .ganchos = {
-        { .posição = { 7.5f, 12.2f, 47.5f }, .alcance = 10.5f, .cor = 0x00F5D4FF }
+        { .posição = { 6.5f, 11.2f, 49.5f }, .alcance = 11.0f, .cor = 0x00F5D4FF }
     },
     .total_powerups = 2,
     .powerups = {
-        { .tipo = POWERUP_BAIXA_GRAVIDADE, .posição_base = { 0.0f,  9.4f, 47.5f }, .duração_efeito = 10.0f },
-        { .tipo = POWERUP_CONGELAR_TEMPO,  .posição_base = { 0.0f, 14.1f, 68.5f }, .duração_efeito =  7.0f }
+        { .tipo = POWERUP_BAIXA_GRAVIDADE, .posição_base = { 0.0f,  7.7f, 49.5f }, .duração_efeito = 10.0f },
+        { .tipo = POWERUP_CONGELAR_TEMPO,  .posição_base = { 0.0f, 12.0f, 73.0f }, .duração_efeito =  7.0f }
     }
 };
 
