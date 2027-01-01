@@ -177,11 +177,11 @@ bool isIndependentSet(const Graph *g, const bool *set);
 bool isVertexCover(const Graph *g, const bool *set);
 bool is_dominating_set(const Graph *g, const bool *set);
 bool is_total_dominating_set(const Graph *g, const bool *set);
-bool is_connected_dominating_set(const Graph *g, const bool *set);
+bool is_connected_dominating(const Graph *g, const bool *set);
+bool is_independent_dominating(const Graph *g, const bool *set);
 bool is_feedback_vertex_set(const Graph *g, const bool *set);
 bool is_vertex_cut(const Graph *g, const bool *set);
 bool is_resolving_set(const Graph *g, const bool *set);
-bool is_independent_dominating(const Graph *g, const bool *set);
 bool is_dominated_vertex(const Graph *g, const bool *set, unsigned v);
 bool is_totally_dominated_vertex(const Graph *g, const bool *set, unsigned v);
 bool is_clique_extension(const Graph *g, const bool *set, unsigned v);
@@ -564,11 +564,12 @@ Graph *create_directed_path(unsigned n);
 Graph *create_undirected_path(unsigned n);
 Graph *create_cycle_graph(unsigned n);
 Graph *createStar(unsigned n);
-Graph *createWheel(unsigned n);
+Graph *create_wheel_graph(unsigned n);
 Graph *createComplete(unsigned n);
 Graph *create_hypercube(unsigned n);
 Graph *create_prism_graph(unsigned n);
 Graph *create_moebius_ladder(unsigned n);
+Graph *create_fan_graph(unsigned n);
 Graph *create_grid_graph(unsigned rows, unsigned cols);
 Graph *create_complete_bipartite(unsigned m, unsigned n);
 Graph *create_barabasi_albert(unsigned n, unsigned m);
@@ -3079,7 +3080,7 @@ bool is_totally_dominated_vertex(const Graph *g, const bool *set, unsigned v) {
   return false;
 }
 
-bool is_connected_dominating_set(const Graph *g, const bool *set) {
+bool is_connected_dominating(const Graph *g, const bool *set) {
   if (!is_valid(g) || g->size == 0 || !set) return false;
   if (count_subset_elements(g->size, set) == 0 || !is_dominating_set(g, set)) return false;
 
@@ -3089,6 +3090,27 @@ bool is_connected_dominating_set(const Graph *g, const bool *set) {
   bool connected = is_weakly_connected(sub);
   delete_graph(sub);
   return connected;
+}
+
+bool is_independent_dominating(const Graph *g, const bool *set) {
+  if (!is_valid(g) || (g->size > 0 && !set)) return false;
+
+  for (unsigned u = 0; u < g->size; u++) {
+    if (set[u]) {
+      for (unsigned v = 0; v < g->size; v++)
+        if (v != u && set[v] && (has_directed_edge(g, u, v) || has_directed_edge(g, v, u)))
+          return false;
+    } else {
+      bool dominated = false;
+      for (unsigned v = 0; v < g->size; v++)
+        if (set[v] && has_directed_edge(g, v, u)) {
+          dominated = true;
+          break;
+        }
+      if (!dominated) return false;
+    }
+  }
+  return true;
 }
 
 bool is_feedback_vertex_set(const Graph *g, const bool *set) {
@@ -3140,27 +3162,6 @@ bool is_resolving_set(const Graph *g, const bool *set) {
 
   free_unsigned_matrix(g->size, dist);
   return resolving;
-}
-
-bool is_independent_dominating(const Graph *g, const bool *set) {
-  if (!is_valid(g) || (g->size > 0 && !set)) return false;
-
-  for (unsigned u = 0; u < g->size; u++) {
-    if (set[u]) {
-      for (unsigned v = 0; v < g->size; v++)
-        if (v != u && set[v] && (has_directed_edge(g, u, v) || has_directed_edge(g, v, u)))
-          return false;
-    } else {
-      bool dominated = false;
-      for (unsigned v = 0; v < g->size; v++)
-        if (set[v] && has_directed_edge(g, v, u)) {
-          dominated = true;
-          break;
-        }
-      if (!dominated) return false;
-    }
-  }
-  return true;
 }
 
 bool is_clique_extension(const Graph *g, const bool *set, unsigned v) {
@@ -4064,7 +4065,7 @@ bool is_isomorphism(const Graph *g1, const Graph *g2, const unsigned *mapping) {
 }
 
 [[nodiscard]] bool *find_connected_dominating_set(const Graph *g) {
-  return find_smallest_vertex_subset(g, is_connected_dominating_set);
+  return find_smallest_vertex_subset(g, is_connected_dominating);
 }
 
 [[nodiscard]] bool *find_resolving_set(const Graph *g) {
@@ -9842,7 +9843,7 @@ static double binomial_coefficient(unsigned n, unsigned k) {
   return g;
 }
 
-[[nodiscard]] Graph *createWheel(unsigned n) {
+[[nodiscard]] Graph *create_wheel_graph(unsigned n) {
   Graph *g = create_graph(n);
   for (unsigned v = 1; v < n; v++) add_undirected_edge(g, 0, v);
   for (unsigned v = 2; v < n; v++) add_undirected_edge(g, v - 1, v);
@@ -9907,6 +9908,21 @@ static double binomial_coefficient(unsigned n, unsigned k) {
   for (unsigned i = 0; i < n; i++) {
     add_undirected_edge(g, i, i + n);                    // Antipodal rungs
   }
+
+  return g;
+}
+
+[[nodiscard]] Graph *create_fan_graph(unsigned n) {
+  if (n == 0) return nullptr;
+
+  Graph *g = create_graph(n + 1);
+  if (!g) return nullptr;
+
+  for (unsigned i = 0; i + 1 < n; i++)
+    add_undirected_edge(g, i, i + 1);
+
+  for (unsigned i = 0; i < n; i++)
+    add_undirected_edge(g, n, i);
 
   return g;
 }
