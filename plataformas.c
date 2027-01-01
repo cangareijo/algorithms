@@ -3218,10 +3218,12 @@ static void aplicar_resposta_plataforma(
     }
 
     if ((res.normal_mundo.y * sinal) > 0.55f) {
-        jogador->saltos_restantes = saltos_aéreos_máximos(powerup_ativo);
-        jogador->a_planar         = false;
-        jogador->pode_planar      = false;
-        jogador->agarrado_borda   = false;
+        bool foi_salto_bomba          = jogador->salto_bomba_ativo;
+        jogador->salto_bomba_ativo    = false;
+        jogador->saltos_restantes     = saltos_aéreos_máximos(powerup_ativo);
+        jogador->a_planar             = false;
+        jogador->pode_planar          = false;
+        jogador->agarrado_borda       = false;
 
         if (plat->tipo == PLATAFORMA_GRAVIDADE) {
             jogador->gravidade_invertida = !jogador->gravidade_invertida;
@@ -3232,7 +3234,8 @@ static void aplicar_resposta_plataforma(
         }
 
         if (plat->tipo == PLATAFORMA_ELÁSTICA) {
-            jogador->velocidade = vetor3_escalar(res.normal_mundo, 18.5f);
+            float força_trampolim = foi_salto_bomba ? 24.5f : 18.5f;
+            jogador->velocidade = vetor3_escalar(res.normal_mundo, força_trampolim);
             jogador->no_chão    = false;
             jogador->a_saltar   = true;
             tocar_som(áudio, SOM_TRAMPOLIM);
@@ -8065,17 +8068,18 @@ void atualizar_jogo(
         Vetor3 pés = { jogo->jogador.posição.x, jogo->jogador.posição.y - jogo->jogador.tamanho.y * sinal_gravidade, jogo->jogador.posição.z };
         emitir_partículas(jogo, pés, (Vetor3){ 0.0f, -0.5f * sinal_gravidade, 0.0f }, 1, 0xF1FAEEFF);
     }
-    if (!estava_no_chão && jogo->jogador.no_chão && (velocidade_y_antes * sinal_gravidade) < -3.5f) {
+    if (estava_salto_bomba && !jogo->jogador.salto_bomba_ativo) {
         Vetor3 pés = { jogo->jogador.posição.x, jogo->jogador.posição.y - jogo->jogador.tamanho.y * sinal_gravidade, jogo->jogador.posição.z };
-        if (estava_salto_bomba) {
-            emitir_partículas(jogo, pés, (Vetor3){ 0.0f, 2.2f * sinal_gravidade, 0.0f }, 22, 0xFFD166FF);
+        emitir_partículas(jogo, pés, (Vetor3){ 0.0f, 2.2f * sinal_gravidade, 0.0f }, 22, 0xFFD166FF);
+        jogo->intensidade_tremor = máximo(jogo->intensidade_tremor, 0.65f);
+        if (jogo->jogador.no_chão) {
             tocar_som(áudio, SOM_DERROTAR_INIMIGO);
-            jogo->intensidade_tremor = máximo(jogo->intensidade_tremor, 0.65f);
-        } else {
-            emitir_partículas(jogo, pés, (Vetor3){ 0.0f, 0.5f * sinal_gravidade, 0.0f }, 8, 0xF1FAEEFF);
-            tocar_som(áudio, SOM_ATERRAGEM);
-            if ((velocidade_y_antes * sinal_gravidade) < -13.0f) jogo->intensidade_tremor = máximo(jogo->intensidade_tremor, 0.35f);
         }
+    } else if (!estava_no_chão && jogo->jogador.no_chão && (velocidade_y_antes * sinal_gravidade) < -3.5f) {
+        Vetor3 pés = { jogo->jogador.posição.x, jogo->jogador.posição.y - jogo->jogador.tamanho.y * sinal_gravidade, jogo->jogador.posição.z };
+        emitir_partículas(jogo, pés, (Vetor3){ 0.0f, 0.5f * sinal_gravidade, 0.0f }, 8, 0xF1FAEEFF);
+        tocar_som(áudio, SOM_ATERRAGEM);
+        if ((velocidade_y_antes * sinal_gravidade) < -13.0f) jogo->intensidade_tremor = máximo(jogo->intensidade_tremor, 0.35f);
     }
     if (estava_na_parede && !jogo->jogador.na_parede && jogo->jogador.tempo_salto_parede > 0.15f) {
         emitir_partículas(jogo, jogo->jogador.posição, vetor3_escalar(jogo->jogador.normal_parede, 2.0f), 6, 0xA8DADCFF);
