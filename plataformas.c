@@ -4,10 +4,6 @@
 #include <stdint.h>
 #include <stdlib.h>
 
-// ============================================================================
-// 1. ESTRUTURAS DE DADOS (Row-Major, Radianos, RGBA)
-// ============================================================================
-
 typedef struct {
     float x;
     float z;
@@ -110,6 +106,10 @@ typedef struct {
     bool agachado;
     float tempo_agachado;
     float altura_base;
+
+    bool salto_bomba_ativo;
+    float tempo_preparação_salto_bomba;
+    bool agachar_premido_antes;
 
     bool agarrado_borda;
     Vetor3 normal_borda;
@@ -2053,6 +2053,7 @@ static void atualizar_agachamento(
     const bool* estado_teclado,
     const Entidade* plataformas,
     size_t total_plataformas,
+    SistemaÁudio* áudio,
     float delta_tempo
 ) {
     constexpr float ALTURA_AGACHADO = 0.28f;
@@ -2061,9 +2062,30 @@ static void atualizar_agachamento(
         jogador->altura_base = jogador->tamanho.y;
     }
 
-    bool quer_agachar = (estado_teclado[SDL_SCANCODE_LCTRL] || estado_teclado[SDL_SCANCODE_C]) &&
-                        !jogador->na_tirolesa &&
-                        !jogador->agarrado_borda;
+    bool tecla_agachar = estado_teclado[SDL_SCANCODE_LCTRL] || estado_teclado[SDL_SCANCODE_C];
+    bool acabou_de_agachar = tecla_agachar && !jogador->agachar_premido_antes;
+    jogador->agachar_premido_antes = tecla_agachar;
+
+    if (acabou_de_agachar &&
+        !jogador->no_chão &&
+        !jogador->salto_bomba_ativo &&
+        !jogador->na_tirolesa &&
+        !jogador->no_gancho &&
+        !jogador->agarrado_borda) {
+        jogador->salto_bomba_ativo            = true;
+        jogador->tempo_preparação_salto_bomba = 0.14f;
+        jogador->a_planar                     = false;
+        jogador->a_saltar                     = false;
+        jogador->velocidade                   = (Vetor3){ 0.0f, 0.0f, 0.0f };
+        tocar_som(áudio, SOM_SALTO_DUPLO);
+        return;
+    }
+
+    if (jogador->salto_bomba_ativo) {
+        return;
+    }
+
+    bool quer_agachar = tecla_agachar && !jogador->na_tirolesa && !jogador->agarrado_borda;
 
     if (quer_agachar) {
         if (!jogador->agachado) {
@@ -2310,8 +2332,7 @@ static void atualizar_movimento_horizontal(
         jogador->tempo_largar_tirolesa = máximo(0.0f, jogador->tempo_largar_tirolesa - delta_tempo);
     }
 
-    if (jogador->na_tirolesa) return;
-    if (jogador->no_gancho) return;
+    if (jogador->na_tirolesa || jogador->no_gancho || jogador->salto_bomba_ativo) return;
 
     if (jogador->agarrado_borda) {
         atualizar_movimento_borda(jogador, estado_teclado, áudio, delta_tempo);
@@ -2409,8 +2430,22 @@ static void aplicar_gravidade_e_integrar(Entidade* jogador, TipoPowerUp powerup_
     float vel_queda_máx = (powerup_ativo == POWERUP_BAIXA_GRAVIDADE) ? 11.0f : 22.0f;
     constexpr float VELOCIDADE_DESLIZE_MÁX = 3.5f;
     constexpr float VELOCIDADE_PLANAR_MÁX  = 2.4f;
+    constexpr float VELOCIDADE_SALTO_BOMBA = 28.0f;
 
     if (jogador->na_tirolesa) {
+        return;
+    }
+
+    if (jogador->salto_bomba_ativo) {
+        jogador->velocidade.x = 0.0f;
+        jogador->velocidade.z = 0.0f;
+        if (jogador->tempo_preparação_salto_bomba > 0.0f) {
+            jogador->tempo_preparação_salto_bomba = máximo(0.0f, jogador->tempo_preparação_salto_bomba - delta_tempo);
+            jogador->velocidade.y = 0.0f;
+            return;
+        }
+        jogador->velocidade.y = -VELOCIDADE_SALTO_BOMBA * sinal;
+        jogador->posição.y += jogador->velocidade.y * delta_tempo;
         return;
     }
 
@@ -3445,7 +3480,7 @@ void atualizar_física(
     SistemaÁudio* áudio,
     float delta_tempo
 ) {
-    atualizar_agachamento(jogador, estado_teclado, plataformas, total_plataformas, delta_tempo);
+    atualizar_agachamento(jogador, estado_teclado, plataformas, total_plataformas, áudio, delta_tempo);
     atualizar_movimento_horizontal(jogador, estado_teclado, guinada_câmara, powerup_ativo, áudio, delta_tempo);
     atualizar_salto(jogador, estado_teclado, plataformas, total_plataformas, powerup_ativo, áudio, delta_tempo);
     aplicar_gravidade_e_integrar(jogador, powerup_ativo, delta_tempo);
@@ -4466,6 +4501,7 @@ static void aplicar_dano_jogador(
     jogo->jogador.agarrado_borda      = false;
     jogo->jogador.na_tirolesa         = false;
     jogo->jogador.gravidade_invertida = false;
+    jogo->jogador.salto_bomba_ativo   = false;
     jogo->intensidade_tremor          = 1.0f;
     jogo->flash_dano                  = 0.85f;
     emitir_partículas(jogo, jogo->jogador.posição, (Vetor3){ 0.0f, 2.5f, 0.0f }, 16, 0xE63946FF);
@@ -4796,19 +4832,22 @@ static void atualizar_inimigos(EstadoJogo* jogo, SistemaÁudio* áudio, float de
         }
 
         float pés_jogador = jogo->jogador.posição.y - jogo->jogador.tamanho.y;
-        bool pisou_por_cima = (jogo->jogador.velocidade.y < 0.0f) &&
-                              (pés_jogador >= inimigo->posição.y - 0.1f) &&
-                              (inimigo->tipo != INIMIGO_ESPINHOS);
+        bool pisou_por_cima = ((jogo->jogador.velocidade.y < 0.0f) &&
+                               (pés_jogador >= inimigo->posição.y - 0.1f) &&
+                               (inimigo->tipo != INIMIGO_ESPINHOS)) ||
+                              (jogo->jogador.salto_bomba_ativo && (inimigo->tipo != INIMIGO_ESPINHOS));
 
         if (pisou_por_cima) {
-            jogo->jogador.velocidade.y     = IMPULSO_PISAR;
+            bool foi_salto_bomba           = jogo->jogador.salto_bomba_ativo;
+            jogo->jogador.salto_bomba_ativo = false;
+            jogo->jogador.velocidade.y     = foi_salto_bomba ? 15.0f : IMPULSO_PISAR;
             jogo->jogador.a_saltar         = true;
             jogo->jogador.a_planar         = false;
             jogo->jogador.saltos_restantes = saltos_aéreos_máximos(jogo->powerup_ativo);
 
             if (inimigo->tipo == INIMIGO_EXPLOSIVO) {
                 detonar_inimigo_explosivo(jogo, inimigo, áudio);
-            } else if (inimigo->tipo == INIMIGO_BLINDADO && inimigo->blindagem_ativa) {
+            } else if (!foi_salto_bomba && inimigo->tipo == INIMIGO_BLINDADO && inimigo->blindagem_ativa) {
                 inimigo->blindagem_ativa           = false;
                 inimigo->temporizador_atordoamento = 0.55f;
                 jogo->pontuação += 100;
@@ -4816,8 +4855,9 @@ static void atualizar_inimigos(EstadoJogo* jogo, SistemaÁudio* áudio, float de
                 tocar_som(áudio, SOM_ESCUDO_RICOCHETE);
             } else {
                 inimigo->derrotado = true;
-                jogo->pontuação += PONTOS_INIMIGO;
-                emitir_partículas(jogo, inimigo->posição, (Vetor3){ 0.0f, 2.5f, 0.0f }, 14, 0xD90429FF);
+                jogo->pontuação += foi_salto_bomba ? (PONTOS_INIMIGO + 100) : PONTOS_INIMIGO;
+                jogo->intensidade_tremor = máximo(jogo->intensidade_tremor, 0.45f);
+                emitir_partículas(jogo, inimigo->posição, (Vetor3){ 0.0f, 3.5f, 0.0f }, 18, 0xFFD166FF);
                 tocar_som(áudio, SOM_DERROTAR_INIMIGO);
             }
         } else if (!tratar_contacto_escudo(jogo, inimigo, áudio)) {
@@ -5463,16 +5503,18 @@ static void atualizar_animação_jogador(
         float estreitar = (jogador->velocidade.y > 13.5f) ? 0.68f : 0.76f;
         jogador->escala_visual = (Vetor3){ estreitar, esticar, estreitar };
     } else if (aterrou_agora) {
-        float impacto = limitar(valor_absoluto(velocidade_y_antes) / 22.0f, 0.15f, 1.0f);
+        float impacto = limitar(valor_absoluto(velocidade_y_antes) / 22.0f, 0.15f, 1.25f);
         jogador->escala_visual = (Vetor3){
             1.0f + 0.36f * impacto,
-            1.0f - 0.34f * impacto,
+            máximo(0.45f, 1.0f - 0.34f * impacto),
             1.0f + 0.36f * impacto
         };
     }
 
     float alvo_y = 1.0f;
-    if (jogador->agachado) {
+    if (jogador->salto_bomba_ativo) {
+        alvo_y = (jogador->tempo_preparação_salto_bomba > 0.0f) ? 1.22f : 1.42f;
+    } else if (jogador->agachado) {
         alvo_y = 0.88f - 0.10f * limitar(jogador->tempo_agachado / 0.25f, 0.0f, 1.0f);
     } else if (jogador->a_planar) {
         alvo_y = 0.72f + 0.05f * matemática_seno(jogador->fase_corrida + 10.0f);
@@ -5488,6 +5530,13 @@ static void atualizar_animação_jogador(
     jogador->escala_visual.x += (inv_raiz_y - jogador->escala_visual.x) * suavização;
     jogador->escala_visual.y += (alvo_y     - jogador->escala_visual.y) * suavização;
     jogador->escala_visual.z += (inv_raiz_y - jogador->escala_visual.z) * suavização;
+
+    if (jogador->salto_bomba_ativo && jogador->tempo_preparação_salto_bomba > 0.0f) {
+        jogador->rotação.x = matemática_normalizar_ângulo(jogador->rotação.x + 36.0f * delta_tempo);
+        jogador->rotação.y = jogador->guinada_visual;
+        jogador->rotação.z = 0.0f;
+        return;
+    }
 
     float inclinação_frente = limitar(vel_horiz * 0.028f, 0.0f, 0.22f);
     if (!jogador->no_chão) {
@@ -7983,11 +8032,12 @@ void atualizar_jogo(
     bool tempo_congelado = (jogo->powerup_ativo == POWERUP_CONGELAR_TEMPO);
     float dt_mundo = tempo_congelado ? 0.0f : delta_tempo;
 
-    bool estava_no_chão      = jogo->jogador.no_chão;
-    bool estava_na_parede    = jogo->jogador.na_parede;
-    int saltos_antes         = jogo->jogador.saltos_restantes;
-    float velocidade_y_antes = jogo->jogador.velocidade.y;
-    float sinal_gravidade    = jogo->jogador.gravidade_invertida ? -1.0f : 1.0f;
+    bool estava_no_chão       = jogo->jogador.no_chão;
+    bool estava_na_parede     = jogo->jogador.na_parede;
+    bool estava_salto_bomba   = jogo->jogador.salto_bomba_ativo;
+    int saltos_antes          = jogo->jogador.saltos_restantes;
+    float velocidade_y_antes  = jogo->jogador.velocidade.y;
+    float sinal_gravidade     = jogo->jogador.gravidade_invertida ? -1.0f : 1.0f;
 
     atualizar_interruptores(jogo, áudio, dt_mundo);
     atualizar_plataformas(jogo->plataformas, jogo->total_plataformas, tempo_congelado ? 0.0f : jogo->tempo_decorrido, dt_mundo);
@@ -7999,8 +8049,14 @@ void atualizar_jogo(
     if (!jogo->jogador.na_tirolesa) {
         resolver_colisões_jogador(&jogo->jogador, jogo->plataformas, jogo->total_plataformas, jogo->powerup_ativo, áudio, delta_tempo);
     }
+    if (jogo->jogador.no_chão || jogo->jogador.na_tirolesa || jogo->jogador.no_gancho) {
+        jogo->jogador.salto_bomba_ativo = false;
+    }
     atualizar_animação_jogador(&jogo->jogador, estava_no_chão, saltos_antes, velocidade_y_antes * sinal_gravidade, delta_tempo);
 
+    if (jogo->jogador.salto_bomba_ativo && jogo->jogador.tempo_preparação_salto_bomba <= 0.0f) {
+        emitir_partículas(jogo, jogo->jogador.posição, (Vetor3){ 0.0f, 1.5f * sinal_gravidade, 0.0f }, 1, 0xFFD166FF);
+    }
     if (saltos_antes > jogo->jogador.saltos_restantes && !jogo->jogador.no_chão) {
         Vetor3 pés = { jogo->jogador.posição.x, jogo->jogador.posição.y - jogo->jogador.tamanho.y * sinal_gravidade, jogo->jogador.posição.z };
         emitir_partículas(jogo, pés, (Vetor3){ 0.0f, -1.5f * sinal_gravidade, 0.0f }, 8, 0x00F5D4FF);
@@ -8011,9 +8067,15 @@ void atualizar_jogo(
     }
     if (!estava_no_chão && jogo->jogador.no_chão && (velocidade_y_antes * sinal_gravidade) < -3.5f) {
         Vetor3 pés = { jogo->jogador.posição.x, jogo->jogador.posição.y - jogo->jogador.tamanho.y * sinal_gravidade, jogo->jogador.posição.z };
-        emitir_partículas(jogo, pés, (Vetor3){ 0.0f, 0.5f * sinal_gravidade, 0.0f }, 8, 0xF1FAEEFF);
-        tocar_som(áudio, SOM_ATERRAGEM);
-        if ((velocidade_y_antes * sinal_gravidade) < -13.0f) jogo->intensidade_tremor = máximo(jogo->intensidade_tremor, 0.35f);
+        if (estava_salto_bomba) {
+            emitir_partículas(jogo, pés, (Vetor3){ 0.0f, 2.2f * sinal_gravidade, 0.0f }, 22, 0xFFD166FF);
+            tocar_som(áudio, SOM_DERROTAR_INIMIGO);
+            jogo->intensidade_tremor = máximo(jogo->intensidade_tremor, 0.65f);
+        } else {
+            emitir_partículas(jogo, pés, (Vetor3){ 0.0f, 0.5f * sinal_gravidade, 0.0f }, 8, 0xF1FAEEFF);
+            tocar_som(áudio, SOM_ATERRAGEM);
+            if ((velocidade_y_antes * sinal_gravidade) < -13.0f) jogo->intensidade_tremor = máximo(jogo->intensidade_tremor, 0.35f);
+        }
     }
     if (estava_na_parede && !jogo->jogador.na_parede && jogo->jogador.tempo_salto_parede > 0.15f) {
         emitir_partículas(jogo, jogo->jogador.posição, vetor3_escalar(jogo->jogador.normal_parede, 2.0f), 6, 0xA8DADCFF);
