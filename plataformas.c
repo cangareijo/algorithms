@@ -596,7 +596,7 @@ typedef struct {
 
 typedef enum {
     BOTÃO_EDITOR_NENHUM = 0,
-    BOTÃO_EDITOR_CATEGORIA_BASE = 100, // 100..108 correspondem às 9 categorias
+    BOTÃO_EDITOR_CATEGORIA_BASE = 100,
     BOTÃO_EDITOR_SUBTIPO_MENOS = 200,
     BOTÃO_EDITOR_SUBTIPO_MAIS,
     BOTÃO_EDITOR_PLANO_DESCER,
