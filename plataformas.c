@@ -462,6 +462,42 @@ typedef enum {
     ARRASTO_PONTO_FINAL,
 } ModoArrastoEditor;
 
+typedef enum {
+    BOTÃO_EDITOR_NENHUM = 0,
+    BOTÃO_EDITOR_CATEGORIA_BASE = 100,
+    BOTÃO_EDITOR_SUBTIPO_MENOS = 200,
+    BOTÃO_EDITOR_SUBTIPO_MAIS,
+    BOTÃO_EDITOR_PLANO_DESCER,
+    BOTÃO_EDITOR_PLANO_SUBIR,
+    BOTÃO_EDITOR_ZOOM_APROXIMAR,
+    BOTÃO_EDITOR_ZOOM_AFASTAR,
+    BOTÃO_EDITOR_GRELHA,
+    BOTÃO_EDITOR_DESFAZER,
+    BOTÃO_EDITOR_REFAZER,
+    BOTÃO_EDITOR_DUPLICAR,
+    BOTÃO_EDITOR_APAGAR,
+    BOTÃO_EDITOR_GUARDAR,
+    BOTÃO_EDITOR_CARREGAR,
+    BOTÃO_EDITOR_TESTAR,
+    BOTÃO_PROP_POS_X_MENOS = 300,
+    BOTÃO_PROP_POS_X_MAIS,
+    BOTÃO_PROP_POS_Y_MENOS,
+    BOTÃO_PROP_POS_Y_MAIS,
+    BOTÃO_PROP_POS_Z_MENOS,
+    BOTÃO_PROP_POS_Z_MAIS,
+    BOTÃO_PROP_TAM_X_MENOS,
+    BOTÃO_PROP_TAM_X_MAIS,
+    BOTÃO_PROP_TAM_Y_MENOS,
+    BOTÃO_PROP_TAM_Y_MAIS,
+    BOTÃO_PROP_TAM_Z_MENOS,
+    BOTÃO_PROP_TAM_Z_MAIS,
+    BOTÃO_PROP_ROT_Y_MENOS,
+    BOTÃO_PROP_ROT_Y_MAIS,
+    BOTÃO_PROP_EXTRA_MENOS,
+    BOTÃO_PROP_EXTRA_MAIS,
+    BOTÃO_PROP_DESSELECIONAR,
+} AçãoBotãoEditor;
+
 typedef struct {
     Vetor3 cursor;
     Vetor3 alvo_câmara;
@@ -487,6 +523,8 @@ typedef struct {
     Vetor3 tam_início_arrasto;
     Vetor3 rot_início_arrasto;
     bool houve_alteração_arrasto;
+    AçãoBotãoEditor botão_premido;
+    float temporizador_repetição_botão;
     InstânciaNívelEditor histórico[MÁX_HISTÓRICO_EDITOR];
     size_t total_histórico;
     size_t índice_histórico;
@@ -605,42 +643,6 @@ typedef struct {
     TipoTextura textura;
     float distância_quadrada;
 } ItemTransparente;
-
-typedef enum {
-    BOTÃO_EDITOR_NENHUM = 0,
-    BOTÃO_EDITOR_CATEGORIA_BASE = 100,
-    BOTÃO_EDITOR_SUBTIPO_MENOS = 200,
-    BOTÃO_EDITOR_SUBTIPO_MAIS,
-    BOTÃO_EDITOR_PLANO_DESCER,
-    BOTÃO_EDITOR_PLANO_SUBIR,
-    BOTÃO_EDITOR_ZOOM_APROXIMAR,
-    BOTÃO_EDITOR_ZOOM_AFASTAR,
-    BOTÃO_EDITOR_GRELHA,
-    BOTÃO_EDITOR_DESFAZER,
-    BOTÃO_EDITOR_REFAZER,
-    BOTÃO_EDITOR_DUPLICAR,
-    BOTÃO_EDITOR_APAGAR,
-    BOTÃO_EDITOR_GUARDAR,
-    BOTÃO_EDITOR_CARREGAR,
-    BOTÃO_EDITOR_TESTAR,
-    BOTÃO_PROP_POS_X_MENOS = 300,
-    BOTÃO_PROP_POS_X_MAIS,
-    BOTÃO_PROP_POS_Y_MENOS,
-    BOTÃO_PROP_POS_Y_MAIS,
-    BOTÃO_PROP_POS_Z_MENOS,
-    BOTÃO_PROP_POS_Z_MAIS,
-    BOTÃO_PROP_TAM_X_MENOS,
-    BOTÃO_PROP_TAM_X_MAIS,
-    BOTÃO_PROP_TAM_Y_MENOS,
-    BOTÃO_PROP_TAM_Y_MAIS,
-    BOTÃO_PROP_TAM_Z_MENOS,
-    BOTÃO_PROP_TAM_Z_MAIS,
-    BOTÃO_PROP_ROT_Y_MENOS,
-    BOTÃO_PROP_ROT_Y_MAIS,
-    BOTÃO_PROP_EXTRA_MENOS,
-    BOTÃO_PROP_EXTRA_MAIS,
-    BOTÃO_PROP_DESSELECIONAR,
-} AçãoBotãoEditor;
 
 // ============================================================================
 // 2. MATEMÁTICA SEM BIBLIOTECAS (Aproximações Polinomiais / Séries)
@@ -9044,6 +9046,52 @@ static void executar_passo_simulação(
     atualizar_áudio(áudio, dt_limitado);
 }
 
+static bool editor_botão_permite_repetição(AçãoBotãoEditor ação) {
+    if (ação >= BOTÃO_PROP_POS_X_MENOS && ação <= BOTÃO_PROP_EXTRA_MAIS) {
+        return true;
+    }
+
+    switch (ação) {
+        case BOTÃO_EDITOR_SUBTIPO_MENOS:
+        case BOTÃO_EDITOR_SUBTIPO_MAIS:
+        case BOTÃO_EDITOR_PLANO_DESCER:
+        case BOTÃO_EDITOR_PLANO_SUBIR:
+        case BOTÃO_EDITOR_ZOOM_APROXIMAR:
+        case BOTÃO_EDITOR_ZOOM_AFASTAR:
+            return true;
+        default:
+            return false;
+    }
+}
+
+static void editor_atualizar_repetição_botão(
+    EstadoJogo* jogo,
+    SistemaÁudio* áudio,
+    SDL_Window* janela,
+    int largura_tela,
+    float delta_tempo
+) {
+    constexpr float ATRASO_INICIAL_REPETIÇÃO   = 0.35f;
+    constexpr float INTERVALO_REPETIÇÃO_RÁPIDA = 0.07f;
+
+    EstadoEditor* ed = &jogo->editor;
+    if (ed->botão_premido == BOTÃO_EDITOR_NENHUM) {
+        return;
+    }
+
+    AçãoBotãoEditor sob_rato = editor_obter_botão_sob_rato(jogo, largura_tela, ed->rato_x, ed->rato_y);
+    if (sob_rato != ed->botão_premido) {
+        ed->temporizador_repetição_botão = ATRASO_INICIAL_REPETIÇÃO;
+        return;
+    }
+
+    ed->temporizador_repetição_botão -= delta_tempo;
+    if (ed->temporizador_repetição_botão <= 0.0f) {
+        ed->temporizador_repetição_botão = INTERVALO_REPETIÇÃO_RÁPIDA;
+        editor_executar_ação_botão(ed->botão_premido, jogo, áudio, janela);
+    }
+}
+
 static void processar_eventos_rato_editor(
     const SDL_Event* evento,
     EstadoJogo* jogo,
@@ -9052,6 +9100,8 @@ static void processar_eventos_rato_editor(
     int largura_tela,
     int altura_tela
 ) {
+    constexpr float ATRASO_INICIAL_REPETIÇÃO = 0.35f;
+
     EstadoEditor* ed = &jogo->editor;
     if (evento->type == SDL_EVENT_MOUSE_MOTION) {
         ed->rato_x = evento->motion.x;
@@ -9076,6 +9126,10 @@ static void processar_eventos_rato_editor(
 
             if (botão != BOTÃO_EDITOR_NENHUM) {
                 editor_executar_ação_botão(botão, jogo, áudio, janela);
+                if (editor_botão_permite_repetição(botão)) {
+                    ed->botão_premido                = botão;
+                    ed->temporizador_repetição_botão = ATRASO_INICIAL_REPETIÇÃO;
+                }
             } else if ((ed->rato_x >= 16.0f && ed->rato_x <= 534.0f && ed->rato_y >= 16.0f && ed->rato_y <= 86.0f) || no_painel_prop) {
                 return;
             } else if (ed->ponto_secundário_alvo != ARRASTO_NENHUM) {
@@ -9094,13 +9148,18 @@ static void processar_eventos_rato_editor(
     } else if (evento->type == SDL_EVENT_MOUSE_BUTTON_UP) {
         if (evento->button.button == SDL_BUTTON_RIGHT) {
             ed->a_rodar_câmara = false;
-        } else if (evento->button.button == SDL_BUTTON_LEFT && ed->modo_arrasto != ARRASTO_NENHUM) {
-            if (ed->houve_alteração_arrasto) {
-                editor_registar_histórico(jogo);
-                tocar_som(áudio, SOM_ATERRAGEM);
+        } else if (evento->button.button == SDL_BUTTON_LEFT) {
+            ed->botão_premido                = BOTÃO_EDITOR_NENHUM;
+            ed->temporizador_repetição_botão = 0.0f;
+
+            if (ed->modo_arrasto != ARRASTO_NENHUM) {
+                if (ed->houve_alteração_arrasto) {
+                    editor_registar_histórico(jogo);
+                    tocar_som(áudio, SOM_ATERRAGEM);
+                }
+                ed->modo_arrasto            = ARRASTO_NENHUM;
+                ed->houve_alteração_arrasto = false;
             }
-            ed->modo_arrasto            = ARRASTO_NENHUM;
-            ed->houve_alteração_arrasto = false;
         }
     }
 }
@@ -9176,6 +9235,7 @@ int main(void) {
         executar_passo_simulação(&jogo, estado_teclado, &áudio, &acumulador_tempo, delta_tempo);
 
         if (jogo.fase_atual == FASE_EDITOR) {
+            editor_atualizar_repetição_botão(&jogo, &áudio, janela, tela.largura, delta_tempo);
             editor_atualizar_borda_câmara(&jogo, tela.largura, tela.altura, delta_tempo);
             editor_atualizar_alvo_raio(&jogo, tela.largura, tela.altura);
         }
