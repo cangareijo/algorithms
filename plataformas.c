@@ -465,6 +465,7 @@ typedef enum {
 typedef struct {
     Vetor3 cursor;
     Vetor3 alvo_câmara;
+    float distância_câmara_anterior;
     CategoriaElementoEditor categoria;
     int subtipo;
     int índice_selecionado;
@@ -8036,6 +8037,7 @@ static void editor_executar_ação_botão(
         case BOTÃO_EDITOR_TESTAR:
             jogo->jogador.posição = ed->cursor;
             jogo->jogador.velocidade = (Vetor3){ 0.0f, 0.0f, 0.0f };
+            jogo->câmara.distância = (ed->distância_câmara_anterior > 0.1f) ? ed->distância_câmara_anterior : 8.5f;
             jogo->fase_atual = FASE_A_JOGAR;
             SDL_SetWindowRelativeMouseMode(janela, true);
             tocar_som(áudio, SOM_PONTO_CONTROLO);
@@ -8993,6 +8995,7 @@ static void processar_tecla_estado(
     if (tecla == SDL_SCANCODE_F1) {
         if (jogo->fase_atual == FASE_A_JOGAR || jogo->fase_atual == FASE_MENU) {
             jogo->fase_atual = FASE_EDITOR;
+            jogo->editor.distância_câmara_anterior = jogo->câmara.distância;
             jogo->editor.cursor = jogo->jogador.posição;
             jogo->editor.alvo_câmara = jogo->jogador.posição;
             jogo->editor.altura_plano_construção = jogo->jogador.posição.y;
@@ -9006,6 +9009,8 @@ static void processar_tecla_estado(
         } else if (jogo->fase_atual == FASE_EDITOR) {
             jogo->jogador.posição = jogo->editor.cursor;
             jogo->jogador.velocidade = (Vetor3){ 0.0f, 0.0f, 0.0f };
+            jogo->câmara.distância = (jogo->editor.distância_câmara_anterior > 0.1f)
+                ? jogo->editor.distância_câmara_anterior : 8.5f;
             jogo->fase_atual = FASE_A_JOGAR;
             SDL_SetWindowRelativeMouseMode(janela, true);
             tocar_som(áudio, SOM_PONTO_CONTROLO);
