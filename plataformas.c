@@ -79,8 +79,8 @@ typedef struct {
     uint32_t cor;
 } Gancho;
 
-constexpr size_t MÁX_GANCHOS = 6;
-constexpr size_t MÁX_TIROLESAS = 4;
+constexpr size_t MÁX_GANCHOS = 8;
+constexpr size_t MÁX_TIROLESAS = 8;
 
 typedef struct {
     Vetor3 posição;
@@ -248,7 +248,7 @@ typedef struct {
     bool coletado;
 } PowerUp;
 
-constexpr size_t MÁX_POWERUPS = 6;
+constexpr size_t MÁX_POWERUPS = 8;
 
 typedef struct {
     Vetor3 posição;
@@ -416,17 +416,17 @@ typedef enum {
     TOTAL_CATEGORIAS_EDITOR,
 } CategoriaElementoEditor;
 
-constexpr size_t MÁX_HISTÓRICO_EDITOR = 16;
-constexpr size_t MÁX_PLATAFORMAS = 18;
-constexpr size_t MÁX_PONTOS_CONTROLO = 4;
-constexpr size_t MÁX_COLECIONÁVEIS = 16;
-constexpr size_t MÁX_INIMIGOS = 8;
-constexpr size_t MÁX_VENTOINHAS = 6;
-constexpr size_t MÁX_INTERRUPTORES = 4;
-constexpr size_t MÁX_CANHÕES = 8;
-constexpr size_t MÁX_CHAVES = 4;
-constexpr size_t MÁX_PARTÍCULAS = 32;
-constexpr size_t MÁX_PROJÉTEIS = 32;
+constexpr size_t MÁX_HISTÓRICO_EDITOR = 32;
+constexpr size_t MÁX_PLATAFORMAS = 32;
+constexpr size_t MÁX_PONTOS_CONTROLO = 8;
+constexpr size_t MÁX_COLECIONÁVEIS = 32;
+constexpr size_t MÁX_INIMIGOS = 16;
+constexpr size_t MÁX_VENTOINHAS = 8;
+constexpr size_t MÁX_INTERRUPTORES = 8;
+constexpr size_t MÁX_CANHÕES = 16;
+constexpr size_t MÁX_CHAVES = 8;
+constexpr size_t MÁX_PARTÍCULAS = 64;
+constexpr size_t MÁX_PROJÉTEIS = 64;
 
 typedef struct {
     Vetor3 posição_inicial;
@@ -4245,61 +4245,73 @@ static constexpr DefiniçãoNível NÍVEL_4 = {
 
 static constexpr DefiniçãoNível NÍVEL_5 = {
     .posição_inicial  = { 0.0f,  2.0f,  0.0f },
-    .posição_objetivo = { 0.0f, 13.5f, 74.0f },
-    .cor_céu          = 0x2B2D42FF,
-    .total_plataformas = 14,
+    .posição_objetivo = { 0.0f, 16.5f, 76.0f },
+    .cor_céu          = 0x1D3557FF,
+    .total_plataformas = 16,
     .plataformas = {
-        { .posição = {  0.0f, -0.5f,  0.0f }, .tamanho = { 3.5f, 0.5f,  3.5f }, .cor = 0x2B2D42FF },
-        { .posição_base = { 0.0f, 0.0f,  8.0f }, .amplitude = {  3.5f, 0.0f, 0.0f }, .frequência = 1.6f, .tamanho = { 2.2f, 0.4f, 2.2f }, .cor = 0x457B9DFF },
-        { .posição_base = { 0.0f, 0.5f, 15.0f }, .amplitude = { -3.5f, 0.0f, 0.0f }, .frequência = 1.8f, .tamanho = { 2.2f, 0.4f, 2.2f }, .cor = 0x457B9DFF },
-        { .posição = {  0.0f,  1.0f, 23.0f }, .tamanho = { 4.0f, 0.5f,  4.0f }, .cor = 0x3D405BFF },
-        { .tipo = PLATAFORMA_GELO,      .posição      = { -6.5f,  8.5f, 30.0f }, .tamanho = { 3.2f, 0.4f,  4.5f }, .cor = 0xA8DADCFF },
-        { .posição = {  0.0f,  9.5f, 35.0f }, .tamanho = { 3.5f, 0.5f,  3.5f }, .cor = 0x2B2D42FF },
-        { .tipo = PLATAFORMA_FRÁGIL,    .posição_base = {  0.0f,  1.0f, 31.0f }, .tamanho = { 1.8f, 0.35f, 1.8f }, .cor = 0xBC6C25FF },
-        { .tipo = PLATAFORMA_FRÁGIL,    .posição_base = {  0.0f,  1.5f, 37.0f }, .tamanho = { 1.8f, 0.35f, 1.8f }, .cor = 0xBC6C25FF },
-        { .posição = {  0.0f,  2.0f, 44.0f }, .tamanho = { 4.5f, 0.5f,  4.5f }, .cor = 0x3D405BFF },
-        { .tipo = PLATAFORMA_FECHADURA, .posição      = {  0.0f,  4.0f, 47.8f }, .tamanho = { 4.2f, 1.8f,  0.4f }, .cor = 0xFFD166FF, .canal_fechadura = 1 },
-        { .tipo = PLATAFORMA_ELÁSTICA,  .posição      = {  0.0f,  4.0f, 51.5f }, .tamanho = { 2.2f, 0.4f,  2.2f }, .cor = 0xF77F00FF },
-        { .tipo = PLATAFORMA_GELO,      .posição      = {  0.0f,  9.0f, 59.0f }, .tamanho = { 3.0f, 0.4f,  3.0f }, .cor = 0xA8DADCFF },
-        { .posição = {  0.0f, 10.5f, 66.5f }, .tamanho = { 2.4f, 0.4f,  3.5f }, .rotação = { -0.35f, 0.0f, 0.0f }, .cor = 0x457B9DFF },
-        { .posição = {  0.0f, 12.0f, 74.0f }, .tamanho = { 4.2f, 0.6f,  4.2f }, .cor = 0x1D3557FF }
+        { .posição = {  0.0f,  0.0f,  0.0f }, .tamanho = { 3.5f, 0.5f, 3.5f }, .cor = 0x264653FF, .tipo = PLATAFORMA_NORMAL      },
+        { .tipo = PLATAFORMA_ÁGUA,        .posição = {  0.0f,  2.5f, 11.5f }, .tamanho = { 4.2f, 3.2f, 6.5f }, .cor = 0x00B4D878 },
+        { .posição = {  0.0f, -0.7f, 11.5f }, .tamanho = { 4.2f, 0.4f, 6.5f }, .cor = 0x1B263BFF, .tipo = PLATAFORMA_NORMAL      },
+        { .posição = {  0.0f,  1.2f, 20.5f }, .tamanho = { 3.2f, 0.5f, 2.5f }, .cor = 0x2A9D8FFF, .tipo = PLATAFORMA_NORMAL      },
+        { .tipo = PLATAFORMA_IMPULSO,     .posição = {  0.0f,  1.7f, 24.5f }, .tamanho = { 1.8f, 0.4f, 1.8f }, .cor = 0xFF006EFF },
+        { .posição = {  0.0f,  6.5f, 36.5f }, .tamanho = { 4.2f, 0.5f, 4.2f }, .cor = 0x264653FF, .tipo = PLATAFORMA_NORMAL      },
+        { .tipo = PLATAFORMA_CÍCLICA,     .posição_base = { -6.5f, 7.2f, 36.5f }, .tamanho = { 1.6f, 0.4f, 1.6f }, .cor = 0x9B5DE5FF, .duração_visível = 2.2f, .duração_oculta = 1.3f, .desfasamento_ciclo = 0.0f },
+        { .posição = { -12.0f, 8.0f, 36.5f }, .tamanho = { 2.2f, 0.5f, 2.2f }, .cor = 0x457B9DFF, .tipo = PLATAFORMA_NORMAL      },
+        { .posição = {  13.5f, 8.2f, 36.5f }, .tamanho = { 2.2f, 0.5f, 2.2f }, .cor = 0x457B9DFF, .tipo = PLATAFORMA_NORMAL      },
+        { .tipo = PLATAFORMA_INTERRUPTOR, .posição_base = { 0.0f, 8.2f, 44.5f }, .tamanho = { 2.0f, 0.4f, 2.0f }, .cor = 0x00F5D4FF, .canal_interruptor = 1, .destruída = true },
+        { .tipo = PLATAFORMA_FRÁGIL,      .posição_base = { 0.0f, 9.6f, 51.0f }, .tamanho = { 1.8f, 0.4f, 1.8f }, .cor = 0xBC6C25FF },
+        { .tipo = PLATAFORMA_ELÁSTICA,    .posição = {  0.0f, 10.2f, 57.5f }, .tamanho = { 2.0f, 0.4f, 2.0f }, .cor = 0xF77F00FF },
+        { .posição = {  0.0f, 15.0f, 72.5f }, .tamanho = { 4.2f, 0.5f, 5.5f }, .cor = 0x264653FF, .tipo = PLATAFORMA_NORMAL      },
+        { .tipo = PLATAFORMA_FECHADURA,   .posição = {  0.0f, 17.0f, 69.5f }, .tamanho = { 4.0f, 1.6f, 0.35f }, .cor = 0xFFD166FF, .canal_fechadura = 1 },
+        { .tipo = PLATAFORMA_FECHADURA,   .posição = {  0.0f, 17.0f, 71.8f }, .tamanho = { 4.0f, 1.6f, 0.35f }, .cor = 0x00F5D4FF, .canal_fechadura = 2 },
+        { .tipo = PLATAFORMA_GELO,        .posição = {  0.0f, 15.1f, 65.5f }, .tamanho = { 2.4f, 0.4f, 2.4f }, .cor = 0xA8DADCFF }
+    },
+    .total_chaves = 2,
+    .chaves = {
+        { .posição_base = { -12.0f, 9.4f, 36.5f }, .canal_fechadura = 1, .cor = 0xFFD166FF },
+        { .posição_base = {  13.5f, 9.6f, 36.5f }, .canal_fechadura = 2, .cor = 0x00F5D4FF }
     },
     .total_colecionáveis = 6,
     .colecionáveis = {
-        { .posição_base = {  0.0f,  1.2f,  8.0f }, .valor_pontos = 150, .fase_flutuação = 0.0f },
-        { .posição_base = {  0.0f,  1.7f, 15.0f }, .valor_pontos = 150, .fase_flutuação = 1.0f },
-        { .posição_base = { -6.5f,  9.7f, 30.0f }, .valor_pontos = 250, .fase_flutuação = 2.0f },
-        { .posição_base = {  0.0f,  2.7f, 37.0f }, .valor_pontos = 250, .fase_flutuação = 3.0f },
-        { .posição_base = {  0.0f, 10.2f, 59.0f }, .valor_pontos = 300, .fase_flutuação = 4.0f },
-        { .posição_base = {  0.0f, 12.2f, 67.5f }, .valor_pontos = 500, .fase_flutuação = 5.0f }
+        { .posição_base = {   0.0f,  1.2f, 11.5f }, .valor_pontos = 200, .fase_flutuação = 0.0f },
+        { .posição_base = {   0.0f,  4.8f, 30.5f }, .valor_pontos = 250, .fase_flutuação = 1.0f },
+        { .posição_base = { -12.0f, 10.6f, 36.5f }, .valor_pontos = 400, .fase_flutuação = 2.0f },
+        { .posição_base = {  13.5f, 10.8f, 36.5f }, .valor_pontos = 400, .fase_flutuação = 3.0f },
+        { .posição_base = {   0.0f, 13.8f, 57.5f }, .valor_pontos = 450, .fase_flutuação = 4.0f },
+        { .posição_base = {   0.0f, 16.4f, 74.0f }, .valor_pontos = 800, .fase_flutuação = 5.0f }
     },
-    .total_chaves = 1,
-    .chaves = {
-        { .posição_base = { 0.0f, 10.7f, 35.0f }, .canal_fechadura = 1, .cor = 0xFFD166FF }
-    },
-    .total_ventoinhas = 1,
-    .ventoinhas = {
-        { .posição = { -6.5f, 1.5f, 23.0f }, .tamanho_base = { 1.6f, 0.25f, 1.6f }, .altura_corrente = 8.5f, .força_ascendente = 48.0f }
-    },
-    .total_inimigos = 3,
+    .total_inimigos = 4,
     .inimigos = {
-        { .tipo = INIMIGO_BLINDADO, .ponto_inicial = { -2.8f,  1.95f, 23.0f }, .ponto_final = { 2.8f,  1.95f, 23.0f }, .tamanho = { 0.48f, 0.48f, 0.48f }, .velocidade = 1.3f, .direção = 1 },
-        { .tipo = INIMIGO_PATRULHA, .ponto_inicial = { -2.2f, 10.45f, 35.0f }, .ponto_final = { 2.2f, 10.45f, 35.0f }, .tamanho = { 0.46f, 0.46f, 0.46f }, .velocidade = 1.3f, .direção = -1 },
-        { .tipo = INIMIGO_ESCUDO,   .ponto_inicial = { -3.2f,  2.95f, 44.0f }, .ponto_final = { 3.2f,  2.95f, 44.0f }, .tamanho = { 0.50f, 0.50f, 0.50f }, .velocidade = 1.4f, .direção = 1 }
+        { .tipo = INIMIGO_ESPINHOS,    .ponto_inicial = { -2.2f,  0.25f, 11.5f }, .ponto_final = { 2.2f,  0.25f, 11.5f }, .tamanho = { 0.45f, 0.45f, 0.45f }, .velocidade = 1.4f, .direção = 1 },
+        { .tipo = INIMIGO_BOMBARDEIRO, .ponto_inicial = { -3.0f, 11.2f,  36.5f }, .ponto_final = { 3.0f, 11.2f,  36.5f }, .tamanho = { 0.52f, 0.42f, 0.52f }, .velocidade = 1.6f, .raio_deteção = 6.5f, .intervalo_disparo = 1.8f, .direção = 1 },
+        { .tipo = INIMIGO_TORRETA,     .ponto_inicial = {  0.0f, 16.05f, 65.5f }, .tamanho = { 0.55f, 0.55f, 0.55f }, .raio_deteção = 12.0f, .intervalo_disparo = 1.9f },
+        { .tipo = INIMIGO_BLINDADO,    .ponto_inicial = { -2.8f, 15.95f, 74.5f }, .ponto_final = { 2.8f, 15.95f, 74.5f }, .tamanho = { 0.50f, 0.50f, 0.50f }, .velocidade = 1.7f, .direção = -1 }
     },
-    .total_canhões = 2,
+    .total_interruptores = 1,
+    .interruptores = {
+        { .posição = { 0.0f, 7.15f, 39.2f }, .tamanho_base = { 0.85f, 0.15f, 0.85f }, .canal_alvo = 1, .duração_ativa = 9.0f }
+    },
+    .total_canhões = 1,
     .canhões = {
-        { .posição = { -5.2f,  3.0f, 44.0f }, .direção_disparo = {  1.0f, 0.0f, 0.0f }, .velocidade_projétil = 8.5f, .intervalo_disparo = 2.1f, .duração_projétil = 1.6f },
-        { .posição = {  4.8f, 10.0f, 59.0f }, .direção_disparo = { -1.0f, 0.0f, 0.0f }, .velocidade_projétil = 9.0f, .intervalo_disparo = 1.9f, .duração_projétil = 1.5f }
+        { .posição = { -5.4f, 10.2f, 51.0f }, .direção_disparo = { 1.0f, 0.0f, 0.0f }, .intervalo_disparo = 2.0f, .velocidade_projétil = 8.4f, .duração_projétil = 1.5f }
     },
     .total_pontos_controlo = 1,
     .pontos_controlo = {
-        { .posição = { 2.4f, 1.62f, 23.0f }, .posição_renascimento = { 1.5f, 3.0f, 23.0f } }
-    },    .total_powerups = 2,
-    .powerups = {
-        { .tipo = POWERUP_INVENCIBILIDADE, .posição_base = {  0.0f,  2.2f, 23.0f }, .duração_efeito = 8.0f },
-        { .tipo = POWERUP_SALTO_TRIPLO,    .posição_base = { -6.5f, 10.0f, 30.0f }, .duração_efeito = 9.0f }
+        { .posição = { -2.6f, 7.12f, 34.5f }, .posição_renascimento = { -1.5f, 8.5f, 36.0f } }
     },
+    .total_tirolesas = 1,
+    .tirolesas = {
+        { .ponto_inicial = { -10.5f, 10.2f, 36.5f }, .ponto_final = { -2.5f, 8.6f, 36.5f }, .velocidade = 11.0f, .cor = 0xFFD166FF }
+    },
+    .total_ganchos = 1,
+    .ganchos = {
+        { .posição = { 7.2f, 12.2f, 36.5f }, .alcance = 11.5f, .cor = 0x00F5D4FF }
+    },
+    .total_powerups = 2,
+    .powerups = {
+        { .tipo = POWERUP_ÍMAN,           .posição_base = { 0.0f,  7.7f, 36.5f }, .duração_efeito = 10.0f },
+        { .tipo = POWERUP_INVENCIBILIDADE, .posição_base = { 0.0f, 16.2f, 72.5f }, .duração_efeito =  8.0f }
+    }
 };
 
 constexpr size_t TOTAL_NÍVEIS = 6;
