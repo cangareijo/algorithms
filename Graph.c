@@ -15,12 +15,16 @@ void free_bool_matrix(unsigned rows, bool **matrix);
 void sort_unsigned_descending(unsigned n, unsigned arr[n]);
 void free_unsigned_matrix(unsigned rows, unsigned **matrix);
 void swap_unsigned(unsigned *a, unsigned *b);
+
 bool next_subset(unsigned n, bool s[n]);
-bool next_permutation(unsigned n, unsigned *p);
+bool next_partition(unsigned n, unsigned k, unsigned partition[n]);
+bool next_permutation(unsigned n, unsigned p[n]);
 bool is_valid_permutation(unsigned n, const unsigned p[n]);
 bool equal_unsigned_arrays(unsigned n, const unsigned a[n], const unsigned b[n]);
 bool uf_union(unsigned parent[], unsigned i, unsigned j);
-bool **allocateFalseMatrix(unsigned m, unsigned n);
+
+bool **allocate_false_matrix(unsigned m, unsigned n);
+
 unsigned count_subset_elements(unsigned n, const bool set[n]);
 unsigned calculate_hadamard_denominator_bound(unsigned n);
 unsigned unsignedMinimum(unsigned a, unsigned b);
@@ -29,6 +33,7 @@ unsigned get_max_array_value(unsigned n, const unsigned arr[n]);
 unsigned count_matched_edges(unsigned n, const unsigned matching[n]);
 unsigned count_used_colors(unsigned n, const unsigned coloring[n]);
 unsigned uf_find(unsigned parent[], unsigned i);
+
 unsigned **allocate_unsigned_zero_matrix(unsigned m, unsigned n);
 
 void sort_doubles_ascending(unsigned n, double arr[n]);
@@ -182,6 +187,7 @@ bool is_independent_dominating(const Graph *g, const bool *set);
 bool is_feedback_vertex_set(const Graph *g, const bool *set);
 bool is_vertex_cut(const Graph *g, const bool *set);
 bool is_resolving_set(const Graph *g, const bool *set);
+bool is_bipartite_vertex_subset(const Graph *g, const bool *subset);
 bool is_dominated_vertex(const Graph *g, const bool *set, unsigned v);
 bool is_totally_dominated_vertex(const Graph *g, const bool *set, unsigned v);
 bool is_clique_extension(const Graph *g, const bool *set, unsigned v);
@@ -357,6 +363,8 @@ unsigned calculate_twin_width(const Graph *g);
 unsigned get_minimum_degree(const Graph *g);
 unsigned get_maximum_degree(const Graph *g);
 unsigned calculate_independent_domination_number(const Graph *g);
+unsigned calculate_szeged_index(const Graph *g);
+unsigned calculate_padmakar_ivan_index(const Graph *g);
 
 unsigned countSelfLoopsAtVertex(const Graph *g, unsigned v);
 unsigned get_out_degree(const Graph *g, unsigned v);
@@ -476,6 +484,9 @@ double calculate_laplacian_energy(const Graph *g);
 double calculate_kirchhoff_index(const Graph *g);
 double calculate_sombor_index(const Graph *g);
 double calculate_resistance_diameter(const Graph *g);
+double calculate_hyper_wiener_index(const Graph *g);
+double calculate_schultz_index(const Graph *g);
+double calculate_gutman_index(const Graph *g);
 
 double calculateWeightedEccentricity(const Graph *g, unsigned v);
 double getNormalizedInDegree(const Graph *g, unsigned v);
@@ -526,6 +537,8 @@ double *calculate_independence_polynomial(const Graph *g);
 double *calculate_clique_polynomial(const Graph *g);
 double *calculate_matching_polynomial(const Graph *g);
 double *calculate_reliability_polynomial(const Graph *g);
+double *calculate_eccentricity_centrality(const Graph *g);
+double *calculate_radiality_centrality(const Graph *g);
 double *calculateBellmanFord(const Graph *g, unsigned v);
 double *calculate_weighted_distances(const Graph *g, unsigned v);
 
@@ -563,7 +576,7 @@ Graph *create_graph(unsigned n);
 Graph *create_directed_path(unsigned n);
 Graph *create_undirected_path(unsigned n);
 Graph *create_cycle_graph(unsigned n);
-Graph *createStar(unsigned n);
+Graph *create_star_graph(unsigned n);
 Graph *create_wheel_graph(unsigned n);
 Graph *createComplete(unsigned n);
 Graph *create_hypercube(unsigned n);
@@ -673,7 +686,32 @@ bool next_subset(unsigned n, bool s[n]) {
   return false;
 }
 
-bool next_permutation(unsigned n, unsigned *p) {
+bool next_partition(unsigned n, unsigned k, unsigned partition[n]) {
+    if (n == 0 || k == 0) return false;
+
+    for (unsigned i = n; i > 0; i--) {
+        unsigned idx = i - 1;
+        unsigned max_prefix = 0;
+        for (unsigned j = 0; j < idx; j++) {
+            if (partition[j] > max_prefix) max_prefix = partition[j];
+        }
+
+        unsigned limit = max_prefix + 1;
+        if (limit >= k) limit = k - 1;
+
+        if (partition[idx] < limit) {
+            partition[idx]++;
+            for (unsigned j = idx + 1; j < n; j++) {
+                partition[j] = 0;
+            }
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool next_permutation(unsigned n, unsigned p[n]) {
   if (n < 2 || !p) return false;
   unsigned i = n - 1;
   while (i > 0 && p[i - 1] >= p[i]) i--;
@@ -719,7 +757,7 @@ bool uf_union(unsigned parent[], unsigned i, unsigned j) {
   return true;
 }
 
-[[nodiscard]] bool **allocateFalseMatrix(unsigned m, unsigned n) {
+[[nodiscard]] bool **allocate_false_matrix(unsigned m, unsigned n) {
   bool **matrix = malloc(m * sizeof(bool *));
   if (!matrix) return nullptr;
   for (unsigned i = 0; i < m; i++) {
@@ -1913,7 +1951,7 @@ bool is_chordal_bipartite(const Graph *g) {
   for (unsigned k = 6; k <= g->size; k += 2) {
     Graph *cycle = create_cycle_graph(k);
     if (!cycle) return false;
-    bool has_long_hole = has_induced_subgraph(g, cycle);
+    bool has_long_hole = has_induced_subgraph(cycle, g);
     delete_graph(cycle);
     if (has_long_hole) return false;
   }
@@ -2324,7 +2362,7 @@ bool is_strongly_regular(const Graph *g) {
 
 bool is_claw_free(const Graph *g) {
   if (!is_valid(g) || !is_undirected(g)) return false;
-  Graph *claw = createStar(4);
+  Graph *claw = create_star_graph(4);
   if (!claw) return false;
   bool found = has_induced_subgraph(claw, g);
   delete_graph(claw);
@@ -2572,7 +2610,7 @@ bool is_unit_disk_graph(const Graph *g) {
   if (n <= 6) return true;
 
   // Necessary condition: every unit disk graph is K_{1,6}-free
-  Graph *k16 = createStar(7);
+  Graph *k16 = create_star_graph(7);
   if (k16) {
     bool has_k16 = has_induced_subgraph(k16, g);
     delete_graph(k16);
@@ -3162,6 +3200,13 @@ bool is_resolving_set(const Graph *g, const bool *set) {
 
   free_unsigned_matrix(g->size, dist);
   return resolving;
+}
+
+bool is_bipartite_vertex_subset(const Graph *g, const bool *subset) {
+    Graph *sub = create_induced_subgraph(g, subset);
+    bool result = is_bipartite(sub);
+    delete_graph(sub);
+    return result;
 }
 
 bool is_clique_extension(const Graph *g, const bool *set, unsigned v) {
@@ -4275,7 +4320,7 @@ bool is_isomorphism(const Graph *g1, const Graph *g2, const unsigned *mapping) {
 
 [[nodiscard]] bool **create_adjacency_matrix(const Graph *g) {
   if (!is_valid(g)) return nullptr;
-  bool **adjacency = allocateFalseMatrix(g->size, g->size);
+  bool **adjacency = allocate_false_matrix(g->size, g->size);
   if (!adjacency) return nullptr;
   for (unsigned v = 0; v < g->size; v++)
     for (Edge *e = g->edges[v]; e; e = e->next)
@@ -4285,7 +4330,7 @@ bool is_isomorphism(const Graph *g1, const Graph *g2, const unsigned *mapping) {
 
 [[nodiscard]] bool **create_simple_adjacency_matrix(const Graph *g) {
   if (!is_valid(g)) return nullptr;
-  bool **adjacency = allocateFalseMatrix(g->size, g->size);
+  bool **adjacency = allocate_false_matrix(g->size, g->size);
   if (!adjacency) return nullptr;
   for (unsigned v = 0; v < g->size; v++)
     for (Edge *e = g->edges[v]; e; e = e->next)
@@ -4318,7 +4363,7 @@ bool is_isomorphism(const Graph *g1, const Graph *g2, const unsigned *mapping) {
 
 [[nodiscard]] bool **find_local_edge_cut(const Graph *g, unsigned u, unsigned v) {
   if (!is_valid(g) || u >= g->size || v >= g->size || u == v) return nullptr;
-  bool **cut = allocateFalseMatrix(g->size, g->size);
+  bool **cut = allocate_false_matrix(g->size, g->size);
   if (!cut) return nullptr;
 
   bool side[g->size] = {}, best_side[g->size] = {};
@@ -5016,19 +5061,13 @@ unsigned count_automorphisms(const Graph *g) {
 }
 
 unsigned calculate_vertex_frustration_number(const Graph *g) {
-  if (!g || g->size == 0 || !g->edges) return 0;
-  bool kept[g->size] = {};
-  unsigned minimum = g->size;
-  do {
-    unsigned removed = g->size - count_subset_elements(g->size, kept);
-    if (removed < minimum) {
-      Graph *sub = create_induced_subgraph(g, kept);
-      if (!sub) return g->size;
-      if (is_bipartite(sub)) minimum = removed;
-      delete_graph(sub);
-    }
-  } while (next_subset(g->size, kept));
-  return minimum;
+    if (g->size == 0) return 0;
+
+    bool *max_bipartite = find_largest_vertex_subset(g, is_bipartite_vertex_subset);
+    unsigned max_bipartite_size = count_subset_elements(g->size, max_bipartite);
+    free(max_bipartite);
+
+    return g->size - max_bipartite_size;
 }
 
 unsigned calculate_edge_frustration_number(const Graph *g) {
@@ -5636,35 +5675,69 @@ unsigned get_maximum_degree(const Graph *g) {
   return max_deg;
 }
 
-static unsigned find_min_independent_domination(const Graph *g, unsigned idx, unsigned count, unsigned best, bool in_set[g->size]) {
-  if (count >= best) return best;
+unsigned calculate_independent_domination_number(const Graph *g) {
+    if (g->size == 0) return 0;
 
-  if (idx == g->size)
-    return is_independent_dominating(g, in_set) ? count : best;
-
-  bool can_include = true;
-  for (unsigned v = 0; v < idx; v++)
-    if (in_set[v] && (has_directed_edge(g, v, idx) || has_directed_edge(g, idx, v))) {
-      can_include = false;
-      break;
-    }
-
-  if (can_include) {
-    in_set[idx] = true;
-    best = find_min_independent_domination(g, idx + 1, count + 1, best, in_set);
-    in_set[idx] = false;
-  }
-
-  return find_min_independent_domination(g, idx + 1, count, best, in_set);
+    bool *min_set = find_smallest_vertex_subset(g, is_independent_dominating);
+    unsigned result = count_subset_elements(g->size, min_set);
+    free(min_set);
+    return result;
 }
 
-unsigned calculate_independent_domination_number(const Graph *g) {
-  if (!is_valid(g) || g->size == 0) return 0;
+unsigned calculate_szeged_index(const Graph *g) {
+    if (g->size == 0) return 0;
 
-  bool in_set[g->size];
-  for (unsigned i = 0; i < g->size; i++) in_set[i] = false;
+    unsigned n = g->size;
+    unsigned **dist = calculate_all_pairs_unweighted_distances(g);
+    unsigned szeged = 0;
 
-  return find_min_independent_domination(g, 0, 0, g->size + 1, in_set);
+    for (unsigned u = 0; u < n; u++) {
+        for (unsigned v = u + 1; v < n; v++) {
+            if (!has_undirected_edge(g, u, v)) continue;
+
+            unsigned nu = 0;
+            unsigned nv = 0;
+            for (unsigned w = 0; w < n; w++) {
+                if (dist[w][u] < dist[w][v]) {
+                    nu++;
+                } else if (dist[w][v] < dist[w][u]) {
+                    nv++;
+                }
+            }
+            szeged += nu * nv;
+        }
+    }
+
+    free_unsigned_matrix(n, dist);
+    return szeged;
+}
+
+unsigned calculate_padmakar_ivan_index(const Graph *g) {
+    if (g->size == 0) return 0;
+
+    unsigned n = g->size;
+    unsigned **dist = calculate_all_pairs_unweighted_distances(g);
+    unsigned pi_index = 0;
+
+    for (unsigned u = 0; u < n; u++) {
+        for (unsigned v = u + 1; v < n; v++) {
+            if (!has_undirected_edge(g, u, v)) continue;
+
+            unsigned nu = 0;
+            unsigned nv = 0;
+            for (unsigned w = 0; w < n; w++) {
+                if (dist[w][u] < dist[w][v]) {
+                    nu++;
+                } else if (dist[w][v] < dist[w][u]) {
+                    nv++;
+                }
+            }
+            pi_index += nu + nv;
+        }
+    }
+
+    free_unsigned_matrix(n, dist);
+    return pi_index;
 }
 
 
@@ -7468,19 +7541,26 @@ double calculate_global_efficiency(const Graph *g) {
 }
 
 double calculate_effective_graph_resistance(const Graph *g) {
-  if (!is_valid(g) || !is_undirected(g)) return INFINITY;
-  unsigned n = g->size;
-  if (n <= 1) return 0.0;
+    if (!is_valid(g) || g->size <= 1) return 0.0;
 
-  double L[n][n], inv[n][n];
-  fill_laplacian_matrix(g, n, L);
-  for (unsigned u = 0; u < n; u++)
-    for (unsigned v = 0; v < n; v++)
-      L[u][v] += 1.0 / n;
+    unsigned n = g->size;
+    double L[n][n], evals[n];
+    fill_laplacian_matrix(g, n, L);
+    jacobi_eigenvalues(n, L, evals);
 
-  if (!invert_matrix(n, L, inv)) return INFINITY;
+    unsigned zero_count = 0;
+    double inv_sum = 0.0;
+    for (unsigned i = 0; i < n; i++) {
+        if (evals[i] <= 1e-9) {
+            zero_count++;
+        } else {
+            inv_sum += 1.0 / evals[i];
+        }
+    }
 
-  return n * (compute_matrix_trace(n, inv) - 1.0);
+    if (zero_count > 1) return INFINITY;
+
+    return (double)n * inv_sum;
 }
 
 double calculateRandicIndex(const Graph *g) {
@@ -7713,38 +7793,30 @@ double calculate_harary_index(const Graph *g) {
 }
 
 double calculate_von_neumann_entropy(const Graph *g) {
-  if (!g || g->size <= 1 || !g->edges) return 0;
-  unsigned n = g->size;
-  double L[n][n] = {}, evals[n];
+  if (!is_valid(g) || g->size <= 1) return 0.0;
 
-  for (unsigned u = 0; u < n; u++)
-    for (Edge *e = g->edges[u]; e; e = e->next)
-      if (e->destination < n && u != e->destination)
-        L[u][e->destination] += e->weight;
+  Graph *sym = createUndirected(g);
+  if (!sym) return 0.0;
 
-  for (unsigned u = 0; u < n; u++)
-    for (unsigned v = u + 1; v < n; v++)
-      L[u][v] = L[v][u] = (L[u][v] + L[v][u]) / 2;
+  unsigned n = sym->size;
+  double L[n][n], evals[n];
+  fill_laplacian_matrix(sym, n, L);
+  delete_graph(sym);
 
-  for (unsigned u = 0; u < n; u++)
-    for (unsigned v = 0; v < n; v++)
-      if (u != v) {
-        L[u][u] += L[u][v];
-        L[u][v] = -L[u][v];
-      }
-
-  double trace_L = compute_matrix_trace(n, L);
-  if (trace_L <= 1e-12) return 0;
+  double trace = compute_matrix_trace(n, L);
+  if (trace <= 1e-12) return 0.0;
 
   for (unsigned u = 0; u < n; u++)
     for (unsigned v = 0; v < n; v++)
-      L[u][v] /= trace_L;
+      L[u][v] /= trace;
 
   jacobi_eigenvalues(n, L, evals);
-  double entropy = 0;
-  for (unsigned u = 0; u < n; u++)
-    if (evals[u] > 1e-12)
-      entropy -= evals[u] * log(evals[u]);
+
+  double entropy = 0.0;
+  for (unsigned i = 0; i < n; i++)
+    if (evals[i] > 1e-12)
+      entropy -= evals[i] * log(evals[i]);
+
   return entropy;
 }
 
@@ -7904,54 +7976,44 @@ double calculate_average_degree(const Graph *g) {
 }
 
 double calculate_laplacian_energy(const Graph *g) {
-  if (!is_valid(g) || !is_undirected(g) || g->size == 0) return 0.0;
+    if (!is_valid(g) || g->size == 0) return 0.0;
 
-  unsigned n = g->size;
-  double L[n][n] = {};
+    unsigned n = g->size;
+    double L[n][n], evals[n];
+    fill_laplacian_matrix(g, n, L);
 
-  double total_degree = 0.0;
-  for (unsigned u = 0; u < n; u++)
-    for (const Edge *e = g->edges[u]; e; e = e->next)
-      if (e->destination != u) {
-        L[u][u] += 1.0;
-        L[u][e->destination] -= 1.0;
-        total_degree += 1.0;
-      }
+    double avg_deg = compute_matrix_trace(n, L) / (double)n;
+    jacobi_eigenvalues(n, L, evals);
 
-  double eigenvalues[n];
-  compute_symmetric_eigenvalues(n, L, eigenvalues);
+    double energy = 0.0;
+    for (unsigned i = 0; i < n; i++) {
+        energy += fabs(evals[i] - avg_deg);
+    }
 
-  double avg_degree = total_degree / (double)n;
-  double energy = 0.0;
-  for (unsigned i = 0; i < n; i++)
-    energy += fabs(eigenvalues[i] - avg_degree);
-
-  return energy;
+    return energy;
 }
 
 double calculate_kirchhoff_index(const Graph *g) {
-  if (!is_valid(g) || !is_undirected(g) || g->size < 2) return 0.0;
-  if (!is_weakly_connected(g)) return INFINITY;
+    if (!is_valid(g) || g->size <= 1) return 0.0;
 
-  unsigned n = g->size;
-  double L[n][n] = {};
+    unsigned n = g->size;
+    double L[n][n], evals[n];
+    fill_laplacian_matrix(g, n, L);
+    jacobi_eigenvalues(n, L, evals);
 
-  for (unsigned u = 0; u < n; u++)
-    for (const Edge *e = g->edges[u]; e; e = e->next)
-      if (e->destination != u) {
-        double w = e->weight;
-        L[u][u] += w;
-        L[u][e->destination] -= w;
-      }
+    unsigned zero_count = 0;
+    double inv_sum = 0.0;
+    for (unsigned i = 0; i < n; i++) {
+        if (evals[i] <= 1e-9) {
+            zero_count++;
+        } else {
+            inv_sum += 1.0 / evals[i];
+        }
+    }
 
-  double eigenvalues[n];
-  compute_symmetric_eigenvalues(n, L, eigenvalues);
+    if (zero_count > 1) return INFINITY;
 
-  double inv_sum = 0.0;
-  for (unsigned i = 1; i < n; i++)
-    inv_sum += 1.0 / eigenvalues[i];
-
-  return (double)n * inv_sum;
+    return (double)n * inv_sum;
 }
 
 double calculate_sombor_index(const Graph *g) {
@@ -7985,6 +8047,68 @@ double calculate_resistance_diameter(const Graph *g) {
     }
 
   return max_resistance;
+}
+
+double calculate_hyper_wiener_index(const Graph *g) {
+    if (g->size == 0) return 0.0;
+
+    unsigned n = g->size;
+    unsigned **dist = calculate_all_pairs_unweighted_distances(g);
+    double sum = 0.0;
+
+    for (unsigned u = 0; u < n; u++) {
+        for (unsigned v = u + 1; v < n; v++) {
+            if (dist[u][v] != UINT_MAX) {
+                double d = (double)dist[u][v];
+                sum += d + d * d;
+            }
+        }
+    }
+
+    free_unsigned_matrix(n, dist);
+    return 0.5 * sum;
+}
+
+double calculate_schultz_index(const Graph *g) {
+    if (g->size == 0) return 0.0;
+
+    unsigned n = g->size;
+    unsigned **dist = calculate_all_pairs_unweighted_distances(g);
+    double sum = 0.0;
+
+    for (unsigned u = 0; u < n; u++) {
+        unsigned deg_u = get_out_degree(g, u);
+        for (unsigned v = u + 1; v < n; v++) {
+            if (dist[u][v] != UINT_MAX) {
+                unsigned deg_v = get_out_degree(g, v);
+                sum += (double)(deg_u + deg_v) * (double)dist[u][v];
+            }
+        }
+    }
+
+    free_unsigned_matrix(n, dist);
+    return sum;
+}
+
+double calculate_gutman_index(const Graph *g) {
+    if (g->size == 0) return 0.0;
+
+    unsigned n = g->size;
+    unsigned **dist = calculate_all_pairs_unweighted_distances(g);
+    double sum = 0.0;
+
+    for (unsigned u = 0; u < n; u++) {
+        unsigned deg_u = get_out_degree(g, u);
+        for (unsigned v = u + 1; v < n; v++) {
+            if (dist[u][v] != UINT_MAX) {
+                unsigned deg_v = get_out_degree(g, v);
+                sum += (double)deg_u * (double)deg_v * (double)dist[u][v];
+            }
+        }
+    }
+
+    free_unsigned_matrix(n, dist);
+    return sum;
 }
 
 
@@ -8691,24 +8815,18 @@ double calculatePathWeight(const Graph *g, const unsigned *path, unsigned length
   return spectrum;
 }
 
-[[nodiscard]] double *calculate_normalized_laplacian_spectrum(const Graph *g) {
-  if (!g || (g->size > 0 && !g->edges)) return nullptr;
-  double *spectrum = malloc(g->size * sizeof(double));
-  if (g->size == 0 || !spectrum) return spectrum;
-  double degrees[g->size] = {};
-  for (unsigned v = 0; v < g->size; v++)
-    for (Edge *e = g->edges[v]; e; e = e->next)
-      degrees[v] += e->weight;
-  double matrix[g->size][g->size] = {};
-  for (unsigned v = 0; v < g->size; v++)
-    if (degrees[v] > 0) {
-      matrix[v][v] = 1;
-      for (Edge *e = g->edges[v]; e; e = e->next)
-        if (e->destination < g->size && degrees[e->destination] > 0)
-          matrix[v][e->destination] = -e->weight / sqrt(degrees[v] * degrees[e->destination]);
-    }
-  jacobi_eigenvalues(g->size, matrix, spectrum);
-  return spectrum;
+double *calculate_normalized_laplacian_spectrum(const Graph *g) {
+    if (!is_valid(g) || g->size == 0) return nullptr;
+
+    unsigned n = g->size;
+    double *spectrum = malloc(n * sizeof(double));
+    if (!spectrum) return nullptr;
+
+    double L_norm[n][n];
+    fill_normalized_laplacian_matrix(g, n, L_norm);
+    jacobi_eigenvalues(n, L_norm, spectrum);
+
+    return spectrum;
 }
 
 [[nodiscard]] double *calculate_distance_laplacian_spectrum(const Graph *g) {
@@ -8732,24 +8850,18 @@ double calculatePathWeight(const Graph *g, const unsigned *path, unsigned length
   return spectrum;
 }
 
-[[nodiscard]] double *calculate_signless_laplacian_spectrum(const Graph *g) {
-  if (!g || (g->size > 0 && !g->edges)) return nullptr;
-  double *spectrum = malloc(g->size * sizeof(double));
-  if (g->size == 0 || !spectrum) return spectrum;
-  double Q[g->size][g->size] = {};
-  for (unsigned u = 0; u < g->size; u++)
-    for (Edge *e = g->edges[u]; e; e = e->next)
-      if (e->destination < g->size)
-        Q[u][e->destination] += e->weight;
-  for (unsigned u = 0; u < g->size; u++)
-    for (unsigned v = u + 1; v < g->size; v++)
-      Q[u][v] = Q[v][u] = (Q[u][v] + Q[v][u]) / 2;
-  for (unsigned u = 0; u < g->size; u++)
-    for (unsigned v = 0; v < g->size; v++)
-      if (u != v)
-        Q[u][u] += Q[u][v];
-  jacobi_eigenvalues(g->size, Q, spectrum);
-  return spectrum;
+double *calculate_signless_laplacian_spectrum(const Graph *g) {
+    if (!is_valid(g) || g->size == 0) return nullptr;
+
+    unsigned n = g->size;
+    double *spectrum = malloc(n * sizeof(double));
+    if (!spectrum) return nullptr;
+
+    double Q[n][n];
+    fill_signless_laplacian_matrix(g, n, Q);
+    jacobi_eigenvalues(n, Q, spectrum);
+
+    return spectrum;
 }
 
 [[nodiscard]] double *find_minimum_fractional_vertex_cover_by_backtracking(const Graph *g) {
@@ -9058,6 +9170,67 @@ static double binomial_coefficient(unsigned n, unsigned k) {
   }
 
   return coeffs;
+}
+
+[[nodiscard]] double *calculate_eccentricity_centrality(const Graph *g) {
+    if (g->size == 0) return nullptr;
+
+    unsigned n = g->size;
+    double *centrality = malloc(n * sizeof(double));
+    unsigned **dist = calculate_all_pairs_unweighted_distances(g);
+
+    for (unsigned v = 0; v < n; v++) {
+        unsigned max_dist = 0;
+        for (unsigned u = 0; u < n; u++) {
+            if (dist[v][u] > max_dist) {
+                max_dist = dist[v][u];
+            }
+        }
+
+        if (max_dist == 0 || max_dist == UINT_MAX) {
+            centrality[v] = 0.0;
+        } else {
+            centrality[v] = 1.0 / (double)max_dist;
+        }
+    }
+
+    free_unsigned_matrix(n, dist);
+    return centrality;
+}
+
+double *calculate_radiality_centrality(const Graph *g) {
+    if (g->size == 0) return nullptr;
+
+    unsigned n = g->size;
+    double *centrality = malloc(n * sizeof(double));
+    if (n == 1) {
+        centrality[0] = 0.0;
+        return centrality;
+    }
+
+    unsigned **dist = calculate_all_pairs_unweighted_distances(g);
+
+    unsigned diameter = 0;
+    for (unsigned u = 0; u < n; u++) {
+        for (unsigned v = 0; v < n; v++) {
+            if (dist[u][v] != UINT_MAX && dist[u][v] > diameter) {
+                diameter = dist[u][v];
+            }
+        }
+    }
+
+    for (unsigned v = 0; v < n; v++) {
+        double sum = 0.0;
+        for (unsigned u = 0; u < n; u++) {
+            if (u != v && dist[v][u] != UINT_MAX) {
+                sum += (double)(diameter + 1 - dist[v][u]);
+            }
+        }
+        centrality[v] = sum / (double)(n - 1);
+    }
+
+    free_unsigned_matrix(n, dist);
+    return centrality;
 }
 
 [[nodiscard]] double *calculateBellmanFord(const Graph *g, unsigned v) {
@@ -9837,7 +10010,7 @@ static double binomial_coefficient(unsigned n, unsigned k) {
   return g;
 }
 
-[[nodiscard]] Graph *createStar(unsigned n) {
+[[nodiscard]] Graph *create_star_graph(unsigned n) {
   Graph *g = create_graph(n);
   for (unsigned v = 1; v < n; v++) add_undirected_edge(g, 0, v);
   return g;
