@@ -375,6 +375,11 @@ typedef struct {
     float fase_baixo;
     float fase_arpejo;
     float fases_acorde[MÁX_VOZES_ACORDE];
+    float fase_bumbo;
+    float amostra_filtro_música;
+    float amostra_ruído_caixa;
+    float corte_filtro_música;
+    float intensidade_percussão;
     float multiplicador_andamento;
     size_t tema_musical;
     bool música_ativa;
@@ -2678,6 +2683,8 @@ static void renderizar_partículas(
 bool inicializar_áudio(SistemaÁudio* áudio) {
     *áudio = (SistemaÁudio){
         .semente_ruído           = 0x12345678u,
+        .corte_filtro_música     = 1.0f,
+        .intensidade_percussão   = 0.75f,
         .multiplicador_andamento = 1.0f,
         .música_ativa            = true
     };
@@ -2820,6 +2827,57 @@ static NotaMusical obter_nota_tema(size_t tema, size_t* índice_nota, float* tem
     return nota;
 }
 
+static float gerar_amostra_percussão(
+    SistemaÁudio* áudio,
+    float progresso_nota,
+    float duração_nota,
+    float passo_tempo
+) {
+    float intensidade = limitar(áudio->intensidade_percussão, 0.0f, 1.5f);
+    if (intensidade <= 0.01f || duração_nota <= 0.01f) {
+        return 0.0f;
+    }
+
+    size_t subdivisões   = (duração_nota > 0.60f) ? 4 : 2;
+    float pos_subdiv     = progresso_nota * (float)subdivisões;
+    size_t passo_local   = (size_t)pos_subdiv;
+    if (passo_local >= subdivisões) passo_local = subdivisões - 1;
+
+    float instante_local = (pos_subdiv - (float)passo_local) * (duração_nota / (float)subdivisões);
+    size_t tempo_compasso = (áudio->índice_nota_música * 2 + passo_local) % 4;
+    float saída          = 0.0f;
+
+    if (tempo_compasso == 0 || (tempo_compasso == 2 && (áudio->tema_musical % 2) == 1)) {
+        if (instante_local < 0.14f) {
+            float t = instante_local / 0.14f;
+            float env = (1.0f - t) * (1.0f - t);
+            float freq = 135.0f - 93.0f * t;
+            áudio->fase_bumbo += freq * passo_tempo;
+            if (áudio->fase_bumbo >= 1.0f) áudio->fase_bumbo -= 1.0f;
+            saída += matemática_seno(áudio->fase_bumbo * DOIS_PI) * env * 0.24f;
+        }
+    } else if (tempo_compasso == 2) {
+        if (instante_local < 0.12f) {
+            float t = instante_local / 0.12f;
+            float env = (1.0f - t) * (1.0f - t);
+            float bruto = aleatório_simétrico(&áudio->semente_ruído);
+            áudio->amostra_ruído_caixa += 0.35f * (bruto - áudio->amostra_ruído_caixa);
+            float corpo = matemática_seno(instante_local * 190.0f * DOIS_PI) * 0.35f;
+            saída += (áudio->amostra_ruído_caixa * 0.75f + corpo) * env * 0.16f;
+        }
+    }
+
+    if (instante_local < 0.045f) {
+        float t = instante_local / 0.045f;
+        float env = (1.0f - t) * (1.0f - t);
+        float brilho = matemática_seno(instante_local * 6800.0f * DOIS_PI);
+        float ruído  = aleatório_simétrico(&áudio->semente_ruído);
+        saída += (brilho * 0.45f + ruído * 0.55f) * env * 0.055f;
+    }
+
+    return saída * intensidade;
+}
+
 static float gerar_amostra_música(SistemaÁudio* áudio, float passo_tempo) {
     if (!áudio->música_ativa) return 0.0f;
 
@@ -2859,13 +2917,19 @@ static float gerar_amostra_música(SistemaÁudio* áudio, float passo_tempo) {
     if (áudio->fase_baixo >= 1.0f) áudio->fase_baixo -= 1.0f;
     float onda_baixo = matemática_seno(áudio->fase_baixo * DOIS_PI);
 
-    float amostra_acorde = gerar_amostra_acorde(áudio, &nota, passo_tempo, env_acorde);
-    float amostra_arpejo = gerar_amostra_arpejo(áudio, &nota, progresso, passo_tempo);
+    float amostra_acorde    = gerar_amostra_acorde(áudio, &nota, passo_tempo, env_acorde);
+    float amostra_arpejo    = gerar_amostra_arpejo(áudio, &nota, progresso, passo_tempo);
+    float amostra_percussão = gerar_amostra_percussão(áudio, progresso, nota.duração, passo_tempo);
 
-    return (onda_melodia * env_melodia * 0.125f) +
-           (onda_baixo   * env_baixo   * 0.195f) +
-           amostra_acorde +
-           amostra_arpejo;
+    float bruta = (onda_melodia * env_melodia * 0.125f) +
+                  (onda_baixo   * env_baixo   * 0.195f) +
+                  amostra_acorde +
+                  amostra_arpejo +
+                  amostra_percussão;
+
+    float alfa = limitar(áudio->corte_filtro_música, 0.04f, 1.0f);
+    áudio->amostra_filtro_música += alfa * (bruta - áudio->amostra_filtro_música);
+    return áudio->amostra_filtro_música;
 }
 
 void libertar_áudio(SistemaÁudio* áudio) {
@@ -5770,6 +5834,21 @@ static void atualizar_parâmetros_música(const EstadoJogo* jogo, SistemaÁudio*
     áudio->tema_musical = jogo->nível_atual;
     áudio->multiplicador_andamento = 1.0f;
 
+    float corte_alvo      = 0.85f;
+    float percussão_alvo  = 0.80f;
+
+    if (jogo->fase_atual != FASE_A_JOGAR) {
+        corte_alvo     = 0.22f;
+        percussão_alvo = 0.30f;
+    } else if (jogo->jogador.na_água) {
+        corte_alvo     = 0.08f;
+        percussão_alvo = 0.35f;
+    } else if (jogo->powerup_ativo != POWERUP_NENHUM) {
+        corte_alvo     = 1.0f;
+        percussão_alvo = 1.15f;
+        áudio->multiplicador_andamento = (jogo->powerup_ativo == POWERUP_VELOCIDADE) ? 1.18f : 1.08f;
+    }
+
     for (size_t i = 0; i < jogo->total_interruptores; i++) {
         float restante = jogo->interruptores[i].tempo_restante;
         if (restante > 0.0f) {
@@ -5777,8 +5856,12 @@ static void atualizar_parâmetros_música(const EstadoJogo* jogo, SistemaÁudio*
             if (urgência > áudio->multiplicador_andamento) {
                 áudio->multiplicador_andamento = urgência;
             }
+            percussão_alvo = máximo(percussão_alvo, 1.10f);
         }
     }
+
+    áudio->corte_filtro_música   += (corte_alvo     - áudio->corte_filtro_música)   * 0.08f;
+    áudio->intensidade_percussão += (percussão_alvo - áudio->intensidade_percussão) * 0.08f;
 }
 
 static bool texto_igual(const char* a, const char* b) {
