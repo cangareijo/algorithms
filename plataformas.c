@@ -7536,6 +7536,48 @@ static void processar_tecla_editor(
     }
 }
 
+static void renderizar_grelha_plano_editor(
+    Tela* tela,
+    const EstadoJogo* jogo,
+    Matriz4 vista_projeção,
+    Vetor3 direção_luz
+) {
+    const EstadoEditor* ed = &jogo->editor;
+    float passo = (ed->passo_grelha > 0.05f) ? ed->passo_grelha : 0.5f;
+    float y_plano = ed->altura_plano_construção;
+
+    int cx = (int)(ed->cursor.x / passo + (ed->cursor.x >= 0.0f ? 0.5f : -0.5f));
+    int cz = (int)(ed->cursor.z / passo + (ed->cursor.z >= 0.0f ? 0.5f : -0.5f));
+    float centro_x = (float)cx * passo;
+    float centro_z = (float)cz * passo;
+
+    constexpr int RAIO_CÉLULAS = 8;
+    float meio_comprimento = (float)RAIO_CÉLULAS * passo;
+    uint32_t cor_base = ed->grelha_ativa ? 0x00F5D430u : 0x8D99AE22u;
+
+    for (int i = -RAIO_CÉLULAS; i <= RAIO_CÉLULAS; i++) {
+        bool linha_central = (i == 0);
+        float espessura = linha_central ? 0.024f : 0.012f;
+        uint32_t cor_linha = linha_central ? 0xFFD16655u : cor_base;
+
+        float pos_z = centro_z + (float)i * passo;
+        Entidade linha_x = {
+            .posição = { centro_x, y_plano, pos_z },
+            .tamanho = { meio_comprimento, 0.008f, espessura },
+            .cor     = cor_linha
+        };
+        desenhar_caixa(tela, linha_x, vista_projeção, jogo->câmara.posição, direção_luz, jogo->cor_céu, TEXTURA_NENHUMA, 0.0f);
+
+        float pos_x = centro_x + (float)i * passo;
+        Entidade linha_z = {
+            .posição = { pos_x, y_plano, centro_z },
+            .tamanho = { espessura, 0.008f, meio_comprimento },
+            .cor     = cor_linha
+        };
+        desenhar_caixa(tela, linha_z, vista_projeção, jogo->câmara.posição, direção_luz, jogo->cor_céu, TEXTURA_NENHUMA, 0.0f);
+    }
+}
+
 static void renderizar_editor_3d(
     Tela* tela,
     const EstadoJogo* jogo,
@@ -7543,6 +7585,8 @@ static void renderizar_editor_3d(
     Vetor3 direção_luz
 ) {
     if (jogo->fase_atual != FASE_EDITOR) return;
+
+    renderizar_grelha_plano_editor(tela, jogo, vista_projeção, direção_luz);
 
     const EstadoEditor* ed = &jogo->editor;
     float pulso = 0.85f + 0.15f * matemática_seno(jogo->tempo_decorrido * 8.0f);
