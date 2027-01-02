@@ -33,6 +33,7 @@ typedef enum {
     PLATAFORMA_IMPULSO,
     PLATAFORMA_PORTAL,
     PLATAFORMA_GRAVIDADE,
+    PLATAFORMA_ÁGUA,
     TOTAL_TIPOS_PLATAFORMA,
 } TipoPlataforma;
 
@@ -149,6 +150,10 @@ typedef struct {
     float comprimento_corda;
     float tempo_largar_gancho;
     bool gancho_premido_antes;
+
+    bool na_água;
+    float oxigénio;
+    float temporizador_bolhas;
 } Entidade;
 
 typedef enum {
@@ -328,6 +333,7 @@ typedef enum {
     SOM_GRAVIDADE,
     SOM_SALTO_BOMBA,
     SOM_SALTO_LONGO,
+    SOM_BOLHA_ÁGUA,
 } TipoSom;
 
 typedef enum {
@@ -2995,6 +3001,11 @@ void tocar_som(SistemaÁudio* áudio, TipoSom tipo) {
             novo.freq_inicial = 310.0f; novo.freq_final = 780.0f;
             novo.volume = 0.28f; novo.duração = 0.22f;
             break;
+        case SOM_BOLHA_ÁGUA:
+            novo.onda = ONDA_SENO;
+            novo.freq_inicial = 420.0f; novo.freq_final = 890.0f;
+            novo.volume = 0.24f; novo.duração = 0.12f;
+            break;
     }
 
     for (size_t i = 0; i < MÁX_CANAIS_ÁUDIO; i++) {
@@ -3339,7 +3350,7 @@ void resolver_colisões_jogador(
     jogador->no_gelo   = false;
 
     for (size_t i = 0; i < total_plataformas; i++) {
-        if (plataformas[i].destruída) continue;
+        if (plataformas[i].destruída || plataformas[i].tipo == PLATAFORMA_ÁGUA) continue;
 
         ResultadoColisão res = testar_colisão_obb_jogador(*jogador, plataformas[i]);
         if (res.colidiu) {
@@ -3864,6 +3875,18 @@ static void renderizar_hud(Tela* tela, const EstadoJogo* jogo) {
             desenhar_retângulo_2d(tela, x_crono + 2, 58, largura_barra, 8, cor_pu);
         }
     }
+    if (jogo->jogador.na_água || jogo->jogador.oxigénio < 11.9f) {
+        float prop_o2 = limitar(jogo->jogador.oxigénio / 12.0f, 0.0f, 1.0f);
+        int larg_o2 = (int)(112.0f * prop_o2);
+        uint32_t cor_o2 = (prop_o2 < 0.28f && matemática_seno(jogo->tempo_decorrido * 24.0f) > 0.0f)
+            ? 0xE63946FF : 0x48CAE4FF;
+
+        desenhar_retângulo_2d(tela, x_crono, 72, 116, 12, 0x1D3557FF);
+        desenhar_retângulo_2d(tela, x_crono + 2, 74, 112, 8, 0x0B132BFF);
+        if (larg_o2 > 0) {
+            desenhar_retângulo_2d(tela, x_crono + 2, 74, larg_o2, 8, cor_o2);
+        }
+    }
 
     // Painel direito: indicador de nível atual
     int x_painel = tela->largura - 88;
@@ -3872,6 +3895,7 @@ static void renderizar_hud(Tela* tela, const EstadoJogo* jogo) {
     desenhar_retângulo_2d(tela, x_painel + 12, 26, 12, 16, 0xFFD166FF);
     desenhar_número_2d(tela, (int)jogo->nível_atual + 1, x_painel + 34, 26, 3, 0xF1FAEEFF);
 }
+
 static constexpr DefiniçãoNível NÍVEL_1 = {
     .posição_inicial  = { 0.0f, 1.5f, 0.0f },
     .posição_objetivo = { 0.0f, 5.2f, 44.0f },
@@ -4294,6 +4318,152 @@ static void reiniciar_entidades_nível(EstadoJogo* jogo, bool restaurar_colecion
     }
 }
 
+static void aplicar_dano_jogador(
+    EstadoJogo* jogo,
+    SistemaÁudio* áudio,
+    Vetor3 origem_perigo,
+    bool queda_abismo
+) {
+    if (!queda_abismo && jogo->tempo_invulnerável > 0.0f) return;
+
+    jogo->vidas--;
+    jogo->jogador.agarrado_borda      = false;
+    jogo->jogador.na_tirolesa         = false;
+    jogo->jogador.gravidade_invertida = false;
+    jogo->jogador.salto_bomba_ativo   = false;
+    jogo->intensidade_tremor          = 1.0f;
+    jogo->flash_dano                  = 0.85f;
+    emitir_partículas(jogo, jogo->jogador.posição, (Vetor3){ 0.0f, 2.5f, 0.0f }, 16, 0xE63946FF);
+
+    if (jogo->vidas <= 0) {
+        tocar_som(áudio, SOM_QUEDA);
+        jogo->fase_atual = FASE_DERROTA;
+        return;
+    }
+
+    if (queda_abismo) {
+        tocar_som(áudio, SOM_QUEDA);
+        reiniciar_entidades_nível(jogo, true);
+        jogo->jogador.posição          = jogo->posição_inicial_jogador;
+        jogo->jogador.velocidade       = (Vetor3){ 0.0f, 0.0f, 0.0f };
+        jogo->jogador.saltos_restantes = 1;
+        jogo->jogador.a_planar         = false;
+        jogo->tempo_invulnerável       = DURAÇÃO_INVULNERABILIDADE;
+        return;
+    }
+
+    tocar_som(áudio, SOM_DANO);
+    jogo->tempo_invulnerável = DURAÇÃO_INVULNERABILIDADE;
+
+    Vetor3 recuo = vetor3_subtrair(jogo->jogador.posição, origem_perigo);
+    recuo.y = 0.0f;
+    recuo = vetor3_normalizar(recuo);
+
+    jogo->jogador.velocidade.x = recuo.x * 6.5f;
+    jogo->jogador.velocidade.y = 7.5f;
+    jogo->jogador.velocidade.z = recuo.z * 6.5f;
+    jogo->jogador.no_chão      = false;
+    jogo->jogador.a_planar     = false;
+
+    jogo->powerup_ativo          = POWERUP_NENHUM;
+    jogo->tempo_powerup_restante = 0.0f;
+    jogo->duração_powerup_total  = 0.0f;
+}
+
+static void atualizar_natação_jogador(
+    EstadoJogo* jogo,
+    const bool* estado_teclado,
+    SistemaÁudio* áudio,
+    float delta_tempo
+) {
+    constexpr float OXIGÉNIO_MÁXIMO      = 12.0f;
+    constexpr float IMPULSÃO_FLUTUAR     = 31.5f;
+    constexpr float FORÇA_NADO_CIMA      = 16.0f;
+    constexpr float FORÇA_MERGULHO       = 15.0f;
+    constexpr float VELOCIDADE_MÁX_ÁGUA  = 4.8f;
+
+    Entidade* jog = &jogo->jogador;
+    if (jog->oxigénio <= 0.0f && !jog->na_água) {
+        jog->oxigénio = OXIGÉNIO_MÁXIMO;
+    }
+
+    bool submerso = false;
+    float topo_água = 0.0f;
+
+    for (size_t i = 0; i < jogo->total_plataformas; i++) {
+        const Entidade* plat = &jogo->plataformas[i];
+        if (plat->destruída || plat->tipo != PLATAFORMA_ÁGUA) continue;
+
+        if (testar_colisão_obb_jogador(*jog, *plat).colidiu) {
+            submerso = true;
+            topo_água = plat->posição.y + plat->tamanho.y;
+            break;
+        }
+    }
+
+    if (!submerso) {
+        if (jog->na_água) {
+            jog->na_água = false;
+            if (jog->velocidade.y > 1.5f) {
+                jog->velocidade.y = 9.2f;
+                jog->saltos_restantes = saltos_aéreos_máximos(jogo->powerup_ativo);
+                tocar_som(áudio, SOM_SALTO);
+            }
+        }
+        jog->oxigénio = mínimo(OXIGÉNIO_MÁXIMO, jog->oxigénio + 3.5f * delta_tempo);
+        return;
+    }
+
+    if (!jog->na_água) {
+        emitir_partículas(jogo, jog->posição, (Vetor3){ 0.0f, 2.2f, 0.0f }, 12, 0x90E0EFFF);
+        tocar_som(áudio, SOM_BOLHA_ÁGUA);
+    }
+
+    jog->na_água           = true;
+    jog->a_planar          = false;
+    jog->salto_bomba_ativo = false;
+    jog->saltos_restantes  = saltos_aéreos_máximos(jogo->powerup_ativo);
+
+    float sinal = jog->gravidade_invertida ? -1.0f : 1.0f;
+    jog->velocidade.y += IMPULSÃO_FLUTUAR * sinal * delta_tempo;
+
+    bool subir = estado_teclado[SDL_SCANCODE_SPACE] || estado_teclado[SDL_SCANCODE_LSHIFT] || estado_teclado[SDL_SCANCODE_K];
+    bool descer = estado_teclado[SDL_SCANCODE_LCTRL] || estado_teclado[SDL_SCANCODE_C];
+
+    if (subir) {
+        jog->velocidade.y += FORÇA_NADO_CIMA * sinal * delta_tempo;
+    } else if (descer) {
+        jog->velocidade.y -= FORÇA_MERGULHO * sinal * delta_tempo;
+    }
+
+    float amortecimento = limitar(1.0f - 3.6f * delta_tempo, 0.0f, 1.0f);
+    jog->velocidade.x *= amortecimento;
+    jog->velocidade.y *= amortecimento;
+    jog->velocidade.z *= amortecimento;
+
+    jog->velocidade.x = limitar(jog->velocidade.x, -VELOCIDADE_MÁX_ÁGUA, VELOCIDADE_MÁX_ÁGUA);
+    jog->velocidade.y = limitar(jog->velocidade.y, -VELOCIDADE_MÁX_ÁGUA, VELOCIDADE_MÁX_ÁGUA * 1.25f);
+    jog->velocidade.z = limitar(jog->velocidade.z, -VELOCIDADE_MÁX_ÁGUA, VELOCIDADE_MÁX_ÁGUA);
+
+    bool cabeça_submersa = (jog->posição.y + jog->tamanho.y * 0.45f) < topo_água;
+    if (cabeça_submersa) {
+        jog->oxigénio = máximo(0.0f, jog->oxigénio - delta_tempo);
+        jog->temporizador_bolhas += delta_tempo;
+        if (jog->temporizador_bolhas >= 0.65f) {
+            jog->temporizador_bolhas = 0.0f;
+            Vetor3 boca = { jog->posição.x, jog->posição.y + jog->tamanho.y * 0.6f, jog->posição.z };
+            emitir_partículas(jogo, boca, (Vetor3){ 0.0f, 2.8f, 0.0f }, 2, 0xCAF0F8FF);
+            tocar_som(áudio, SOM_BOLHA_ÁGUA);
+        }
+        if (jog->oxigénio <= 0.0f) {
+            jog->oxigénio = OXIGÉNIO_MÁXIMO * 0.5f;
+            aplicar_dano_jogador(jogo, áudio, jog->posição, false);
+        }
+    } else {
+        jog->oxigénio = mínimo(OXIGÉNIO_MÁXIMO, jog->oxigénio + 4.0f * delta_tempo);
+    }
+}
+
 static float projetar_ponto_no_segmento(
     Vetor3 ponto,
     Vetor3 a,
@@ -4487,6 +4657,11 @@ static void aplicar_pós_processamento_ecrã(Tela* tela, const EstadoJogo* jogo)
         pulso_aura = 0.22f + 0.16f * onda;
         desvio_cromático = (jogo->powerup_ativo == POWERUP_VELOCIDADE) ? 3 : 2;
     }
+    if (jogo->jogador.na_água) {
+        cor_aura   = 0x00B4D8FF;
+        pulso_aura = máximo(pulso_aura, 0.34f);
+        if (desvio_cromático < 2) desvio_cromático = 2;
+    }
 
     if (jogo->flash_dano > 0.05f) {
         int extra = (int)(jogo->flash_dano * 5.0f);
@@ -4526,58 +4701,6 @@ static void aplicar_pós_processamento_ecrã(Tela* tela, const EstadoJogo* jogo)
             desvio_cromático, cor_aura, pulso_aura, jogo->flash_dano
         );
     }
-}
-
-static void aplicar_dano_jogador(
-    EstadoJogo* jogo,
-    SistemaÁudio* áudio,
-    Vetor3 origem_perigo,
-    bool queda_abismo
-) {
-    if (!queda_abismo && jogo->tempo_invulnerável > 0.0f) return;
-
-    jogo->vidas--;
-    jogo->jogador.agarrado_borda      = false;
-    jogo->jogador.na_tirolesa         = false;
-    jogo->jogador.gravidade_invertida = false;
-    jogo->jogador.salto_bomba_ativo   = false;
-    jogo->intensidade_tremor          = 1.0f;
-    jogo->flash_dano                  = 0.85f;
-    emitir_partículas(jogo, jogo->jogador.posição, (Vetor3){ 0.0f, 2.5f, 0.0f }, 16, 0xE63946FF);
-
-    if (jogo->vidas <= 0) {
-        tocar_som(áudio, SOM_QUEDA);
-        jogo->fase_atual = FASE_DERROTA;
-        return;
-    }
-
-    if (queda_abismo) {
-        tocar_som(áudio, SOM_QUEDA);
-        reiniciar_entidades_nível(jogo, true);
-        jogo->jogador.posição          = jogo->posição_inicial_jogador;
-        jogo->jogador.velocidade       = (Vetor3){ 0.0f, 0.0f, 0.0f };
-        jogo->jogador.saltos_restantes = 1;
-        jogo->jogador.a_planar         = false;
-        jogo->tempo_invulnerável       = DURAÇÃO_INVULNERABILIDADE;
-        return;
-    }
-
-    tocar_som(áudio, SOM_DANO);
-    jogo->tempo_invulnerável = DURAÇÃO_INVULNERABILIDADE;
-
-    Vetor3 recuo = vetor3_subtrair(jogo->jogador.posição, origem_perigo);
-    recuo.y = 0.0f;
-    recuo = vetor3_normalizar(recuo);
-
-    jogo->jogador.velocidade.x = recuo.x * 6.5f;
-    jogo->jogador.velocidade.y = 7.5f;
-    jogo->jogador.velocidade.z = recuo.z * 6.5f;
-    jogo->jogador.no_chão      = false;
-    jogo->jogador.a_planar     = false;
-
-    jogo->powerup_ativo          = POWERUP_NENHUM;
-    jogo->tempo_powerup_restante = 0.0f;
-    jogo->duração_powerup_total  = 0.0f;
 }
 
 static void atualizar_movimento_inimigo(const EstadoJogo* jogo, Inimigo* inimigo, float delta_tempo) {
@@ -6354,6 +6477,7 @@ static uint32_t obter_cor_plataforma_editor(TipoPlataforma tipo) {
         case PLATAFORMA_IMPULSO:     return 0xFF006EFF;
         case PLATAFORMA_PORTAL:      return 0x7209B7FF;
         case PLATAFORMA_GRAVIDADE:   return 0x3A86FFFF;
+        case PLATAFORMA_ÁGUA:        return 0x00B4D878;
         default:                     return 0x5A189AFF;
     }
 }
@@ -8084,6 +8208,7 @@ void atualizar_jogo(
     atualizar_ganchos(jogo, estado_teclado, áudio, delta_tempo);
     atualizar_tirolesas(jogo, áudio, delta_tempo);
     atualizar_ventoinhas(jogo, delta_tempo);
+    atualizar_natação_jogador(jogo, estado_teclado, áudio, delta_tempo);
     atualizar_powerups(jogo, áudio, delta_tempo);
     if (!jogo->jogador.na_tirolesa) {
         resolver_colisões_jogador(&jogo->jogador, jogo->plataformas, jogo->total_plataformas, jogo->powerup_ativo, áudio, delta_tempo);
@@ -8160,6 +8285,7 @@ static TipoTextura obter_textura_plataforma(TipoPlataforma tipo) {
         case PLATAFORMA_ESTEIRA:   return TEXTURA_ESTEIRA;
         case PLATAFORMA_PORTAL:    return TEXTURA_PORTAL;
         case PLATAFORMA_GRAVIDADE: return TEXTURA_PORTAL;
+        case PLATAFORMA_ÁGUA:      return TEXTURA_CÍCLICA;
         default:                   return TEXTURA_XADREZ;
     }
 }
